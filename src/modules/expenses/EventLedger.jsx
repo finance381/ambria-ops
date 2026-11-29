@@ -212,31 +212,41 @@ function _pickOneCanonical(rows) {
   return best
 }
 
-// Collected money doesn't arrive earmarked by channel -- a guest who was
-// agreed to pay bank + tax but paid the whole thing in cash still settled
-// the contract, even though cash/bank/tax are tracked as separate targets.
-// Pools everything collected into one hidden-cash-scale total (bank
-// converted down via /10, the same scale collCash/agreedCash already use)
-// and allocates it against agreed cash, then bank, then tax, in that order
-// -- confirmed live: a contract paid entirely in cash showed Agreed Bank and
-// Agreed Tax both still fully pending while cash showed a huge, confusing
-// over-collection, even though the whole deal was genuinely settled.
-// Whatever's left after all three targets are satisfied is real
-// over-collection beyond the whole deal, folded back into cash (negative =
-// over-collected), the same convention pending_cash_paise already had.
-// (Mirrors contractBalance.js's settleAcrossChannels -- kept as its own copy,
-// same reason as _pickOneCanonical above.)
+// Each channel settles its OWN target first -- cash collected against agreed
+// cash, bank collected against agreed bank -- and only genuine surplus (money
+// collected on a channel beyond what that channel's own target needed) spills
+// over to help a shortfall elsewhere, cash-surplus/bank-surplus pooled and
+// applied bank-then-tax, same priority order as before.
+//
+// Replaces an earlier version that pooled EVERYTHING collected (cash + bank)
+// into one total and always drained it into the cash target first, regardless
+// of which channel the money actually came in on -- confirmed live on Decor
+// contract #00313 (agreed cash ₹4,25,000 / bank ₹1,50,000 / tax ₹27,000):
+// ₹2,00,000 cash + ₹1,77,000 genuinely bank-tagged collections left Bank+Tax
+// showing 100% pending, because the cash-first drain swallowed the real bank
+// money into covering the cash shortfall before bank ever got a look at its
+// own target, even though bank had actually been paid in full. Own-channel-
+// first now correctly reads Bank ₹0 / Cash ₹2,25,000 (same ₹2,25,000 total
+// still owed either way). (Mirrors contractBalance.js's settleAcrossChannels
+// -- kept as its own copy, same reason as _pickOneCanonical above. Change
+// one, change the other.)
 function _settleAcrossChannels(agreedCash, collCash, agreedBank, collBank, tax) {
-  var pool = collCash + Math.round(collBank / 10)
-
-  var cashApplied = Math.min(pool, Math.max(0, agreedCash))
-  pool -= cashApplied
+  var cashApplied = Math.min(Math.max(0, collCash), Math.max(0, agreedCash))
+  var cashSurplus = Math.max(0, collCash) - cashApplied
   var pendingCash = agreedCash - cashApplied
 
+  var collBankHidden = Math.round(collBank / 10)
   var bankNeedHidden = Math.round(agreedBank / 10)
-  var bankAppliedHidden = Math.min(pool, Math.max(0, bankNeedHidden))
-  pool -= bankAppliedHidden
+  var bankAppliedHidden = Math.min(Math.max(0, collBankHidden), Math.max(0, bankNeedHidden))
+  var bankSurplusHidden = Math.max(0, collBankHidden) - bankAppliedHidden
   var pendingBank = agreedBank - bankAppliedHidden * 10
+
+  var pool = cashSurplus + bankSurplusHidden
+
+  var bankDeficitHidden = Math.max(0, Math.round(pendingBank / 10))
+  var bankCoverHidden = Math.min(pool, bankDeficitHidden)
+  pool -= bankCoverHidden
+  pendingBank -= bankCoverHidden * 10
 
   var taxNeedHidden = Math.round(tax / 10)
   var taxAppliedHidden = Math.min(pool, Math.max(0, taxNeedHidden))
@@ -2003,7 +2013,11 @@ function EventLedger(props) {
                   {realContracts.map(function (c) {
                     var bc = balanceByContractList && balanceByContractList.find(function (x) { return x.contract_no === c.contract_no && x.department === c.department })
                     var b = bc ? bc.balance : null
-                    var pend = b ? Number(b.pending_cash_paise || 0) + Number(b.pending_bank_paise || 0) : null
+                    // pending_cash_paise is on the hidden ÷10 cash scale (same convention
+                    // _settleAcrossChannels above returns) -- missing the ×10 here understated
+                    // "due" by roughly the cash component's masking factor, and silently
+                    // dropped pending_tax_paise entirely.
+                    var pend = b ? Number(b.pending_cash_paise || 0) * 10 + Number(b.pending_bank_paise || 0) + Number(b.pending_tax_paise || 0) : null
                     return (
                       <div key={c.department + '|' + c.contract_no} className="px-4 py-3 space-y-1.5">
                         <div className="flex items-center justify-between gap-3">

@@ -40,29 +40,53 @@ function pickOneCanonical(rows) {
 
 var EVT_COLS = 'id, event_name, function_date, venue_name, location, client_name, session, department, contract_no, lms_cancelled_at'
 
-// Collected money doesn't arrive earmarked by channel -- a guest who was
-// agreed to pay bank + tax but paid the whole thing in cash still settled
-// the contract, even though cash/bank/tax are tracked as separate targets.
-// Pools everything collected into one hidden-cash-scale total (bank
-// converted down via /10, the same scale collCash/agreedCash already use)
-// and allocates it against agreed cash, then bank, then tax, in that order
-// -- confirmed live: a contract paid entirely in cash showed Agreed Bank and
-// Agreed Tax both still fully pending while cash showed a huge, confusing
-// over-collection, even though the whole deal was genuinely settled.
-// Whatever's left after all three targets are satisfied is real
+// Each channel settles its OWN target first -- cash collected against agreed
+// cash, bank collected against agreed bank -- and only genuine surplus (money
+// collected on a channel beyond what that channel's own target needed) spills
+// over to help a shortfall elsewhere, cash-surplus/bank-surplus pooled and
+// applied bank-then-tax, same priority order as before.
+//
+// This replaces an earlier version that pooled EVERYTHING collected (cash +
+// bank) into one total and always drained it into the cash target first,
+// regardless of which channel the money actually came in on. That was built
+// for one real case -- a guest agreed to pay bank + tax but paid the whole
+// thing in cash, which should still settle the deal instead of showing cash
+// hugely over-collected while bank/tax sat fully pending -- but it broke the
+// mirror case just as badly: confirmed live on Decor contract #00313 (agreed
+// cash ₹4,25,000 / bank ₹1,50,000 / tax ₹27,000), where ₹2,00,000 cash +
+// ₹1,77,000 genuinely bank-tagged collections (sitting right there in the
+// Collections tab) left Bank+Tax showing as 100% pending -- the cash-first
+// drain silently swallowed the real bank money into covering the cash
+// shortfall before bank ever got a look at its own target, even though bank
+// had actually been paid in full (₹1,77,000 against a ₹1,77,000 bank+tax
+// target) and only cash was genuinely short.
+//
+// Own-channel-first fixes that: bank's own ₹1,77,000 clears bank (₹1,50,000)
+// then tax (₹27,000) with ₹0 surplus left, cash's own ₹2,00,000 against
+// ₹4,25,000 leaves a real ₹2,25,000 cash shortfall with no surplus anywhere
+// to cross-subsidize it -- Pending now correctly reads Bank ₹0 / Cash
+// ₹2,25,000, same ₹2,25,000 total still owed either way.
+//
+// Whatever surplus remains after bank and tax are both fully covered is real
 // over-collection beyond the whole deal, folded back into cash (negative =
-// over-collected), the same convention pending_cash_paise already had.
+// over-collected), same convention as before.
 export function settleAcrossChannels(agreedCash, collCash, agreedBank, collBank, tax) {
-  var pool = collCash + Math.round(collBank / 10)
-
-  var cashApplied = Math.min(pool, Math.max(0, agreedCash))
-  pool -= cashApplied
+  var cashApplied = Math.min(Math.max(0, collCash), Math.max(0, agreedCash))
+  var cashSurplus = Math.max(0, collCash) - cashApplied
   var pendingCash = agreedCash - cashApplied
 
+  var collBankHidden = Math.round(collBank / 10)
   var bankNeedHidden = Math.round(agreedBank / 10)
-  var bankAppliedHidden = Math.min(pool, Math.max(0, bankNeedHidden))
-  pool -= bankAppliedHidden
+  var bankAppliedHidden = Math.min(Math.max(0, collBankHidden), Math.max(0, bankNeedHidden))
+  var bankSurplusHidden = Math.max(0, collBankHidden) - bankAppliedHidden
   var pendingBank = agreedBank - bankAppliedHidden * 10
+
+  var pool = cashSurplus + bankSurplusHidden
+
+  var bankDeficitHidden = Math.max(0, Math.round(pendingBank / 10))
+  var bankCoverHidden = Math.min(pool, bankDeficitHidden)
+  pool -= bankCoverHidden
+  pendingBank -= bankCoverHidden * 10
 
   var taxNeedHidden = Math.round(tax / 10)
   var taxAppliedHidden = Math.min(pool, Math.max(0, taxNeedHidden))
