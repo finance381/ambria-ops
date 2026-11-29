@@ -398,6 +398,12 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
   // now admin/auditor or an explicit grant only — being the sender or
   // recipient no longer qualifies on its own.
   var canCancelTransfer = isAdmin || isAuditor || hasPerm(permsNew, 'finance.wallet.cancel_transfer')
+  // Gates both the "Wallet Matched" button and the remove (×) control on a
+  // marker it already added — the RPC itself additionally restricts delete
+  // to the marker's own creator or admin/auditor, same rule as
+  // fn_toggle_wallet_check2, so this client-side check only needs to decide
+  // whether to show the control at all.
+  var canMarkMatched = hasPerm(permsNew, 'finance.wallet.mark_matched')
   var [checkingTxnId, setCheckingTxnId] = useState(null)
   var [checking2TxnId, setChecking2TxnId] = useState(null)
   var [checkingExpId, setCheckingExpId] = useState(null)
@@ -441,6 +447,13 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
   var [walletProfiles, setWalletProfiles] = useState({})
   var [selectedWallet, setSelectedWallet] = useState(null)
   var [walletTxns, setWalletTxns] = useState([])
+  // "Wallet Matched" checkpoints — a zero-amount separator in the same
+  // transaction timeline, never a money movement. Fetched alongside
+  // walletTxns (same user, same openWalletTxns lifecycle) but kept in its
+  // own state so it never touches walletTxns itself — that keeps it out of
+  // stats/CSV/PDF export, which all read walletTxns directly.
+  var [walletMarkers, setWalletMarkers] = useState([])
+  var [markerBusy, setMarkerBusy] = useState(false)
   var [txnFrom, setTxnFrom] = useState('')
   var [txnTo, setTxnTo] = useState('')
   var [txnRefType, setTxnRefType] = useState('')
@@ -899,6 +912,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     if (wallet) setSelectedWallet(wallet)
     var wid = (wallet || selectedWallet)?.id
     if (!wid) return
+    var ownerUserId = (wallet || selectedWallet)?.user_id
 
     var ticket = ++txnReqRef.current
     function current() { return txnReqRef.current === ticket }
@@ -915,6 +929,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
       // person, and showing their rows under this person's name for a second
       // would be worse than showing nothing.
       setWalletTxns([])
+      setWalletMarkers([])
       setTransferParties({})
       setExpenseRefs({})
       setPaymentRefs({})
@@ -942,6 +957,10 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
       setWalletView('transactions')
     }
     setTxnsLoading(true)
+    // Independent of the transactions query below — a marker is its own
+    // table, scoped to the wallet's owner, not to a real wallets row (which
+    // the 'no_wallet_' synthetic-id case right below doesn't have yet).
+    loadWalletMarkers(ownerUserId)
 
     // loadAllWallets() invents a synthetic id ('no_wallet_' + user id) for a
     // profile that has never had a real wallets row — there's nothing in
@@ -1293,6 +1312,58 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     refreshBalance()
     loadTransfers()
     refreshView()
+  }
+
+  // One query, independent of the big openWalletTxns pipeline above — markers
+  // live in their own table and don't need any of walletTxns' expense/
+  // transfer/collection enrichment. Resolves creator names through the same
+  // fn_profile_names path the rest of this file uses (RLS on profiles only
+  // lets a user read their own row), skipping ids walletProfiles already has.
+  async function loadWalletMarkers(userId) {
+    if (!userId) { setWalletMarkers([]); return }
+    var { data, error } = await supabase.from('wallet_reconciliation_markers')
+      .select('id, created_by, created_at')
+      .eq('user_id', userId)
+      .is('deleted_at', null)
+      .order('created_at', { ascending: false })
+    if (error) { setWalletMarkers([]); return }
+    var rows = data || []
+    setWalletMarkers(rows)
+    var seen = {}
+    var missing = rows.map(function (m) { return m.created_by }).filter(function (id) {
+      if (!id || seen[id] || walletProfiles[id]) return false
+      seen[id] = true
+      return true
+    })
+    if (missing.length > 0) {
+      var { data: pData } = await supabase.rpc('fn_profile_names', { p_ids: missing })
+      var pMap = {}
+      ;(pData || []).forEach(function (p) { pMap[p.id] = p })
+      setWalletProfiles(function (prev) { return Object.assign({}, prev, pMap) })
+    }
+  }
+
+  // Button handler — adds a checkpoint for the currently open wallet.
+  async function addWalletMatchedMarker() {
+    if (!selectedWallet || markerBusy) return
+    var uName = (walletProfiles[selectedWallet.user_id] && walletProfiles[selectedWallet.user_id].name) || 'this user'
+    if (!(await appConfirm('Mark ' + uName + '’s wallet as matched up to now? This adds a checkpoint row to the transaction history — it’s not a money movement, and can be removed later if added by mistake.'))) return
+    setMarkerBusy(true)
+    var { error } = await supabase.rpc('fn_add_wallet_matched_marker', { p_user_id: selectedWallet.user_id })
+    setMarkerBusy(false)
+    if (error) { alert('Could not add marker: ' + error.message); return }
+    loadWalletMarkers(selectedWallet.user_id)
+  }
+
+  // Row-level remove (×) — the RPC itself re-checks that this is either the
+  // marker's own creator or an admin/auditor (fn_delete_wallet_matched_marker,
+  // same rule as fn_toggle_wallet_check2's un-check), so a rejected call here
+  // just surfaces that message rather than re-deriving the same check.
+  async function deleteWalletMatchedMarker(marker) {
+    if (!(await appConfirm('Remove this "Wallet Matched" checkpoint? This only removes the marker — no transactions or balances are affected.'))) return
+    var { error } = await supabase.rpc('fn_delete_wallet_matched_marker', { p_marker_id: marker.id })
+    if (error) { alert('Could not remove marker: ' + error.message); return }
+    setWalletMarkers(function (prev) { return prev.filter(function (x) { return x.id !== marker.id }) })
   }
 
   async function cancelTransfer(t) {
@@ -4776,6 +4847,31 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
   // ═══════════════════════════════════════════════
   if (walletView === 'transactions' && selectedWallet) {
     var txnUser = walletProfiles[selectedWallet.user_id] || {}
+    // A marker never goes through renderTxnRow below — it has none of the
+    // shape (amount, balance, reference_type) that function's logic keys
+    // off, so it gets its own small row instead of threading _isMarker
+    // checks through 240 lines built for real transactions.
+    function renderMarkerRow(m) {
+      var who = (walletProfiles[m.created_by] && walletProfiles[m.created_by].name) || '—'
+      return (
+        <div key={m.id} className="flex items-center gap-3 px-3.5 py-2.5 bg-emerald-50/60 border border-emerald-200 rounded-xl">
+          <span aria-hidden="true" className="shrink-0 w-8 h-8 rounded-lg bg-emerald-100 text-emerald-700 inline-flex items-center justify-center">
+            <Icon name="checkCircle" size={16} />
+          </span>
+          <div className="flex-1 min-w-0">
+            <p className="text-[13px] font-bold text-emerald-800">All wallet balance matched</p>
+            <p className="text-[11.5px] text-emerald-600">by {who} · {formatDate(m.created_at)}</p>
+          </div>
+          {canMarkMatched && (
+            <button type="button" onClick={function (ev) { ev.stopPropagation(); deleteWalletMatchedMarker(m) }}
+              aria-label="Remove marker"
+              className="shrink-0 w-7 h-7 inline-flex items-center justify-center rounded-lg text-emerald-500 hover:bg-emerald-100 hover:text-emerald-800 transition-colors">
+              <Icon name="close" size={13} />
+            </button>
+          )}
+        </div>
+      )
+    }
     // One row, drawn the same whichever layout asks for it. It was written
     // inline in the list; the desktop layout needs the same row inside a
     // different card, and 240 lines is not something to keep two copies of.
@@ -5397,10 +5493,21 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
         return !(xp && xp.deleted_at)
       })
       var rows = mergeExpenseWalletRows(visible)
+      // Marker checkpoints merge in here, after the expense-row grouping
+      // above (they're never expense rows so mergeExpenseWalletRows would
+      // just pass them straight through anyway) — kept always visible below
+      // regardless of the Type filter (which is really a server-side
+      // reference_type filter on the walletTxns query and never touches this
+      // separate table) or the search box, since they're orientation
+      // context, not something that should vanish when you filter down.
+      rows = rows.concat(walletMarkers.map(function (m) {
+        return { _isMarker: true, id: m.id, created_by: m.created_by, created_at: m.created_at, _sortAt: m.created_at, amount_paise: 0, type: 'credit' }
+      }))
       var q = txnSearch.trim().toLowerCase()
       if (q) {
         var qNum = q.replace(/[,\s]/g, '').replace(/pts?$/, '')
         rows = rows.filter(function (t) {
+          if (t._isMarker) return true
           var isExp = (t.reference_type === 'expense' || t.reference_type === 'expense_refund') && t.reference_id
           var xp = isExp ? expenseRefs[t.reference_id] : null
           var text = [
@@ -5538,18 +5645,29 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                 Green and red on a pair of downloads read as a verdict on the
                 file — one safe, one dangerous — when the only thing that
                 differs is the format, which the word already says. */}
-            {walletTxns.length > 0 && (
-              <div className="shrink-0 flex items-center gap-2">
-                <button type="button" onClick={exportWalletCSV}
-                  className="inline-flex items-center gap-2 h-10 px-3.5 rounded-xl text-[13px] font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 hover:text-slate-900 active:scale-[0.98] disabled:opacity-60 transition-all">
-                  <Icon name="download" size={15} className="text-slate-400" />
-                  Download CSV
-                </button>
-                <button type="button" onClick={exportWalletPDF} disabled={pdfBusy}
-                  className="inline-flex items-center gap-2 h-10 px-3.5 rounded-xl text-[13px] font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 hover:text-slate-900 active:scale-[0.98] disabled:opacity-60 transition-all">
-                  <Icon name={pdfBusy ? 'refresh' : 'fileText'} size={15} className="text-slate-400" />
-                  {pdfBusy ? 'Generating…' : 'Download PDF'}
-                </button>
+            {(walletTxns.length > 0 || canMarkMatched) && (
+              <div className="shrink-0 flex items-center gap-2 flex-wrap justify-end">
+                {canMarkMatched && (
+                  <button type="button" onClick={addWalletMatchedMarker} disabled={markerBusy}
+                    className="inline-flex items-center gap-2 h-10 px-3.5 rounded-xl text-[13px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 active:scale-[0.98] disabled:opacity-60 transition-all">
+                    <Icon name={markerBusy ? 'refresh' : 'checkCircle'} size={15} />
+                    {markerBusy ? 'Marking…' : 'Wallet Matched'}
+                  </button>
+                )}
+                {walletTxns.length > 0 && (
+                  <>
+                    <button type="button" onClick={exportWalletCSV}
+                      className="inline-flex items-center gap-2 h-10 px-3.5 rounded-xl text-[13px] font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 hover:text-slate-900 active:scale-[0.98] disabled:opacity-60 transition-all">
+                      <Icon name="download" size={15} className="text-slate-400" />
+                      Download CSV
+                    </button>
+                    <button type="button" onClick={exportWalletPDF} disabled={pdfBusy}
+                      className="inline-flex items-center gap-2 h-10 px-3.5 rounded-xl text-[13px] font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 hover:text-slate-900 active:scale-[0.98] disabled:opacity-60 transition-all">
+                      <Icon name={pdfBusy ? 'refresh' : 'fileText'} size={15} className="text-slate-400" />
+                      {pdfBusy ? 'Generating…' : 'Download PDF'}
+                    </button>
+                  </>
+                )}
               </div>
             )}
           </div>
@@ -5776,7 +5894,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
               <>
                 {/* scroll-mt clears the sticky header the rows slide under, so
                     Next lands on the first row rather than just above it. */}
-                <div ref={txnListRef} className="p-3 space-y-2 scroll-mt-24">{pagedTxns.map(renderTxnRow)}</div>
+                <div ref={txnListRef} className="p-3 space-y-2 scroll-mt-24">{pagedTxns.map(function (t) { return t._isMarker ? renderMarkerRow(t) : renderTxnRow(t) })}</div>
                 {renderTxnPager()}
               </>
             )}
@@ -5836,18 +5954,29 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                 data-notranslate>{formatPoints(selectedWallet.balance_paise)}</span>
             </div>
 
-            {walletTxns.length > 0 && (
-              <div className="shrink-0 flex gap-2">
-                <button type="button" onClick={exportWalletCSV} title="Export CSV"
-                  className="inline-flex items-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-xl text-[12px] font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 hover:text-slate-900 active:scale-[0.98] disabled:opacity-60 transition-all">
-                  <Icon name="download" size={15} className="text-slate-400" />
-                  <span className="hidden sm:inline">CSV</span>
-                </button>
-                <button type="button" onClick={exportWalletPDF} disabled={pdfBusy} title="Export PDF"
-                  className="inline-flex items-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-xl text-[12px] font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 hover:text-slate-900 active:scale-[0.98] disabled:opacity-60 transition-all">
-                  <Icon name={pdfBusy ? 'refresh' : 'fileText'} size={14} className="text-slate-400" />
-                  <span className="hidden sm:inline">{pdfBusy ? 'Generating…' : 'PDF'}</span>
-                </button>
+            {(walletTxns.length > 0 || canMarkMatched) && (
+              <div className="shrink-0 flex gap-2 flex-wrap justify-end">
+                {canMarkMatched && (
+                  <button type="button" onClick={addWalletMatchedMarker} disabled={markerBusy} title="Mark wallet as matched"
+                    className="inline-flex items-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-xl text-[12px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 active:scale-[0.98] disabled:opacity-60 transition-all">
+                    <Icon name={markerBusy ? 'refresh' : 'checkCircle'} size={14} />
+                    <span className="hidden sm:inline">{markerBusy ? 'Marking…' : 'Wallet Matched'}</span>
+                  </button>
+                )}
+                {walletTxns.length > 0 && (
+                  <>
+                    <button type="button" onClick={exportWalletCSV} title="Export CSV"
+                      className="inline-flex items-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-xl text-[12px] font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 hover:text-slate-900 active:scale-[0.98] disabled:opacity-60 transition-all">
+                      <Icon name="download" size={15} className="text-slate-400" />
+                      <span className="hidden sm:inline">CSV</span>
+                    </button>
+                    <button type="button" onClick={exportWalletPDF} disabled={pdfBusy} title="Export PDF"
+                      className="inline-flex items-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-xl text-[12px] font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 hover:text-slate-900 active:scale-[0.98] disabled:opacity-60 transition-all">
+                      <Icon name={pdfBusy ? 'refresh' : 'fileText'} size={14} className="text-slate-400" />
+                      <span className="hidden sm:inline">{pdfBusy ? 'Generating…' : 'PDF'}</span>
+                    </button>
+                  </>
+                )}
               </div>
             )}
           </div>
@@ -6057,7 +6186,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
         ) : (
           <>
             <div ref={txnListRef} className="space-y-2 scroll-mt-20">
-              {pagedTxns.map(renderTxnRow)}
+              {pagedTxns.map(function (t) { return t._isMarker ? renderMarkerRow(t) : renderTxnRow(t) })}
             </div>
             {renderTxnPager()}
           </>
