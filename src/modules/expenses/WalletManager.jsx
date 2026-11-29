@@ -2555,7 +2555,28 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
       var xp = isExpRow ? expenseRefs[t.reference_id] : null
       return !(xp && xp.deleted_at)
     })
-    return mergeExpenseWalletRows(visible)
+    var rows = mergeExpenseWalletRows(visible)
+    // "Wallet Matched" checkpoints belong in the exported statement too --
+    // that's the whole point of one (a reviewer re-matching this wallet
+    // later shouldn't have to redo everything above a point someone already
+    // confirmed). No amount/balance of their own, so both exports' gap/
+    // continuity checks must skip them the same way they already skip a
+    // merged row (see _isMarker checks in exportWalletPDF).
+    return rows.concat(walletMarkers.map(function (m) {
+      return {
+        _isMarker: true,
+        id: 'marker_' + m.id,
+        created_at: m.created_at,
+        _sortAt: m.created_at,
+        type: 'credit',
+        amount_paise: 0,
+        balance_after_paise: null,
+        description: 'All wallet balance matched',
+        performed_by: m.created_by,
+        reference_type: 'wallet_matched',
+        reference_id: m.id,
+      }
+    }))
   }
 
   // A transfer is logged (both sides) only once the recipient confirms it,
@@ -2584,6 +2605,16 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     var rows = getExportRows().sort(function (a, b) {
       return new Date(b._sortAt || b.created_at) - new Date(a._sortAt || a.created_at)
     }).map(function (t) {
+      if (t._isMarker) {
+        return [
+          String(t.created_at).split('T')[0],
+          'checkpoint',
+          '', '',
+          t.description + ' (by ' + (walletProfiles[t.performed_by]?.name || '—') + ')',
+          walletProfiles[t.performed_by]?.name || '—',
+          '',
+        ].join(',')
+      }
       var isExpRow = (t.reference_type === 'expense' || t.reference_type === 'expense_refund') && t.reference_id
       var isDeletedExp = isExpRow && !!expenseRefs[t.reference_id] && !!expenseRefs[t.reference_id].deleted_at
       var dd = displayDateFor(t)
@@ -2663,6 +2694,13 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
       // offers — sub-type fields, a per-allocation breakdown with right-pinned
       // amounts, event name, counterparty, payment mode, etc.
       function particularsLinesFor(t) {
+        if (t._isMarker) {
+          return [
+            { kind: 'header', text: 'WALLET MATCHED' },
+            { kind: 'desc', text: t.description },
+            { kind: 'chip', text: 'by ' + (walletProfiles[t.performed_by]?.name || '—') },
+          ]
+        }
         var refLabel = REF_TYPE_LABELS[t.reference_type] || (t.reference_type || '')
         var refNo = t.reference_id ? String(t.reference_id).slice(0, 10) : ''
         var e = (t.reference_type === 'expense' || t.reference_type === 'expense_refund') && t.reference_id
@@ -2747,7 +2785,9 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
       doc.setFont(FONT, 'normal'); doc.text(userName + (userEmail ? '  (' + userEmail + ')' : ''), 28, y)
       y += 5
       doc.setFont(FONT, 'bold'); doc.text('Period:', 10, y)
-      doc.setFont(FONT, 'normal'); doc.text(fmtD(periodFrom) + '  to  ' + fmtD(periodTo) + '     (' + chrono.length + ' transactions)', 28, y)
+      var chronoTxnCount = chrono.filter(function (t) { return !t._isMarker }).length
+      var chronoMarkerCount = chrono.length - chronoTxnCount
+      doc.setFont(FONT, 'normal'); doc.text(fmtD(periodFrom) + '  to  ' + fmtD(periodTo) + '     (' + chronoTxnCount + ' transactions' + (chronoMarkerCount > 0 ? ', ' + chronoMarkerCount + ' matched checkpoint' + (chronoMarkerCount > 1 ? 's' : '') : '') + ')', 28, y)
       y += 7
 
       // Summary strip
@@ -2800,7 +2840,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
         // step -- it can legitimately span other unrelated rows in between --
         // so neither it nor a merged neighbor can be checked this way (mirrors
         // the on-screen gap check in renderTxnRow).
-        if (prevRow && !t._isMerged && !prevRow._isMerged) {
+        if (prevRow && !t._isMerged && !t._isMarker && !prevRow._isMerged && !prevRow._isMarker) {
           var expectedBal = (prevRow.balance_after_paise || 0) + (t.type === 'credit' ? (t.amount_paise || 0) : -(t.amount_paise || 0))
           var balGap = (t.balance_after_paise || 0) - expectedBal
           if (Math.abs(balGap) >= 100) {
@@ -2822,6 +2862,9 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
           }
         }
         particularsMeta.push(pLines)
+        if (t._isMarker) {
+          return [plainDateLines(dm, ''), plainParticularsLines(pLines).join('\n'), '', '', '']
+        }
         var isCredit = t.type === 'credit'
         var amt = fmtN(t.amount_paise || 0)
         return [
