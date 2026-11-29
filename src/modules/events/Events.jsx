@@ -110,6 +110,24 @@ function Events({ profile }) {
   var [filtersOpen, setFiltersOpen] = useState(false)
   var [extraPlateSummary, setExtraPlateSummary] = useState(null)
   var [linkedProjects, setLinkedProjects] = useState([])
+  // Function Add-on: a simple line-item charge tagged to one function (not a
+  // whole separate Decor/Entertainment contract) -- ContractList.jsx folds
+  // these into that contract's Total Deal/collection needed the same way it
+  // already folds in a linked add-on contract's package amount.
+  var [functionAddons, setFunctionAddons] = useState([])
+  var [addonModalOpen, setAddonModalOpen] = useState(false)
+  var [editingAddon, setEditingAddon] = useState(null)
+  var [addonName, setAddonName] = useState('')
+  var [addonQty, setAddonQty] = useState('')
+  var [addonRate, setAddonRate] = useState('')
+  var [addonAmount, setAddonAmount] = useState('')
+  var [addonDesc, setAddonDesc] = useState('')
+  // Which of rate/amount the user last typed into directly -- qty changing
+  // re-derives whichever one ISN'T this, same direction the user already
+  // picked (enter qty+rate -> amount fills; enter qty+amount -> rate fills).
+  var [addonDriver, setAddonDriver] = useState('rate')
+  var [addonSaving, setAddonSaving] = useState(false)
+  var [addonError, setAddonError] = useState('')
   var refData = useReferenceData()
   var venueMap = useMemo(function () {
     var m = {}
@@ -128,6 +146,7 @@ function Events({ profile }) {
   var [syncSubscriberBaseline, setSyncSubscriberBaseline] = useState([])
   var canQuickSend = hasPerm(permsNew, 'broadcast.quicksend')
   var canMergeEvents = hasPerm(permsNew, 'events.list.merge')
+  var canAddFunctionAddon = hasPerm(permsNew, 'events.list.addon')
   // the client popup's combined P&L is for finance/admin only
   var canSeePnL = hasPerm(permsNew, 'finance.ledgers.event') || hasPerm(permsNew, 'admin.dashboard')
   var [quickSendGroup, setQuickSendGroup] = useState(null)
@@ -174,6 +193,101 @@ function Events({ profile }) {
       setExtraPlateSummary(eps)
     })
   }, [selectedFunction])
+
+  function loadFunctionAddons(eventId) {
+    return supabase.from('event_addons').select('*').eq('event_id', eventId).is('deleted_at', null)
+      .order('created_at').then(function (res) { setFunctionAddons(res.data || []) })
+  }
+
+  useEffect(function () {
+    if (!selectedFunction) { setFunctionAddons([]); return }
+    loadFunctionAddons(selectedFunction.id)
+  }, [selectedFunction])
+
+  function resetAddonForm() {
+    setEditingAddon(null)
+    setAddonName(''); setAddonQty(''); setAddonRate(''); setAddonAmount(''); setAddonDesc('')
+    setAddonDriver('rate'); setAddonError('')
+  }
+
+  function openAddAddon() {
+    resetAddonForm()
+    setAddonModalOpen(true)
+  }
+
+  function openEditAddon(a) {
+    setEditingAddon(a)
+    setAddonName(a.name)
+    setAddonQty(String(a.qty))
+    setAddonRate(String(a.rate_paise / 100))
+    setAddonAmount(String(a.amount_paise / 100))
+    setAddonDesc(a.description || '')
+    setAddonDriver('rate')
+    setAddonError('')
+    setAddonModalOpen(true)
+  }
+
+  // qty * rate -> amount, or amount / qty -> rate, whichever the OTHER field
+  // is (addonDriver names which of rate/amount is the one the user is
+  // actively typing — qty always re-derives the other one from it).
+  function onAddonQtyChange(v) {
+    setAddonQty(v)
+    var qtyNum = Number(v)
+    if (!qtyNum || qtyNum <= 0) return
+    if (addonDriver === 'amount') {
+      var amtNum = Number(addonAmount)
+      if (addonAmount !== '' && !isNaN(amtNum) && amtNum >= 0) setAddonRate(String(Math.round((amtNum / qtyNum) * 100) / 100))
+    } else {
+      var rateNum = Number(addonRate)
+      if (addonRate !== '' && !isNaN(rateNum) && rateNum >= 0) setAddonAmount(String(Math.round(qtyNum * rateNum * 100) / 100))
+    }
+  }
+  function onAddonRateChange(v) {
+    setAddonRate(v)
+    setAddonDriver('rate')
+    var qtyNum = Number(addonQty)
+    var rateNum = Number(v)
+    if (qtyNum > 0 && v !== '' && !isNaN(rateNum) && rateNum >= 0) setAddonAmount(String(Math.round(qtyNum * rateNum * 100) / 100))
+  }
+  function onAddonAmountChange(v) {
+    setAddonAmount(v)
+    setAddonDriver('amount')
+    var qtyNum = Number(addonQty)
+    var amtNum = Number(v)
+    if (qtyNum > 0 && v !== '' && !isNaN(amtNum) && amtNum >= 0) setAddonRate(String(Math.round((amtNum / qtyNum) * 100) / 100))
+  }
+
+  async function saveAddon() {
+    if (addonSaving || !selectedFunction) return
+    var name = addonName.trim()
+    var qtyNum = Number(addonQty)
+    var rateNum = Number(addonRate)
+    var amountNum = Number(addonAmount)
+    if (!name) { setAddonError('Name is required'); return }
+    if (!addonQty || isNaN(qtyNum) || qtyNum <= 0) { setAddonError('Enter a valid qty'); return }
+    if (addonRate === '' || isNaN(rateNum) || rateNum < 0) { setAddonError('Enter a valid rate'); return }
+    if (addonAmount === '' || isNaN(amountNum) || amountNum < 0) { setAddonError('Enter a valid amount'); return }
+    setAddonSaving(true)
+    setAddonError('')
+    var ratePaise = Math.round(rateNum * 100)
+    var amountPaise = Math.round(amountNum * 100)
+    var desc = addonDesc.trim() || null
+    var res = editingAddon
+      ? await supabase.rpc('fn_update_event_addon', { p_addon_id: editingAddon.id, p_name: name, p_qty: qtyNum, p_rate_paise: ratePaise, p_amount_paise: amountPaise, p_description: desc })
+      : await supabase.rpc('fn_add_event_addon', { p_event_id: selectedFunction.id, p_name: name, p_qty: qtyNum, p_rate_paise: ratePaise, p_amount_paise: amountPaise, p_description: desc })
+    setAddonSaving(false)
+    if (res.error) { setAddonError(res.error.message || 'Save failed'); return }
+    setAddonModalOpen(false)
+    resetAddonForm()
+    loadFunctionAddons(selectedFunction.id)
+  }
+
+  async function deleteAddon(a) {
+    if (!(await appConfirm('Remove add-on "' + a.name + '" (' + formatPaise(a.amount_paise) + ')? This also removes it from the contract’s collection needed.'))) return
+    var res = await supabase.rpc('fn_delete_event_addon', { p_addon_id: a.id })
+    if (res.error) { alert('Could not remove: ' + res.error.message); return }
+    setFunctionAddons(function (prev) { return prev.filter(function (x) { return x.id !== a.id }) })
+  }
 
   useEffect(function () {
     if (!selectedFunction) { setLinkedProjects([]); return }
@@ -727,6 +841,57 @@ function Events({ profile }) {
               )}
             </div>
 
+            {/* Function Add-on — a simple line-item charge tagged to this one
+                function (not a whole separate Decor/Entertainment contract).
+                ContractList.jsx shows the same list and folds its total into
+                that contract's Total Deal/collection needed. */}
+            {(canAddFunctionAddon || functionAddons.length > 0) && (
+              <div className="bg-indigo-50/50 border border-indigo-100 rounded-lg p-4 space-y-2">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-bold text-indigo-700 uppercase tracking-wider">Function Add-ons</h4>
+                  {canAddFunctionAddon && (
+                    <button type="button" onClick={openAddAddon}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 hover:text-indigo-800">
+                      <Icon name="plus" size={13} /> Function Add-on
+                    </button>
+                  )}
+                </div>
+                {functionAddons.length === 0 ? (
+                  <p className="text-xs text-gray-400">None added yet.</p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {functionAddons.map(function (a) {
+                      return (
+                        <div key={a.id} className="flex items-start justify-between gap-2 bg-white border border-gray-200 rounded-lg px-3 py-2">
+                          <div className="min-w-0 flex-1">
+                            <p className="text-sm font-semibold text-gray-800 truncate">{a.name}</p>
+                            <p className="text-[11px] text-gray-500" data-notranslate>
+                              {a.qty} × {formatPaise(a.rate_paise)} = {formatPaise(a.amount_paise)}
+                            </p>
+                            {a.description && <p className="text-[11px] text-gray-400 mt-0.5">{a.description}</p>}
+                          </div>
+                          {canAddFunctionAddon && (
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button type="button" onClick={function () { openEditAddon(a) }}
+                                aria-label="Edit add-on"
+                                className="w-7 h-7 inline-flex items-center justify-center rounded-lg text-gray-400 hover:bg-gray-100 hover:text-gray-700 transition-colors">
+                                <Icon name="edit" size={13} />
+                              </button>
+                              <button type="button" onClick={function () { deleteAddon(a) }}
+                                aria-label="Remove add-on"
+                                className="w-7 h-7 inline-flex items-center justify-center rounded-lg text-red-400 hover:bg-red-50 hover:text-red-600 transition-colors">
+                                <Icon name="close" size={13} />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Extra Plate summary — visible when activity exists */}
             {extraPlateSummary && (extraPlateSummary.issued_active !== 0 || extraPlateSummary.collections_active > 0 || extraPlateSummary.issued_cancelled > 0 || extraPlateSummary.collections_cancelled > 0) && (function () {
               var hasMoneyPerm = isAdmin || hasPerm(permsNew, 'events.extra_plate_collect')
@@ -850,6 +1015,64 @@ function Events({ profile }) {
             </button>
           </div>
         )}
+      </Modal>
+
+      {/* ═══ FUNCTION ADD-ON FORM ═══ */}
+      <Modal open={addonModalOpen} onClose={function () { if (!addonSaving) { setAddonModalOpen(false); resetAddonForm() } }}
+        title={editingAddon ? 'Edit Function Add-on' : 'Function Add-on'}>
+        <div className="space-y-3">
+          {addonError && (
+            <p className="text-xs font-semibold text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{addonError}</p>
+          )}
+          <div>
+            <label className="block text-xs font-medium text-gray-600 mb-1">Add-on name</label>
+            <input type="text" value={addonName} onChange={function (e) { setAddonName(e.target.value) }}
+              placeholder="e.g. Extra fog machine"
+              className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              style={{ fontSize: '16px' }} />
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            <div>
+              <label className="block text-xs font-medium text-gray-600 mb-1">Qty</label>
+              <input type="number" inputMode="decimal" value={addonQty} onChange={function (e) { onAddonQtyChange(e.target.value) }}
+                placeholder="0" min="0" step="any"
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                style={{ fontSize: '16px' }} />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-600 mb-1">Rate (₹)</label>
+              <input type="number" inputMode="decimal" value={addonRate} onChange={function (e) { onAddonRateChange(e.target.value) }}
+                placeholder="0" min="0" step="any"
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                style={{ fontSize: '16px' }} />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-600 mb-1">Amount (₹)</label>
+              <input type="number" inputMode="decimal" value={addonAmount} onChange={function (e) { onAddonAmountChange(e.target.value) }}
+                placeholder="0" min="0" step="any"
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                style={{ fontSize: '16px' }} />
+            </div>
+          </div>
+          <p className="text-[11px] text-gray-400">Enter qty + rate to auto-fill amount, or qty + amount to auto-fill rate.</p>
+          <div>
+            <label className="block text-xs font-medium text-gray-600 mb-1">Description</label>
+            <textarea value={addonDesc} onChange={function (e) { setAddonDesc(e.target.value) }} rows={2}
+              className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm resize-none focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              style={{ fontSize: '16px' }} />
+          </div>
+          <div className="flex gap-2 pt-1">
+            <button type="button" onClick={function () { if (!addonSaving) { setAddonModalOpen(false); resetAddonForm() } }}
+              disabled={addonSaving}
+              className="flex-1 h-10 text-sm font-bold text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 disabled:opacity-40 transition-colors">
+              Cancel
+            </button>
+            <button type="button" onClick={saveAddon} disabled={addonSaving}
+              className="flex-1 h-10 text-sm font-bold text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 disabled:opacity-40 transition-colors">
+              {addonSaving ? 'Saving…' : (editingAddon ? 'Save changes' : 'Add')}
+            </button>
+          </div>
+        </div>
       </Modal>
     </div>
   )
