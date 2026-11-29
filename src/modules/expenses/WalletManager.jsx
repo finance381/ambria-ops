@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { supabase, edgeFnErrorMessage } from '../../lib/supabase'
+import { fetchPickableDepartments } from '../../lib/departments'
 import { stopAllVoice } from '../../lib/voiceRegistry'
 import { formatDate, formatPoints, formatPointsPlain } from '../../lib/format'
 import { logActivity } from '../../lib/logger'
@@ -1521,8 +1522,8 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     }
     if (oiDepartments.length === 0) {
       Promise.all([
-        supabase.from('departments').select('id, name').order('name'),
-        supabase.from('sub_departments').select('id, department_id'),
+        fetchPickableDepartments(),
+        supabase.from('sub_departments').select('id, department_id, departments!inner(hide_from_lists)').eq('active', true).eq('departments.hide_from_lists', false),
         supabase.from('expense_types').select('id, name, department_id, sub_department_id').eq('active', true).order('sort_order').order('name'),
       ]).then(function (res) {
         setOiDepartments(res[0].data || [])

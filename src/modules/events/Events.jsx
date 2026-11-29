@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from 'react'
 import { supabase } from '../../lib/supabase'
+import { fetchPickableDepartments } from '../../lib/departments'
 import { Badge } from '../../components/ui/Badge'
 import { formatDate, formatPaise, titleCase } from '../../lib/format'
 import Modal from '../../components/ui/Modal'
@@ -205,7 +206,7 @@ function Events({ profile }) {
         .is('merged_into_id', null)
         .order('function_date', { ascending: false })
         .limit(2000),
-      supabase.from('departments').select('id, name').eq('active', true).eq('hide_from_lists', false),
+      fetchPickableDepartments(),
     ])
     setDepartments(deptRes.data || [])
     setEvents(eventsRes.data || [])

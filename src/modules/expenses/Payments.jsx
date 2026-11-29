@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from 'react'
 import { createPortal } from 'react-dom'
 import { supabase } from '../../lib/supabase'
+import { fetchPickableDepartments } from '../../lib/departments'
 import { formatPoints, formatDate, matchesAmountQuery } from '../../lib/format'
 import { useRealtime } from '../../lib/useRealtime'
 import PayVendorModal from './PayVendorModal'
@@ -97,7 +98,7 @@ function Payments({ profile }) {
       vendorIds.length > 0 ? supabase.from('vendors').select('id, vendor_type, category_ids, expense_type_ids, expense_sub_type_ids').in('id', vendorIds) : Promise.resolve({ data: [] }),
       supabase.from('categories').select('id, sub_department_id'),
       supabase.from('sub_departments').select('id, department_id'),
-      supabase.from('departments').select('id, name').eq('active', true).order('name')
+      fetchPickableDepartments()
     ])
     var catToSd = {}; (catsRes.data || []).forEach(function (c) { catToSd[c.id] = c.sub_department_id })
     var sdToDept = {}; (sdRes.data || []).forEach(function (s) { sdToDept[s.id] = s.department_id })

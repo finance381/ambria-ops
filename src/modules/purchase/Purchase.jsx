@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { supabase } from '../../lib/supabase'
+import { fetchPickableDepartments } from '../../lib/departments'
 import { titleCase, formatDate, formatPaise } from '../../lib/format'
 import { logActivity } from '../../lib/logger'
 import { useRealtime } from '../../lib/useRealtime'
@@ -1451,7 +1452,7 @@ function PoDetail({ po, items, setItems, profile, isAdmin, staffList, saving, ve
 
   useEffect(function () {
     Promise.all([
-      supabase.from('departments').select('id, name').eq('active', true).order('name'),
+      fetchPickableDepartments(),
       supabase.from('sub_departments').select('id, name, department_id').eq('active', true).order('name'),
     ]).then(function (res) {
       setExpDepartments(res[0].data || [])

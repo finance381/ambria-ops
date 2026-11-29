@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { pushBack } from '../../lib/backNav'
 import { supabase } from '../../lib/supabase'
+import { fetchPickableDepartments } from '../../lib/departments'
 import { hasPerm } from '../../lib/permissions'
 import { useReferenceData } from '../../lib/referenceData.jsx'
 import Icon from '../../components/ui/Icon'
@@ -86,7 +87,7 @@ function Reviews({ profile, inAdmin }) {
     Promise.all([
       supabase.from('categories').select('id, name, sub_department_id').order('name'),
       supabase.from('sub_categories').select('id, name, category_id').order('name'),
-      supabase.from('departments').select('id, name').eq('active', true).order('name'),
+      fetchPickableDepartments(),
       supabase.from('sub_venues').select('id, name, venue_id').eq('active', true).order('name'),
       supabase.from('sub_departments').select('id, name, department_id').eq('active', true).order('name'),
     ]).then(function (res) {
