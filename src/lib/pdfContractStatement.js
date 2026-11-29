@@ -168,6 +168,22 @@ async function drawOverviewBalancePage(doc, FONT, autoTable, d) {
     y += 3
   }
 
+  // Function Add-ons -- simple line-item charges tagged to a specific
+  // function via Events.jsx (event_addons), distinct from both the LMS
+  // itemized Add-ons above (addons_json) and the Add-on Decor/Entertainment
+  // CONTRACTS on page 3 (each its own separate contract_no). Already true-
+  // scale, no masking applied -- not LMS-synced data.
+  if (d.functionAddons && d.functionAddons.length > 0) {
+    y = sectionLabel(doc, FONT, y + 4, 'Function Add-ons')
+    d.functionAddons.forEach(function (it) {
+      var qtyRate = it.qty + ' × ' + fmt(it.ratePaise)
+      var label = it.name + ' (' + qtyRate + ')' + (it.eventLabel ? ' — ' + it.eventLabel : '') + (it.description ? ' · ' + it.description : '')
+      y = row(doc, FONT, y, label, fmt(it.amountPaise), { tight: true })
+    })
+    y = row(doc, FONT, y, 'Total Function Add-ons', fmt(d.functionAddonsTotalPaise), { bold: true, noRule: true })
+    y += 3
+  }
+
   // Balance
   y += 2
   doc.setDrawColor(238, 240, 243); doc.setFillColor(248, 249, 251)
@@ -189,7 +205,14 @@ async function drawOverviewBalancePage(doc, FONT, autoTable, d) {
   y = row(doc, FONT, y, 'Advance received — bank', fmt(d.advBankPaise))
   y += 1
   y = row(doc, FONT, y, 'Pending — cash', fmt(Math.max(d.pendingCashPaise, 0)), { color: GREEN })
-  y = row(doc, FONT, y, 'Pending — bank', fmt(Math.max(d.pendingBankPaise, 0)), { color: GREEN, noRule: d.surplusPaise <= 0 })
+  y = row(doc, FONT, y, 'Pending — bank', fmt(Math.max(d.pendingBankPaise, 0)), { color: GREEN, noRule: !(d.functionAddonsTotalPaise > 0) && d.surplusPaise <= 0 })
+  // A Function Add-on has no collection flow of its own -- its whole amount
+  // is always still due, shown as its own line rather than folded into
+  // Pending — cash/bank above (both of those settle against LMS's own
+  // agreed_cash/agreed_bank, a different thing this isn't part of).
+  if (d.functionAddonsTotalPaise > 0) {
+    y = row(doc, FONT, y, 'Pending — Function Add-ons', fmt(d.functionAddonsTotalPaise), { color: GREEN, noRule: d.surplusPaise <= 0 })
+  }
   if (d.surplusPaise > 0) {
     y += 1
     y = row(doc, FONT, y, 'Surplus (over LMS total)', fmt(d.surplusPaise), { bold: true, color: AMBER, noRule: true })

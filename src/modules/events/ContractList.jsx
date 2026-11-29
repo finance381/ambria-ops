@@ -159,6 +159,43 @@ function ContractList({ profile, deepLinkContractId }) {
   // LMS's own per-function booked quota, not what the kitchen actually sent
   // out across the deal.
   var [platesUsed, setPlatesUsed] = useState(null)
+  // Function Add-ons (event_addons) -- simple line-item charges (name/qty/
+  // rate/amount/description) tagged to one specific function via Events.jsx,
+  // not a whole separate Decor/Entertainment contract. Read-only here (add/
+  // edit/delete lives only in Events.jsx) -- this just shows what's already
+  // there and folds the total into Total Deal, same pool as every other
+  // pooled figure (primary + any linked Decor/Entertainment add-on + any
+  // linked Venue sibling).
+  var [functionAddons, setFunctionAddons] = useState([])
+  // Already true-scale paise, no LMS ÷2/÷10 masking convention applies (not
+  // LMS-synced data) -- and nothing has ever been collected against a
+  // Function Add-on specifically (no collection flow exists for one), so its
+  // whole amount is always still due. Computed once here so both the Settled
+  // badge (above the Balance box) and the Balance box's own Total Deal/
+  // Pending lines agree on the same figure.
+  var functionAddonsTotalPaise = functionAddons.reduce(function (s, a) { return s + Number(a.amount_paise || 0) }, 0)
+
+  useEffect(function () {
+    setFunctionAddons([])
+    if (!selected) return
+    var cancelled = false
+    var addonGroupsList = [].concat(selectedAddons ? (selectedAddons.Decor || []) : [], selectedAddons ? (selectedAddons.Entertainment || []) : [])
+    if (selectedLinkedVenue) addonGroupsList = addonGroupsList.concat([selectedLinkedVenue])
+    Promise.all(
+      [poolIdsFor(selected.contract_no, selected.department, selected.id)]
+        .concat(addonGroupsList.map(function (g) { var a = g.rows[0]; return poolIdsFor(a.contract_no, a.department, a.id) }))
+    ).then(function (idLists) {
+      if (cancelled) return null
+      var ids = [].concat.apply([], idLists)
+      return supabase.from('event_addons')
+        .select('id, event_id, name, qty, rate_paise, amount_paise, description, created_at, events(event_name, function_date)')
+        .in('event_id', ids).is('deleted_at', null).order('created_at')
+    }).then(function (res) {
+      if (cancelled || !res) return
+      setFunctionAddons(res.data || [])
+    })
+    return function () { cancelled = true }
+  }, [selected && selected.id, selectedAddons, selectedLinkedVenue])
 
   useEffect(function () {
     setPlatesUsed(null)
@@ -1277,6 +1314,16 @@ function ContractList({ profile, deepLinkContractId }) {
               )
               var poolIds = [].concat.apply([], poolIdsNested)
 
+              // Fresh read, same reason the rest of this export re-fetches
+              // rather than trusting already-loaded state (see the long note
+              // above about a print being authoritative). Face value, no
+              // masking convention -- these aren't LMS data.
+              var functionAddonsRes = await supabase.from('event_addons')
+                .select('name, qty, rate_paise, amount_paise, description, event_id, events(event_name)')
+                .in('event_id', poolIds).is('deleted_at', null).order('created_at')
+              var functionAddonsRows = functionAddonsRes.data || []
+              var functionAddonsTotalPaise = functionAddonsRows.reduce(function (s, a) { return s + Number(a.amount_paise || 0) }, 0)
+
               function addonPkgTax(dept) {
                 var list = (selectedAddons && selectedAddons[dept]) || []
                 var pkg = 0, tax = 0
@@ -1327,14 +1374,17 @@ function ContractList({ profile, deepLinkContractId }) {
               var linkedPkgFromTotal = linkedVenueRow && linkedVenueRow.total_amount_paise > 0
               var linkedPkg = linkedVenueRow ? (linkedPkgFromTotal ? linkedVenueRow.total_amount_paise : (linkedVenueRow.net_amount_paise || 0)) * 2 : 0
               var linkedTax = linkedPkgFromTotal ? Number(linkedVenueRow.tax_amount_paise || 0) : 0
-              var totalDealPaise = venuePkg + venueTax + (decor.pkg * 2) + decor.tax + (ent.pkg * 2) + ent.tax + linkedPkg + linkedTax
+              var totalDealPaise = venuePkg + venueTax + (decor.pkg * 2) + decor.tax + (ent.pkg * 2) + ent.tax + linkedPkg + linkedTax + functionAddonsTotalPaise
               var advCashPaise = Number(balance.collected_cash_paise || 0) * 10
               var advBankPaise = Number(balance.collected_bank_paise || 0)
               var pendingCashPaise = Number(balance.pending_cash_paise || 0) * 10
               var pendingBankPaise = Number(balance.pending_bank_paise || 0) + Number(balance.pending_tax_paise || 0)
               var totalCollectedPaise = advCashPaise + advBankPaise
               var surplusPaise = totalCollectedPaise > totalDealPaise ? totalCollectedPaise - totalDealPaise : 0
-              var isSettled = pendingCashPaise <= 0 && pendingBankPaise <= 0
+              // A Function Add-on has no collection flow of its own, so its
+              // whole amount is always still due -- a contract can't print
+              // "SETTLED" while one sits unaccounted for.
+              var isSettled = pendingCashPaise <= 0 && pendingBankPaise <= 0 && functionAddonsTotalPaise <= 0
 
               var packageLines = [{
                 label: selected.department === 'Venue' ? 'Venue Contract package' : selected.department + ' Contract package',
@@ -1610,6 +1660,17 @@ function ContractList({ profile, deepLinkContractId }) {
                 packageBreakdown: packageBreakdown,
                 addonItems: addonItems,
                 addonItemsTotalPaise: addonItemsTotalPaise,
+                functionAddons: functionAddonsRows.map(function (a) {
+                  return {
+                    name: a.name,
+                    qty: a.qty,
+                    ratePaise: a.rate_paise,
+                    amountPaise: a.amount_paise,
+                    description: a.description,
+                    eventLabel: a.events && a.events.event_name ? a.events.event_name : null,
+                  }
+                }),
+                functionAddonsTotalPaise: functionAddonsTotalPaise,
                 packageLines: packageLines,
                 totalDealPaise: totalDealPaise,
                 advCashPaise: advCashPaise,
@@ -1982,6 +2043,43 @@ function ContractList({ profile, deepLinkContractId }) {
               )
             })()}
 
+            {/* Function Add-ons — simple line-item charges tagged to one
+                specific function via Events.jsx (not a whole separate Decor/
+                Entertainment contract, so no balance/unlink of its own).
+                Read-only here; add/edit/delete lives only in Events.jsx.
+                Their total (functionAddonsTotalPaise, computed once near the
+                functionAddons state declaration) already folds into Total
+                Deal below and into the Settled badge above the Balance box:
+                nothing has ever been collected against a Function Add-on
+                specifically, so its whole amount is always still due. */}
+            {functionAddons.length > 0 && (
+              <div className="rounded-lg border border-slate-200 overflow-hidden">
+                <div className="flex items-center justify-between gap-3 px-3 py-2 bg-slate-50 border-b border-slate-200">
+                  <span className="inline-flex items-center gap-2">
+                    <Badge color="indigo">Function Add-ons</Badge>
+                    <span className="text-xs text-slate-500">{functionAddons.length}</span>
+                  </span>
+                  <span className="text-xs font-bold text-gray-800">{formatPaise(functionAddonsTotalPaise)}</span>
+                </div>
+                <div className="px-3 py-2.5 space-y-2">
+                  {functionAddons.map(function (a) {
+                    return (
+                      <div key={a.id} className="text-xs">
+                        <div className="flex justify-between gap-3">
+                          <span className="font-medium text-gray-800">{a.name}</span>
+                          <span className="font-semibold text-gray-900 shrink-0">{formatPaise(a.amount_paise)}</span>
+                        </div>
+                        <div className="flex justify-between gap-3 text-gray-500 mt-0.5">
+                          <span>{a.qty} × {formatPaise(a.rate_paise)}{a.events && a.events.event_name ? ' — ' + a.events.event_name : ''}</span>
+                        </div>
+                        {a.description && <p className="text-gray-400 mt-0.5">{a.description}</p>}
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+
             {/* The real, reconciled balance — every function under this
                 contract pooled together and LMS's own payment history
                 folded in, the same numbers "Show financials" shows in full
@@ -1994,13 +2092,20 @@ function ContractList({ profile, deepLinkContractId }) {
                 <div className="flex items-center justify-between mb-1">
                   <p className="text-xs font-bold text-gray-500 uppercase tracking-wide">Balance</p>
                   {liveBalance && Number(liveBalance.pending_cash_paise || 0) <= 0 &&
-                    (Number(liveBalance.pending_bank_paise || 0) + Number(liveBalance.pending_tax_paise || 0)) <= 0 && (
+                    (Number(liveBalance.pending_bank_paise || 0) + Number(liveBalance.pending_tax_paise || 0)) <= 0 &&
+                    functionAddonsTotalPaise <= 0 && (
                     <span className="inline-flex items-center text-[10.5px] font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full uppercase tracking-wide">Settled</span>
                   )}
                 </div>
                 {liveBalanceLoading || !liveBalance ? (
                   <p className="text-xs text-gray-400">{liveBalanceLoading ? 'Loading…' : 'Not available'}</p>
                 ) : (function () {
+                  // functionAddonsTotalPaise: computed once near the
+                  // functionAddons state declaration (also feeds the Settled
+                  // badge above) -- added at face value both into the
+                  // displayed Total Deal and into trueTotalDealPaise below,
+                  // same as every other figure that already is true-scale
+                  // going in.
                   // Same package figure as each Add-on card's own (total_amount_paise,
                   // falling back to net_amount_paise only when total is genuinely 0 --
                   // see the Add-on card above for why), summed across however many
@@ -2100,7 +2205,7 @@ function ContractList({ profile, deepLinkContractId }) {
                     var tax = pkgFromTotal ? Number(a.tax_amount_paise || 0) : 0
                     return { pkg: pkg, tax: tax }
                   })() : { pkg: 0, tax: 0 }
-                  var trueTotalDealPaise = (venuePkg * 2) + venueTax + decorTrue.pkg + decorTrue.tax + entTrue.pkg + entTrue.tax + linkedTrue.pkg + linkedTrue.tax
+                  var trueTotalDealPaise = (venuePkg * 2) + venueTax + decorTrue.pkg + decorTrue.tax + entTrue.pkg + entTrue.tax + linkedTrue.pkg + linkedTrue.tax + functionAddonsTotalPaise
                   var trueTotalCollectedPaise = Number(liveBalance.collected_cash_paise || 0) * 10 + Number(liveBalance.collected_bank_paise || 0)
                   var surplusVsPackage = trueTotalCollectedPaise > trueTotalDealPaise ? trueTotalCollectedPaise - trueTotalDealPaise : 0
                   function pkgCell(pkg, tax) {
@@ -2131,10 +2236,13 @@ function ContractList({ profile, deepLinkContractId }) {
                       {linkedDisp && (
                         <div className="flex justify-between"><span className="text-gray-500">Linked Venue package (#{selectedLinkedVenue.rows[0].contract_no})</span>{pkgCell(linkedDisp.pkg, linkedDisp.tax)}</div>
                       )}
-                      {(hasDecorAddon || hasEntAddon || linkedDisp) && (
+                      {functionAddonsTotalPaise > 0 && (
+                        <div className="flex justify-between"><span className="text-gray-500">Function Add-ons ({functionAddons.length})</span><span className="font-medium text-gray-800">{formatPaise(functionAddonsTotalPaise)}</span></div>
+                      )}
+                      {(hasDecorAddon || hasEntAddon || linkedDisp || functionAddonsTotalPaise > 0) && (
                         <div className="flex justify-between pt-1 border-t border-gray-200">
                           <span className="text-gray-700 font-semibold">Total Deal</span>
-                          <span className="font-bold text-gray-900">{formatPaise(venuePkg + venueTax + decor.pkg + decor.tax + ent.pkg + ent.tax + (linkedDisp ? linkedDisp.pkg + linkedDisp.tax : 0))}</span>
+                          <span className="font-bold text-gray-900">{formatPaise(venuePkg + venueTax + decor.pkg + decor.tax + ent.pkg + ent.tax + (linkedDisp ? linkedDisp.pkg + linkedDisp.tax : 0) + functionAddonsTotalPaise)}</span>
                         </div>
                       )}
                       <div className="flex justify-between pt-1 border-t border-gray-200"><span className="text-gray-500">Advance received — cash</span><span className="font-medium text-gray-800">{formatPaise(liveBalance.collected_cash_paise)}</span></div>
@@ -2158,6 +2266,21 @@ function ContractList({ profile, deepLinkContractId }) {
                         <span className="text-gray-500">Pending — bank</span>
                         <span className={"font-bold " + (pendingBank > 0 ? "text-red-600" : "text-green-600")}>{formatPaise(pendingBank > 0 ? pendingBank : 0)}</span>
                       </div>
+                      {/* A Function Add-on has no collection flow of its own
+                          (no way yet to record money against it specifically),
+                          so its whole amount is always still due -- shown as
+                          its own line, not folded into Pending — cash above
+                          (that figure is shown at whatever scale LMS's own
+                          pending_cash_paise naturally comes in, while this is
+                          always true/face-value paise; summing the two would
+                          mix scales the same way this file's own Surplus
+                          comment above already warns against). */}
+                      {functionAddonsTotalPaise > 0 && (
+                        <div className="flex justify-between">
+                          <span className="text-gray-500">Pending — Function Add-ons</span>
+                          <span className="font-bold text-red-600">{formatPaise(functionAddonsTotalPaise)}</span>
+                        </div>
+                      )}
                       {/* Real cash+bank collected beyond this package's own
                           total -- not folded into "Pending — cash" as a green
                           number (that line settles against LMS's separate
