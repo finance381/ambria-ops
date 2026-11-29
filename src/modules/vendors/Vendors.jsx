@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { supabase } from '../../lib/supabase'
+import { fetchPickableDepartments } from '../../lib/departments'
 import { logActivity } from '../../lib/logger'
 import { filterVisibleVendors } from '../../lib/vendorGating'
 import { matchesAmountQuery } from '../../lib/format'
@@ -58,7 +59,7 @@ function Vendors({ profile }) {
     var [vRes, cRes, dRes, sdRes] = await Promise.all([
       supabase.from('vendors').select('*').order('name'),
       supabase.from('categories').select('id, name, sub_department_id').order('name'),
-      supabase.from('departments').select('id, name').eq('active', true).order('name'),
+      fetchPickableDepartments(),
       supabase.from('sub_departments').select('id, name, department_id').eq('active', true).order('name'),
     ])
     // vendors.expense_type_ids/expense_sub_type_ids are bigint[] -- PostgREST

@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { supabase, isJwtExpiredError } from '../../lib/supabase'
+import { fetchPickableDepartments } from '../../lib/departments'
 import { stopAllVoice } from '../../lib/voiceRegistry'
 import { useVoice } from '../../hooks/useVoice'
 import { titleCase, formatDate, formatPoints, parseAmountQuery } from '../../lib/format'
@@ -140,7 +141,7 @@ function Requisitions({ profile, onBack, onNavigateToExpenses }) {
     // that client-side filter duplicated RLS (which already gates real access)
     // and broke lookups for anyone whose relevant department fell outside their
     // scoped list, even where picking it was never itself restricted.
-    supabase.from('departments').select('id, name').eq('active', true).eq('hide_from_lists', false).then(function (res) {
+    fetchPickableDepartments().then(function (res) {
       setDepartments(res.data || [])
     })
     supabase.from('sub_departments').select('id, name, department_id').order('name').then(function (res) {
@@ -792,7 +793,7 @@ function RequisitionForm({ profile, editReq, editItems, onCancel, onSaved }) {
 
   async function loadLookups() {
     var [deptRes, subDeptRes, catRes, subCatRes, invRes, csRes] = await Promise.all([
-      supabase.from('departments').select('id, name').eq('active', true).eq('hide_from_lists', false).order('name'),
+      fetchPickableDepartments(),
       supabase.from('sub_departments').select('id, name, department_id, departments!inner(hide_from_lists)').eq('active', true).eq('departments.hide_from_lists', false).order('name'),
       supabase.from('categories').select('id, name, sub_department_id').order('name'),
       supabase.from('sub_categories').select('id, name, category_id').order('name'),

@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { supabase } from '../../lib/supabase'
+import { fetchPickableDepartments } from '../../lib/departments'
 import { logActivity } from '../../lib/logger'
 import EventDatePicker from '../../components/ui/EventDatePicker'
 import Icon from '../../components/ui/Icon'
@@ -281,7 +282,7 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
   }
 
   useEffect(function () {
-    supabase.from('departments').select('id, name').eq('active', true).eq('hide_from_lists', false).order('name')
+    fetchPickableDepartments()
       .then(function (res) { setDepartments(res.data || []) })
     supabase.from('sub_departments').select('id, name, department_id').eq('active', true).order('name')
       .then(function (res) { setSubDepartments(res.data || []) })

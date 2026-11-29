@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { supabase, isJwtExpiredError } from '../../lib/supabase'
+import { fetchPickableDepartments } from '../../lib/departments'
 import { formatDate, formatPoints, parseAmountQuery } from '../../lib/format'
 import ExpenseFormMulti from './ExpenseForm'
 import { APPROVAL_STATUS_COLORS, APPROVAL_STATUS_LABELS } from '../../lib/constants'
@@ -224,7 +225,7 @@ function Expenses({ profile, masterMode, inAdmin, deepLinkExpense, onDeepLinkHan
   useEffect(function () {
     Promise.all([
       supabase.from('sub_departments').select('id, name, department_id').order('name'),
-      supabase.from('departments').select('id, name').eq('active', true).order('name'),
+      fetchPickableDepartments(),
     ]).then(function (res) {
       var sds = res[0].data || []
       var map = {}

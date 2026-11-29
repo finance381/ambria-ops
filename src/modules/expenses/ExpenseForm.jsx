@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { supabase } from '../../lib/supabase'
+import { fetchPickableDepartments } from '../../lib/departments'
 import { stopAllVoice } from '../../lib/voiceRegistry'
 import { logActivity } from '../../lib/logger'
 import { formatPoints, formatDate } from '../../lib/format'
@@ -551,7 +552,7 @@ function ExpenseForm({ profile, walletBalance, editExp, onDone, inAdmin, onCance
 
   async function loadRefData() {
     var [dR, sdR, cR] = await Promise.all([
-      supabase.from('departments').select('id, name').eq('active', true).eq('hide_from_lists', false).order('name'),
+      fetchPickableDepartments(),
       supabase.from('sub_departments').select('id, name, department_id, departments!inner(hide_from_lists)').eq('active', true).eq('departments.hide_from_lists', false).order('name'),
       supabase.from('categories').select('id, name').order('name'),
     ])
