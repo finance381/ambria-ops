@@ -206,12 +206,15 @@ async function drawOverviewBalancePage(doc, FONT, autoTable, d) {
   y += 1
   y = row(doc, FONT, y, 'Pending — cash', fmt(Math.max(d.pendingCashPaise, 0)), { color: GREEN })
   y = row(doc, FONT, y, 'Pending — bank', fmt(Math.max(d.pendingBankPaise, 0)), { color: GREEN, noRule: !(d.functionAddonsTotalPaise > 0) && d.surplusPaise <= 0 })
-  // A Function Add-on has no collection flow of its own -- its whole amount
-  // is always still due, shown as its own line rather than folded into
-  // Pending — cash/bank above (both of those settle against LMS's own
-  // agreed_cash/agreed_bank, a different thing this isn't part of).
+  // A Function Add-on has no collection flow of its own, shown as its own
+  // line rather than folded into Pending — cash/bank above (both of those
+  // settle against LMS's own agreed_cash/agreed_bank, a different thing this
+  // isn't part of) -- but real money collected beyond what cash/bank/tax
+  // needed (functionAddonsDuePaise, netted against that surplus in
+  // ContractList.jsx) still counts toward it, so this can read Rs.0 once a
+  // genuine over-collection elsewhere has covered it.
   if (d.functionAddonsTotalPaise > 0) {
-    y = row(doc, FONT, y, 'Pending — Function Add-ons', fmt(d.functionAddonsTotalPaise), { color: GREEN, noRule: d.surplusPaise <= 0 })
+    y = row(doc, FONT, y, 'Pending — Function Add-ons', fmt(Math.max(d.functionAddonsDuePaise || 0, 0)), { color: GREEN, noRule: d.surplusPaise <= 0 })
   }
   if (d.surplusPaise > 0) {
     y += 1

@@ -1381,10 +1381,21 @@ function ContractList({ profile, deepLinkContractId }) {
               var pendingBankPaise = Number(balance.pending_bank_paise || 0) + Number(balance.pending_tax_paise || 0)
               var totalCollectedPaise = advCashPaise + advBankPaise
               var surplusPaise = totalCollectedPaise > totalDealPaise ? totalCollectedPaise - totalDealPaise : 0
-              // A Function Add-on has no collection flow of its own, so its
-              // whole amount is always still due -- a contract can't print
-              // "SETTLED" while one sits unaccounted for.
-              var isSettled = pendingCashPaise <= 0 && pendingBankPaise <= 0 && functionAddonsTotalPaise <= 0
+              // A Function Add-on has no collection flow of its own, but real
+              // money collected beyond what the package's own cash+bank+tax
+              // targets needed (a genuine over-collection -- pendingCashPaise
+              // going negative, the only pending figure settleAcrossChannels
+              // ever lets go negative) still counts toward it. Confirmed live,
+              // contract #00848: Venue over-collected by exactly Rs.36,800
+              // (its own cash/bank/tax targets fully met, Rs.6,86,800 collected
+              // against a Rs.6,50,000 deal) while a Rs.36,800 Function Add-on
+              // sat completely unaccounted for -- the true combined deal
+              // (Rs.6,86,800) was fully settled, but the two never netted
+              // against each other, so isSettled stayed false and Pending --
+              // Function Add-ons kept showing the full amount forever.
+              var functionAddonsSurplusOffset = Math.min(functionAddonsTotalPaise, Math.max(0, -pendingCashPaise))
+              var functionAddonsDuePaise = functionAddonsTotalPaise - functionAddonsSurplusOffset
+              var isSettled = pendingCashPaise <= 0 && pendingBankPaise <= 0 && functionAddonsDuePaise <= 0
 
               var packageLines = [{
                 label: selected.department === 'Venue' ? 'Venue Contract package' : selected.department + ' Contract package',
@@ -1671,6 +1682,7 @@ function ContractList({ profile, deepLinkContractId }) {
                   }
                 }),
                 functionAddonsTotalPaise: functionAddonsTotalPaise,
+                functionAddonsDuePaise: functionAddonsDuePaise,
                 packageLines: packageLines,
                 totalDealPaise: totalDealPaise,
                 advCashPaise: advCashPaise,
@@ -2093,7 +2105,11 @@ function ContractList({ profile, deepLinkContractId }) {
                   <p className="text-xs font-bold text-gray-500 uppercase tracking-wide">Balance</p>
                   {liveBalance && Number(liveBalance.pending_cash_paise || 0) <= 0 &&
                     (Number(liveBalance.pending_bank_paise || 0) + Number(liveBalance.pending_tax_paise || 0)) <= 0 &&
-                    functionAddonsTotalPaise <= 0 && (
+                    // A real over-collection (pending_cash_paise going negative --
+                    // the only pending figure settleAcrossChannels ever lets go
+                    // negative) counts toward a Function Add-on too, same as the
+                    // print statement's own isSettled -- see its note for why.
+                    Math.max(0, functionAddonsTotalPaise - Math.max(0, -Number(liveBalance.pending_cash_paise || 0) * 10)) <= 0 && (
                     <span className="inline-flex items-center text-[10.5px] font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full uppercase tracking-wide">Settled</span>
                   )}
                 </div>
@@ -2268,19 +2284,27 @@ function ContractList({ profile, deepLinkContractId }) {
                       </div>
                       {/* A Function Add-on has no collection flow of its own
                           (no way yet to record money against it specifically),
-                          so its whole amount is always still due -- shown as
-                          its own line, not folded into Pending — cash above
-                          (that figure is shown at whatever scale LMS's own
-                          pending_cash_paise naturally comes in, while this is
-                          always true/face-value paise; summing the two would
-                          mix scales the same way this file's own Surplus
-                          comment above already warns against). */}
-                      {functionAddonsTotalPaise > 0 && (
-                        <div className="flex justify-between">
-                          <span className="text-gray-500">Pending — Function Add-ons</span>
-                          <span className="font-bold text-red-600">{formatPaise(functionAddonsTotalPaise)}</span>
-                        </div>
-                      )}
+                          shown as its own line, not folded into Pending — cash
+                          above (that figure is shown at whatever scale LMS's
+                          own pending_cash_paise naturally comes in, while this
+                          is always true/face-value paise; summing the two
+                          would mix scales the same way this file's own Surplus
+                          comment above already warns against) -- but a real
+                          over-collection still counts toward it regardless of
+                          scale (liveBalance.pending_cash_paise *10 to get back
+                          to true paise, the only pending figure
+                          settleAcrossChannels ever lets go negative -- see the
+                          print statement's isSettled for the live example this
+                          was confirmed against). */}
+                      {functionAddonsTotalPaise > 0 && (function () {
+                        var addonsDue = Math.max(0, functionAddonsTotalPaise - Math.max(0, -Number(liveBalance.pending_cash_paise || 0) * 10))
+                        return (
+                          <div className="flex justify-between">
+                            <span className="text-gray-500">Pending — Function Add-ons</span>
+                            <span className={"font-bold " + (addonsDue > 0 ? "text-red-600" : "text-green-600")}>{formatPaise(addonsDue)}</span>
+                          </div>
+                        )
+                      })()}
                       {/* Real cash+bank collected beyond this package's own
                           total -- not folded into "Pending — cash" as a green
                           number (that line settles against LMS's separate
