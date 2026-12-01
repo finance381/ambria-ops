@@ -55,7 +55,7 @@ var TABS = [
   { key: 'documents',    label: 'Documents',    short: 'Docs',     icon: 'paperclip' },
 ]
 
-var EVT_COLS = 'id, event_name, function_date, contract_date, venue_name, location, client_name, billing_name, contact_person, session, catering, department, created_user_name, contract_no, is_tentative, pax, total_plates, complementary_plates, synced_at, pdf_link, ppt_link, agreed_cash_paise, agreed_bank_paise'
+var EVT_COLS = 'id, event_name, function_date, contract_date, venue_name, location, client_name, billing_name, contact_person, session, catering, department, created_user_name, contract_no, is_tentative, pax, total_plates, complementary_plates, synced_at, pdf_link, ppt_link, agreed_cash_paise, agreed_bank_paise, total_amount_paise, net_amount_paise'
 
 var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July',
   'August', 'September', 'October', 'November', 'December']
@@ -210,6 +210,26 @@ function _pickOneCanonical(rows) {
     if (!best || (eLive && !bestLive) || (eLive === bestLive && Number(e.id) > Number(best.id))) best = e
   })
   return best
+}
+
+// LMS's own synced agreed_cash_paise ("cash_part") isn't reliable -- confirmed
+// live on Entertainment contract #00107: Total Package is cash + bank only
+// (tax is never inside it, per how every contract here is actually agreed),
+// but LMS's cash_part field had tax subtracted out of it too (cash_part =
+// package - bank - tax instead of package - bank), understating the real cash
+// owed by exactly the tax amount. agreed_bank_paise/tax_amount_paise are
+// trusted as-is (no evidence either is wrong); cash is instead derived as
+// whatever's left of the package once bank is accounted for, matching how
+// the deal is actually structured everywhere else in this app (package =
+// cash + bank, tax always additional on top -- see _settleAcrossChannels).
+// (Mirrors contractBalance.js's deriveAgreedCash -- kept as its own copy,
+// same reason as _pickOneCanonical above. Change one, change the other.)
+function _deriveAgreedCash(canonicalRow, agreedBankReal) {
+  if (!canonicalRow) return 0
+  var pkgFromTotal = Number(canonicalRow.total_amount_paise || 0) > 0
+  var packageReal = (pkgFromTotal ? Number(canonicalRow.total_amount_paise || 0) : Number(canonicalRow.net_amount_paise || 0)) * 2
+  if (packageReal <= 0) return Number(canonicalRow.agreed_cash_paise || 0)
+  return Math.round((packageReal - agreedBankReal) / 10)
 }
 
 // Each channel settles its OWN target first -- cash collected against agreed
@@ -650,9 +670,9 @@ function EventLedger(props) {
   function reconcileContractPool(pool, byId, lmsRows) {
     var canonical = _pickOneCanonical(pool)
     var canonicalRow = canonical ? byId[canonical.id] : null
-    var agreedCash = canonicalRow ? Number(canonicalRow.agreed_cash_paise || 0) : 0
     var agreedBank = canonicalRow ? Number(canonicalRow.agreed_bank_paise || 0) : 0
     var tax = canonicalRow ? Number(canonicalRow.tax_amount_paise || 0) : 0
+    var agreedCash = _deriveAgreedCash(canonical, agreedBank)
     var collCash = 0, collBank = 0, spent = 0
     pool.forEach(function (e) {
       var row = byId[e.id]
