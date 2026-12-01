@@ -741,20 +741,24 @@ function EventLedger(props) {
     })
     var keys = ['agreed_cash_paise', 'agreed_bank_paise', 'tax_amount_paise', 'collected_cash_paise',
       'collected_bank_paise', 'pending_cash_paise', 'pending_bank_paise', 'pending_tax_paise', 'spent_paise']
-    var pendingKeys = ['pending_cash_paise', 'pending_bank_paise', 'pending_tax_paise']
     var total = {}
     keys.forEach(function (k) { total[k] = 0 })
-    // Each contract's own pending figure can go negative (over-collected --
-    // see reconcileContractPool) -- real for that one contract, but summed
-    // raw across contracts it would let one department's over-collection
-    // cancel out another's shortfall (a Decor contract paid ahead erasing a
-    // real Venue due). Clamped at zero here so the combined Pending can
-    // only ever mean "what's still owed, across all of them".
+    // Deliberately NOT clamped at zero: each contract's own pending figure can
+    // go negative (over-collected -- see reconcileContractPool, which already
+    // returns it unclamped for exactly this reason), and real money collected
+    // on one linked contract beyond its own target should be able to offset a
+    // shortfall on another contract in the SAME consolidated deal (Venue +
+    // its linked Decor/Entertainment add-ons are one guest's one package).
+    // An earlier version clamped each contract's pending at zero before
+    // summing here: confirmed live it overstated the combined Pending by
+    // exactly the over-collected amount on contract #00500 (Venue
+    // over-collected Rs.52,000, its linked Decor add-on Rs.5,50,000 still
+    // fully due -- true combined Pending Rs.4,98,000, showed Rs.5,50,000
+    // instead). Every caller already clamps at zero for its own display --
+    // this must not do that again upstream (mirrors contractBalance.js's
+    // sumBalances -- change one, change the other).
     perContract.forEach(function (c) {
-      keys.forEach(function (k) {
-        var v = Number(c.balance[k] || 0)
-        total[k] += pendingKeys.indexOf(k) !== -1 ? Math.max(0, v) : v
-      })
+      keys.forEach(function (k) { total[k] += Number(c.balance[k] || 0) })
     })
     setBalance(total)
     setBalanceByContractList(perContract)

@@ -266,8 +266,6 @@ function reconcileOneContract(loaded) {
   }
 }
 
-var PENDING_KEYS = ['pending_cash_paise', 'pending_bank_paise', 'pending_tax_paise']
-
 function sumBalances(list) {
   var keys = ['agreed_cash_paise', 'agreed_bank_paise', 'tax_amount_paise', 'collected_cash_paise',
     'collected_bank_paise', 'pending_cash_paise', 'pending_bank_paise', 'pending_tax_paise', 'spent_paise']
@@ -277,24 +275,28 @@ function sumBalances(list) {
     if (!b) return
     keys.forEach(function (k) { out[k] += Number(b[k] || 0) })
   })
-  // Each contract's own pending figure can go negative (over-collected, see
-  // reconcileOneContract) -- real money collected on one linked contract that
-  // genuinely exceeds its own target, same as any other surplus, should
-  // offset a shortfall on another contract in the SAME consolidated deal
-  // (Venue + its linked Decor/Entertainment add-ons are one guest's one
-  // package, not unrelated bookings). An earlier version clamped each
-  // contract's pending at zero BEFORE summing, specifically to stop that --
-  // confirmed live it overstated the combined Pending by exactly the
-  // over-collected amount: Venue #00500 collected Rs.20,00,000 against its own
-  // Rs.19,48,000 (agreed cash+bank+tax), a genuine Rs.52,000 over-collection,
-  // while its linked Decor add-on (Rs.5,50,000, nothing collected) was still
-  // fully due -- true combined Pending is Rs.4,98,000 (5,50,000 - 52,000),
-  // but the per-contract clamp zeroed Venue's -52,000 before the sum and
-  // showed Rs.5,50,000 instead, hiding the real advance entirely. Clamping
-  // only the FINAL combined total (not each contract) still prevents the
-  // combined Pending from ever reading negative while still letting a real
-  // surplus on one leg net against a real shortfall on another.
-  PENDING_KEYS.forEach(function (k) { out[k] = Math.max(0, out[k]) })
+  // Deliberately NOT clamped at zero, in or out of this loop: each contract's
+  // own pending figure can go negative (over-collected, see
+  // reconcileOneContract, which already returns it unclamped for exactly this
+  // reason), and real money collected on one linked contract that genuinely
+  // exceeds its own target should be able to offset a shortfall on another
+  // contract in the SAME consolidated deal (Venue + its linked Decor/
+  // Entertainment add-ons are one guest's one package, not unrelated
+  // bookings) -- or offset a Function Add-on's own pending, which every
+  // caller of this nets separately (see ContractList.jsx's isSettled/Pending
+  // — Function Add-ons). An earlier version clamped each contract's pending
+  // at zero before summing: confirmed live it overstated the combined
+  // Pending by exactly the over-collected amount on contract #00500 (Venue
+  // over-collected by Rs.52,000, its linked Decor add-on Rs.5,50,000 still
+  // fully due -- true combined Pending Rs.4,98,000, showed Rs.5,50,000
+  // instead). A later version clamped only the final combined total here
+  // instead, which still broke the Function Add-on netting one level up
+  // (confirmed live on contract #00848): that netting needs to see this
+  // value negative when there IS a real surplus, and clamping it to 0 here,
+  // before it ever reaches that caller, destroys the one signal it needs.
+  // Every caller already clamps at zero for its own DISPLAY (print's
+  // `Math.max(d.pendingCashPaise, 0)`, the on-screen `pendingCash > 0 ...`)
+  // -- this function doesn't need to, and must not, do that again upstream.
   return out
 }
 
