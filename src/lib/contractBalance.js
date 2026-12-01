@@ -38,7 +38,28 @@ function pickOneCanonical(rows) {
   return best
 }
 
-var EVT_COLS = 'id, event_name, function_date, venue_name, location, client_name, session, department, contract_no, lms_cancelled_at'
+var EVT_COLS = 'id, event_name, function_date, venue_name, location, client_name, session, department, contract_no, lms_cancelled_at, total_amount_paise, net_amount_paise, agreed_cash_paise'
+
+// LMS's own synced agreed_cash_paise ("cash_part") isn't reliable -- confirmed
+// live on Entertainment contract #00107: Total Package is cash + bank only
+// (tax is never inside it, per how every contract here is actually agreed),
+// but LMS's cash_part field had tax subtracted out of it too (cash_part =
+// package - bank - tax instead of package - bank), understating the real cash
+// owed by exactly the tax amount. agreed_bank_paise/tax_amount_paise are
+// trusted as-is (no evidence either is wrong); cash is instead derived as
+// whatever's left of the package once bank is accounted for, matching how
+// the deal is actually structured everywhere else in this app (package =
+// cash + bank, tax always additional on top -- see settleAcrossChannels).
+// total_amount_paise carries LMS's own half-value package habit (needs *2,
+// same as every other package figure this app shows); net_amount_paise is
+// the fallback when a contract has no total_amount_paise entered at all.
+function deriveAgreedCash(canonicalRow, agreedBankReal) {
+  if (!canonicalRow) return 0
+  var pkgFromTotal = Number(canonicalRow.total_amount_paise || 0) > 0
+  var packageReal = (pkgFromTotal ? Number(canonicalRow.total_amount_paise || 0) : Number(canonicalRow.net_amount_paise || 0)) * 2
+  if (packageReal <= 0) return Number(canonicalRow.agreed_cash_paise || 0)
+  return Math.round((packageReal - agreedBankReal) / 10)
+}
 
 // Each channel settles its OWN target first -- cash collected against agreed
 // cash, bank collected against agreed bank -- and only genuine surplus (money
@@ -161,9 +182,9 @@ export async function fetchContractBalancesBatch(contracts) {
     if (!pool) return null
     var canonical = pickOneCanonical(pool)
     var canonicalRow = canonical ? byId[canonical.id] : null
-    var agreedCash = canonicalRow ? Number(canonicalRow.agreed_cash_paise || 0) : 0
     var agreedBank = canonicalRow ? Number(canonicalRow.agreed_bank_paise || 0) : 0
     var tax = canonicalRow ? Number(canonicalRow.tax_amount_paise || 0) : 0
+    var agreedCash = deriveAgreedCash(canonical, agreedBank)
     var collCash = 0, collBank = 0, spent = 0
     pool.forEach(function (e) {
       var row = byId[e.id]
@@ -223,9 +244,9 @@ function reconcileOneContract(loaded) {
 
   var canonical = pickOneCanonical(loaded.pool)
   var canonicalRow = canonical ? byId[canonical.id] : null
-  var agreedCash = canonicalRow ? Number(canonicalRow.agreed_cash_paise || 0) : 0
   var agreedBank = canonicalRow ? Number(canonicalRow.agreed_bank_paise || 0) : 0
   var tax = canonicalRow ? Number(canonicalRow.tax_amount_paise || 0) : 0
+  var agreedCash = deriveAgreedCash(canonical, agreedBank)
   var collCash = 0, collBank = 0, spent = 0
   loaded.balanceRows.forEach(function (row) {
     collCash += Number(row.collected_cash_paise || 0)
