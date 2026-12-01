@@ -275,19 +275,26 @@ function sumBalances(list) {
   keys.forEach(function (k) { out[k] = 0 })
   list.forEach(function (b) {
     if (!b) return
-    keys.forEach(function (k) {
-      // Each contract's own pending figure can go negative (over-collected,
-      // see reconcileOneContract) -- real and worth showing for that one
-      // contract on its own, but summed across contracts it would let one
-      // department's over-collection cancel out another's shortfall, e.g. a
-      // Decor contract paid ahead erasing a Venue contract's real due. Each
-      // department owes LMS its own balance; clamped at zero here so the
-      // combined Pending can only ever be "what's still owed, across all of
-      // them", never a net that hides one of them being short.
-      var v = Number(b[k] || 0)
-      out[k] += PENDING_KEYS.indexOf(k) !== -1 ? Math.max(0, v) : v
-    })
+    keys.forEach(function (k) { out[k] += Number(b[k] || 0) })
   })
+  // Each contract's own pending figure can go negative (over-collected, see
+  // reconcileOneContract) -- real money collected on one linked contract that
+  // genuinely exceeds its own target, same as any other surplus, should
+  // offset a shortfall on another contract in the SAME consolidated deal
+  // (Venue + its linked Decor/Entertainment add-ons are one guest's one
+  // package, not unrelated bookings). An earlier version clamped each
+  // contract's pending at zero BEFORE summing, specifically to stop that --
+  // confirmed live it overstated the combined Pending by exactly the
+  // over-collected amount: Venue #00500 collected Rs.20,00,000 against its own
+  // Rs.19,48,000 (agreed cash+bank+tax), a genuine Rs.52,000 over-collection,
+  // while its linked Decor add-on (Rs.5,50,000, nothing collected) was still
+  // fully due -- true combined Pending is Rs.4,98,000 (5,50,000 - 52,000),
+  // but the per-contract clamp zeroed Venue's -52,000 before the sum and
+  // showed Rs.5,50,000 instead, hiding the real advance entirely. Clamping
+  // only the FINAL combined total (not each contract) still prevents the
+  // combined Pending from ever reading negative while still letting a real
+  // surplus on one leg net against a real shortfall on another.
+  PENDING_KEYS.forEach(function (k) { out[k] = Math.max(0, out[k]) })
   return out
 }
 
