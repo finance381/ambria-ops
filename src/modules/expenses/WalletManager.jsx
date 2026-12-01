@@ -290,6 +290,8 @@ var REF_TYPE_LABELS = {
   deducted: 'Deducted',
   collection: 'Collection',
   collection_cancel: 'Cancel',
+  other_income: 'Other Income',
+  other_income_cancel: 'Cancel',
   transfer_cancel: 'Transfer Cancel',
   opening: 'Opening',
   vendor_payment: 'Vendor Payment',
@@ -312,6 +314,8 @@ var REF_TYPE_TONES = {
   deducted: 'text-orange-700 border-orange-300',
   collection: 'text-emerald-700 border-emerald-300',
   collection_cancel: 'text-rose-700 border-rose-300',
+  other_income: 'text-emerald-700 border-emerald-300',
+  other_income_cancel: 'text-rose-700 border-rose-300',
   transfer_cancel: 'text-rose-700 border-rose-300',
   opening: 'text-gray-700 border-gray-300',
   vendor_payment: 'text-red-700 border-red-300',
@@ -331,6 +335,8 @@ var REF_TYPE_MARKS = {
   deducted:          { icon: 'minus',      tone: 'bg-orange-50 text-orange-600' },
   collection:        { icon: 'banknote',   tone: 'bg-emerald-50 text-emerald-600' },
   collection_cancel: { icon: 'close',      tone: 'bg-rose-50 text-rose-600' },
+  other_income:      { icon: 'banknote',   tone: 'bg-emerald-50 text-emerald-600' },
+  other_income_cancel: { icon: 'close',    tone: 'bg-rose-50 text-rose-600' },
   transfer_cancel:   { icon: 'close',      tone: 'bg-rose-50 text-rose-600' },
   opening:           { icon: 'wallet',     tone: 'bg-slate-100 text-slate-500' },
   vendor_payment:    { icon: 'creditCard', tone: 'bg-red-50 text-red-600' },
@@ -1811,6 +1817,11 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
       params = { p_transfer_id: t.reference_id, p_reason: reason }
       actName = 'WALLET_TRANSFER_CANCEL'
       lbl = formatPoints(t.amount_paise) + (t._cpName ? ' · ' + t._cpName : '')
+    } else if (kind === 'other_income') {
+      rpc = 'fn_wallet_collect_other_income_cancel'
+      params = { p_txn_id: t.id, p_reason: reason }
+      actName = 'WALLET_OTHER_INCOME_CANCEL'
+      lbl = (t.receipt_no ? '#' + t.receipt_no + ' · ' : '') + formatPoints(t.amount_paise)
     } else {
       rpc = 'fn_wallet_collect_cancel'
       params = { p_txn_id: t.id, p_reason: reason }
@@ -1846,7 +1857,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
         <div className="bg-white rounded-t-2xl sm:rounded-2xl w-full sm:max-w-md p-5 space-y-3 max-h-[90vh] overflow-y-auto"
           onClick={function (ev) { ev.stopPropagation() }}>
           <h3 className="text-base font-bold text-gray-900">
-            Cancel {isTransfer ? 'Transfer' : (isEpc ? 'Extra Plate Collection' : 'Event Collection')}
+            Cancel {isTransfer ? 'Transfer' : (isEpc ? 'Extra Plate Collection' : (kind === 'other_income' ? 'Other Income' : 'Event Collection'))}
           </h3>
           <div className="text-sm text-gray-600">
             {isTransfer
@@ -1861,7 +1872,9 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
               ? (t._pending
                   ? 'Nothing has been deducted from the sender’s wallet yet — this just cancels the request. This cannot be undone.'
                   : 'The sender is refunded ' + formatPoints(t.amount_paise) + ', and it is clawed back out of the recipient’s wallet too. This cannot be undone.')
-              : 'Wallet will be debited ' + formatPoints(t.amount_paise) + ' and the event ledger reversed. This cannot be undone.'}
+              : kind === 'other_income'
+                ? 'Wallet will be debited ' + formatPoints(t.amount_paise) + ' (cash only), and any linked expense-type ledger credit reversed. This cannot be undone.'
+                : 'Wallet will be debited ' + formatPoints(t.amount_paise) + ' and the event ledger reversed. This cannot be undone.'}
           </div>
           <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide">Reason</label>
           <VoiceInput type="text" value={cancelReason} onChange={function (e) { setCancelReason(e.target.value) }}
@@ -2478,7 +2491,12 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     if (error) { setOtherIncomeError('Collection failed: ' + error.message); setOtherIncomeSaving(false); return }
     try { await logActivity('WALLET_OTHER_INCOME', typeName + ' | ' + otherIncomeMode + ' | ' + formatPoints(amountPaise)) } catch (_) {}
 
-    setOtherIncomeMsg('Logged ' + formatPoints(amountPaise) + ' — ' + typeName + (data && data.receipt_no ? ' (#' + data.receipt_no + ')' : ''))
+    // Unlike Event Collection (which deliberately stays open — see
+    // submitCollection's own note — so a pending balance updates across
+    // several collections against the same function), Other Income has no
+    // running balance to watch update: it's a one-off entry, so the modal
+    // closes right after, same as the user expects any other submit to.
+    alert('Logged ' + formatPoints(amountPaise) + ' — ' + typeName + (data && data.receipt_no ? ' (#' + data.receipt_no + ')' : ''))
     setOtherIncomeTypeId('')
     setOtherIncomeAmount('')
     setOtherIncomeDesc('')
@@ -2488,6 +2506,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     setOtherIncomeDeptId('')
     setOtherIncomeExpTypeId('')
     setOtherIncomeSaving(false)
+    setCollectModal(false)
     refreshBalance()
     openWalletTxns(null)
   }
@@ -2755,7 +2774,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
             var cpName = walletProfiles[cpId]?.name
             if (cpName) lines.push({ kind: 'chip', text: (t.type === 'debit' ? '→ ' : '← ') + cpName })
           }
-        } else if (t.reference_type === 'collection') {
+        } else if (t.reference_type === 'collection' || t.reference_type === 'other_income') {
           var bits = []
           if (t.payment_mode) bits.push(t.payment_mode)
           if (t.receipt_no) bits.push('Receipt #' + t.receipt_no)
@@ -4169,6 +4188,10 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                   enrichLine = <p className="text-[11px] text-emerald-600 truncate">🎉 Event Collection{t.payment_mode ? ' · ' + t.payment_mode : ''}</p>
                 } else if (t.reference_type === 'collection_cancel') {
                   enrichLine = <p className="text-[11px] text-rose-600 truncate">🔁 Cancellation reversal</p>
+                } else if (t.reference_type === 'other_income') {
+                  enrichLine = <p className="text-[11px] text-emerald-600 truncate">💰 Other Income{t.payment_mode ? ' · ' + t.payment_mode : ''}</p>
+                } else if (t.reference_type === 'other_income_cancel') {
+                  enrichLine = <p className="text-[11px] text-rose-600 truncate">🔁 Cancellation reversal</p>
                 } else if (isEpc) {
                   enrichLine = <p className="text-[11px] text-emerald-600 truncate">🍽 Extra Plates · {epcHit.epc.extras_charged}{epcHit.epc.payment_mode ? ' · ' + epcHit.epc.payment_mode : ''}</p>
                 } else if (isEpcCancel) {
@@ -4182,6 +4205,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                 }
                 var epcCancellable = isEpc && epcHit.epc.status !== 'cancelled' && (isAdmin || epcHit.epc.collected_by === profile.id)
                 var collCancellable = t.reference_type === 'collection' && !isCancelled && (isAdmin || t.performed_by === profile.id)
+                var oiCancellable = t.reference_type === 'other_income' && !isCancelled && (isAdmin || t.performed_by === profile.id)
                 var transferCancellable = t.reference_type === 'transfer' && !isCancelled && canCancelTransfer
                 var isExpRow = (t.reference_type === 'expense' || t.reference_type === 'expense_refund') && t.reference_id
                 var isPayRow = PAYMENT_REF_TYPES.indexOf(t.reference_type) !== -1
@@ -4235,6 +4259,12 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                         )}
                         {collCancellable && (
                           <button onClick={function (ev) { ev.stopPropagation(); openCancel(t, 'collection') }}
+                            className="px-2 py-1 text-[10px] font-bold text-red-700 bg-red-50 border border-red-200 rounded hover:bg-red-100 transition-colors">
+                            🚫 Cancel
+                          </button>
+                        )}
+                        {oiCancellable && (
+                          <button onClick={function (ev) { ev.stopPropagation(); openCancel(t, 'other_income') }}
                             className="px-2 py-1 text-[10px] font-bold text-red-700 bg-red-50 border border-red-200 rounded hover:bg-red-100 transition-colors">
                             🚫 Cancel
                           </button>
@@ -4949,6 +4979,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     var isCancelled = t.status === 'cancelled'
     var epcCancellable = isEpc && epcHit.epc.status !== 'cancelled' && (isAdmin || epcHit.epc.collected_by === profile.id)
     var collCancellable = t.reference_type === 'collection' && !isCancelled && (isAdmin || t.performed_by === profile.id)
+    var oiCancellable = t.reference_type === 'other_income' && !isCancelled && (isAdmin || t.performed_by === profile.id)
     var fullListTr = t.reference_type === 'transfer' && t.reference_id ? transferParties[t.reference_id] : null
     var fullListCpName = fullListTr ? walletProfiles[t.type === 'debit' ? fullListTr.to_user_id : fullListTr.from_user_id]?.name : null
     var transferCancellable = t.reference_type === 'transfer' && !isCancelled && canCancelTransfer
@@ -5489,6 +5520,12 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
             )}
             {(collCancellable || epcCancellable) && (
               <button onClick={function (ev) { ev.stopPropagation(); openCancel(t, collCancellable ? 'collection' : 'epc') }}
+                className="mt-1.5 ml-1 px-2 py-1 text-[10px] font-bold text-red-700 bg-red-50 border border-red-200 rounded hover:bg-red-100 transition-colors">
+                🚫 Cancel
+              </button>
+            )}
+            {oiCancellable && (
+              <button onClick={function (ev) { ev.stopPropagation(); openCancel(t, 'other_income') }}
                 className="mt-1.5 ml-1 px-2 py-1 text-[10px] font-bold text-red-700 bg-red-50 border border-red-200 rounded hover:bg-red-100 transition-colors">
                 🚫 Cancel
               </button>
