@@ -184,13 +184,19 @@ function ContractList({ profile, deepLinkContractId }) {
   var [addonLiveBalances, setAddonLiveBalances] = useState({})
   // Live reconciled balance for whatever page of rows is currently shown in
   // the list (one batched RPC call, not one per row) -- keyed by the row's
-  // own primary contract id. Only ever used to upgrade a row to "Settled"
-  // once we know for certain it is; everything else still falls back to
-  // events.balance_amount (LMS's own, possibly-stale figure) exactly as
-  // before. See fetchContractBalancesBatch's own notes on why this doesn't
-  // fold in LMS-only payments or a Venue row's own Add-on contracts the way
-  // the detail panel's Balance box does.
+  // own primary contract id. Used to be a fallback to events.balance_amount
+  // (LMS's own, possibly-stale figure) while this hadn't loaded yet --
+  // removed: that fallback is styled identically to the real figure, so a
+  // contract whose own detail view read Settled briefly (or, if this fetch
+  // ever errors, indefinitely) showed a confident-looking "due" sourced from
+  // LMS's own snapshot instead, which doesn't know about a Function Add-on
+  // or even our own collection corrections. listBalancesLoading instead
+  // drives a plain loading placeholder until this is ready -- no number at
+  // all beats a wrong one. See fetchContractBalancesBatch's own notes on why
+  // this doesn't fold in LMS-only payments or a Venue row's own Add-on
+  // contracts the way the detail panel's Balance box does.
   var [listBalances, setListBalances] = useState({})
+  var [listBalancesLoading, setListBalancesLoading] = useState(false)
   // The real Extra Plate Collect history for this contract (ExtraPlateCollect.jsx,
   // fn_extra_plate_collect) -- distinct from extra_plates_charge (just LMS's
   // own rate, shown in the field list below). fn_extra_plate_collect already
@@ -780,8 +786,9 @@ function ContractList({ profile, deepLinkContractId }) {
 
   var listBalanceIdsKey = groupsToShow.map(function (g) { return g.rows[0].id }).join(',')
   useEffect(function () {
-    if (!isAdmin || groupsToShow.length === 0) { setListBalances({}); return }
+    if (!isAdmin || groupsToShow.length === 0) { setListBalances({}); setListBalancesLoading(false); return }
     var cancelled = false
+    setListBalancesLoading(true)
     fetchContractBalancesBatch(groupsToShow.map(function (g) {
       var p = g.rows[0]
       return { id: p.id, contract_no: p.contract_no, department: p.department }
@@ -810,7 +817,7 @@ function ContractList({ profile, deepLinkContractId }) {
       })
       var poolReady = nos.length === 0 ? Promise.resolve({ data: [] })
         : supabase.from('events').select('id, contract_no, department').in('contract_no', nos).is('merged_into_id', null)
-      poolReady.then(function (poolRes) {
+      return poolReady.then(function (poolRes) {
         if (cancelled) return
         var poolByKey = {}
         ;(poolRes.data || []).forEach(function (e) {
@@ -829,7 +836,7 @@ function ContractList({ profile, deepLinkContractId }) {
         })
         var addonsReady = addonPoolIds.length === 0 ? Promise.resolve({ data: [] })
           : supabase.from('event_addons').select('event_id, amount_paise').in('event_id', addonPoolIds).is('deleted_at', null)
-        addonsReady.then(function (addonRes) {
+        return addonsReady.then(function (addonRes) {
         if (cancelled) return
         var addonTotalByEventId = {}
         ;(addonRes.data || []).forEach(function (a) {
@@ -855,10 +862,13 @@ function ContractList({ profile, deepLinkContractId }) {
           var d = b && reconciledDueDisplay(b, b.functionAddonsTotalPaise)
           return d && !d.settled
         })
-        if (dueGroups.length === 0) { setListBalances(next); return }
+        if (dueGroups.length === 0) { setListBalances(next); setListBalancesLoading(false); return }
         finishWithLms(dueGroups, next)
         })
       })
+    }).catch(function () {
+      if (cancelled) return
+      setListBalancesLoading(false)
     })
     function finishWithLms(dueGroups, next) {
       Promise.all(dueGroups.map(function (g) {
@@ -882,6 +892,11 @@ function ContractList({ profile, deepLinkContractId }) {
           })
         })
         setListBalances(next)
+        setListBalancesLoading(false)
+      }).catch(function () {
+        if (cancelled) return
+        setListBalances(next)
+        setListBalancesLoading(false)
       })
     }
     return function () { cancelled = true }
@@ -1189,15 +1204,8 @@ function ContractList({ profile, deepLinkContractId }) {
                         {formatPaise(lbDue.amountPaise)}
                         <span className="ml-1 text-[11px] font-semibold opacity-80">{lbDue.label}</span>
                       </span>
-                    ) : !lb && isAdmin && c.balance_amount != null ? (
-                      c.balance_amount === 0 ? (
-                        <span className="inline-flex items-center text-[10.5px] font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full uppercase tracking-wide">Settled</span>
-                      ) : (
-                        <span className={'text-[13px] font-bold tabular-nums ' + (c.balance_amount < 0 ? 'text-red-600' : 'text-emerald-600')}>
-                          {formatPaise(Math.abs(c.balance_amount))}
-                          <span className="ml-1 text-[11px] font-semibold opacity-80">{c.balance_amount < 0 ? 'due' : 'adv'}</span>
-                        </span>
-                      )
+                    ) : !lb && isAdmin && listBalancesLoading ? (
+                      <span className="inline-block h-4 w-16 rounded bg-slate-100 animate-pulse" aria-label="Loading balance" />
                     ) : <span className="text-slate-300">—</span>}
                   </span>
                   <div className="mt-2 sm:mt-0 flex sm:justify-end items-center gap-3">
@@ -1207,14 +1215,8 @@ function ContractList({ profile, deepLinkContractId }) {
                       <span className={'sm:hidden text-[12.5px] font-bold tabular-nums ' + (lbDue.label === 'due' ? 'text-red-600' : 'text-emerald-600')}>
                         {formatPaise(lbDue.amountPaise)} {lbDue.label}
                       </span>
-                    ) : !lb && isAdmin && c.balance_amount != null ? (
-                      c.balance_amount === 0 ? (
-                        <span className="sm:hidden inline-flex items-center text-[10.5px] font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full uppercase tracking-wide">Settled</span>
-                      ) : (
-                        <span className={'sm:hidden text-[12.5px] font-bold tabular-nums ' + (c.balance_amount < 0 ? 'text-red-600' : 'text-emerald-600')}>
-                          {formatPaise(Math.abs(c.balance_amount))} {c.balance_amount < 0 ? 'due' : 'adv'}
-                        </span>
-                      )
+                    ) : !lb && isAdmin && listBalancesLoading ? (
+                      <span className="sm:hidden inline-block h-4 w-16 rounded bg-slate-100 animate-pulse" aria-label="Loading balance" />
                     ) : null}
                     {multi ? (
                       <span className="ml-auto sm:ml-0 text-[11px] font-bold text-slate-500 tabular-nums">{enteredCount}/{rows.length} entered</span>
