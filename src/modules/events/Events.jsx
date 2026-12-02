@@ -217,7 +217,7 @@ function Events({ profile }) {
     setPendingAddons([])
   }
 
-  function validateAddonFields(name, qty, rate, amount) {
+  function validateAddonFields(name, qty, rate, amount, description) {
     var qtyNum = Number(qty)
     var rateNum = Number(rate)
     var amountNum = Number(amount)
@@ -225,20 +225,21 @@ function Events({ profile }) {
     if (!qty || isNaN(qtyNum) || qtyNum <= 0) return 'Enter a valid qty'
     if (rate === '' || isNaN(rateNum)) return 'Enter a valid rate'
     if (amount === '' || isNaN(amountNum)) return 'Enter a valid amount'
+    if (!description.trim()) return 'Description is required'
     return null
   }
 
   // Queues the currently-filled-in line and clears the form for the next
   // one, without touching the server or closing the modal.
   function queueCurrentAddon() {
-    var err = validateAddonFields(addonName, addonQty, addonRate, addonAmount)
+    var err = validateAddonFields(addonName, addonQty, addonRate, addonAmount, addonDesc)
     if (err) { setAddonError(err); return }
     setPendingAddons(function (prev) {
       return prev.concat([{
         name: addonName.trim(), qty: Number(addonQty),
         rate_paise: Math.round(Number(addonRate) * 100),
         amount_paise: Math.round(Number(addonAmount) * 100),
-        description: addonDesc.trim() || null,
+        description: addonDesc.trim(),
       }])
     })
     setAddonName(''); setAddonQty(''); setAddonRate(''); setAddonAmount(''); setAddonDesc('')
@@ -301,14 +302,14 @@ function Events({ profile }) {
     if (addonSaving || !selectedFunction) return
 
     if (editingAddon) {
-      var err = validateAddonFields(addonName, addonQty, addonRate, addonAmount)
+      var err = validateAddonFields(addonName, addonQty, addonRate, addonAmount, addonDesc)
       if (err) { setAddonError(err); return }
       setAddonSaving(true)
       setAddonError('')
       var res = await supabase.rpc('fn_update_event_addon', {
         p_addon_id: editingAddon.id, p_name: addonName.trim(), p_qty: Number(addonQty),
         p_rate_paise: Math.round(Number(addonRate) * 100), p_amount_paise: Math.round(Number(addonAmount) * 100),
-        p_description: addonDesc.trim() || null,
+        p_description: addonDesc.trim(),
       })
       setAddonSaving(false)
       if (res.error) { setAddonError(res.error.message || 'Save failed'); return }
@@ -323,13 +324,13 @@ function Events({ profile }) {
     var batch = pendingAddons.slice()
     var hasCurrentInput = addonName.trim() || addonQty || addonRate || addonAmount || addonDesc.trim()
     if (hasCurrentInput) {
-      var curErr = validateAddonFields(addonName, addonQty, addonRate, addonAmount)
+      var curErr = validateAddonFields(addonName, addonQty, addonRate, addonAmount, addonDesc)
       if (curErr) { setAddonError(curErr); return }
       batch.push({
         name: addonName.trim(), qty: Number(addonQty),
         rate_paise: Math.round(Number(addonRate) * 100),
         amount_paise: Math.round(Number(addonAmount) * 100),
-        description: addonDesc.trim() || null,
+        description: addonDesc.trim(),
       })
     }
     if (batch.length === 0) { setAddonError('Add at least one add-on'); return }
@@ -1131,8 +1132,9 @@ function Events({ profile }) {
           </div>
           <p className="text-[11px] text-gray-400">Enter qty + rate to auto-fill amount, or qty + amount to auto-fill rate.</p>
           <div>
-            <label className="block text-xs font-medium text-gray-600 mb-1">Description</label>
+            <label className="block text-xs font-medium text-gray-600 mb-1">Description <span className="text-red-500">*</span></label>
             <textarea value={addonDesc} onChange={function (e) { setAddonDesc(e.target.value) }} rows={2}
+              placeholder="e.g. as per tally" required
               className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm resize-none focus:outline-none focus:ring-2 focus:ring-indigo-500"
               style={{ fontSize: '16px' }} />
           </div>
