@@ -199,6 +199,9 @@ async function drawOverviewBalancePage(doc, FONT, autoTable, d) {
     var val = p.taxPaise > 0 ? fmt(p.pkgPaise) + '  +  ' + fmt(p.taxPaise) + ' tax' : fmt(p.pkgPaise)
     y = row(doc, FONT, y, p.label, val)
   })
+  if (d.functionAddonsTotalPaise) {
+    y = row(doc, FONT, y, 'Total Function Add-ons', fmt(d.functionAddonsTotalPaise))
+  }
   y = row(doc, FONT, y, 'Total Deal', fmt(d.totalDealPaise), { bold: true, big: true })
   y += 1
   y = row(doc, FONT, y, 'Advance received — cash', fmt(d.advCashPaise))
