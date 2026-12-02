@@ -63,7 +63,7 @@ function reconciledDueDisplay(lb, functionAddonsTotalPaise) {
   var duePaise = Math.max(0, pendingCashTrue) + pendingBankTrue
   if (duePaise + addonDue > 0) return { settled: false, amountPaise: duePaise + addonDue, label: 'due' }
   var remainingSurplus = surplusAvailable - addonOffset
-  if (pendingBankTrue <= 0 && remainingSurplus > 0) return { settled: false, amountPaise: remainingSurplus, label: 'adv' }
+  if (pendingBankTrue <= 0 && remainingSurplus > 0) return { settled: false, amountPaise: remainingSurplus, label: 'surplus' }
   return { settled: true }
 }
 
