@@ -146,6 +146,20 @@ function CsvImportModal({ open, onClose, onSaved }) {
     return headers.find(function (h) { return h.replace(/^﻿/, '').trim().toLowerCase() === w })
   }
 
+  // rpc_wa_contact_upsert_bulk requires strict E.164 with a leading + --
+  // '^\+[1-9]\d{7,14}$' -- but a CSV exported from a phone's contacts or an
+  // LMS system routinely drops the + entirely ("919818199782"), which that
+  // check then rejects outright as "invalid phone" with nothing to say the
+  // missing + was the whole problem. Adds it back when the digits already
+  // look like a real E.164 number (country code + 8-15 digits total) rather
+  // than guessing at a country code for a bare local number.
+  function normalizePhone(raw) {
+    var digits = String(raw || '').trim().replace(/[^\d+]/g, '')
+    if (digits.charAt(0) === '+') return digits
+    if (/^[1-9]\d{7,14}$/.test(digits)) return '+' + digits
+    return digits
+  }
+
   async function doImport() {
     if (saving) return
     setSaving(true); setError(''); setResult(null)
@@ -161,7 +175,7 @@ function CsvImportModal({ open, onClose, onSaved }) {
     var nameKey = findCol(parsed.headers, nameCol)
 
     var rows = parsed.rows.map(function (r) {
-      return { phone: r[phoneKey] || '', name: (nameKey ? r[nameKey] : '') || null, source: 'csv' }
+      return { phone: normalizePhone(r[phoneKey]), name: (nameKey ? r[nameKey] : '') || null, source: 'csv' }
     })
 
     var res = await supabase.rpc('rpc_wa_contact_upsert_bulk', { p_rows: rows })
