@@ -236,10 +236,10 @@ function Events({ profile }) {
     if (!qtyNum || qtyNum <= 0) return
     if (addonDriver === 'amount') {
       var amtNum = Number(addonAmount)
-      if (addonAmount !== '' && !isNaN(amtNum) && amtNum >= 0) setAddonRate(String(Math.round((amtNum / qtyNum) * 100) / 100))
+      if (addonAmount !== '' && !isNaN(amtNum)) setAddonRate(String(Math.round((amtNum / qtyNum) * 100) / 100))
     } else {
       var rateNum = Number(addonRate)
-      if (addonRate !== '' && !isNaN(rateNum) && rateNum >= 0) setAddonAmount(String(Math.round(qtyNum * rateNum * 100) / 100))
+      if (addonRate !== '' && !isNaN(rateNum)) setAddonAmount(String(Math.round(qtyNum * rateNum * 100) / 100))
     }
   }
   function onAddonRateChange(v) {
@@ -247,14 +247,14 @@ function Events({ profile }) {
     setAddonDriver('rate')
     var qtyNum = Number(addonQty)
     var rateNum = Number(v)
-    if (qtyNum > 0 && v !== '' && !isNaN(rateNum) && rateNum >= 0) setAddonAmount(String(Math.round(qtyNum * rateNum * 100) / 100))
+    if (qtyNum > 0 && v !== '' && !isNaN(rateNum)) setAddonAmount(String(Math.round(qtyNum * rateNum * 100) / 100))
   }
   function onAddonAmountChange(v) {
     setAddonAmount(v)
     setAddonDriver('amount')
     var qtyNum = Number(addonQty)
     var amtNum = Number(v)
-    if (qtyNum > 0 && v !== '' && !isNaN(amtNum) && amtNum >= 0) setAddonRate(String(Math.round((amtNum / qtyNum) * 100) / 100))
+    if (qtyNum > 0 && v !== '' && !isNaN(amtNum)) setAddonRate(String(Math.round((amtNum / qtyNum) * 100) / 100))
   }
 
   async function saveAddon() {
@@ -265,8 +265,8 @@ function Events({ profile }) {
     var amountNum = Number(addonAmount)
     if (!name) { setAddonError('Name is required'); return }
     if (!addonQty || isNaN(qtyNum) || qtyNum <= 0) { setAddonError('Enter a valid qty'); return }
-    if (addonRate === '' || isNaN(rateNum) || rateNum < 0) { setAddonError('Enter a valid rate'); return }
-    if (addonAmount === '' || isNaN(amountNum) || amountNum < 0) { setAddonError('Enter a valid amount'); return }
+    if (addonRate === '' || isNaN(rateNum)) { setAddonError('Enter a valid rate'); return }
+    if (addonAmount === '' || isNaN(amountNum)) { setAddonError('Enter a valid amount'); return }
     setAddonSaving(true)
     setAddonError('')
     var ratePaise = Math.round(rateNum * 100)
@@ -1042,14 +1042,14 @@ function Events({ profile }) {
             <div>
               <label className="block text-xs font-medium text-gray-600 mb-1">Rate (₹)</label>
               <input type="number" inputMode="decimal" value={addonRate} onChange={function (e) { onAddonRateChange(e.target.value) }}
-                placeholder="0" min="0" step="any"
+                placeholder="0" step="any"
                 className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 style={{ fontSize: '16px' }} />
             </div>
             <div>
               <label className="block text-xs font-medium text-gray-600 mb-1">Amount (₹)</label>
               <input type="number" inputMode="decimal" value={addonAmount} onChange={function (e) { onAddonAmountChange(e.target.value) }}
-                placeholder="0" min="0" step="any"
+                placeholder="0" step="any"
                 className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 style={{ fontSize: '16px' }} />
             </div>
