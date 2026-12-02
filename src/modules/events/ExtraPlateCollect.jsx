@@ -154,7 +154,7 @@ function ExtraPlateCollect({ profile, onBalanceChange, inAdmin }) {
     var now = new Date()
     var iso = function (x) { return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0') }
     var { data } = await supabase.from('events')
-      .select('id, event_name, function_date, venue_name, client_name, billing_name, session, extra_plates_charge, manual_plate_rate_paise, total_plates, complementary_plates, created_user_name, department, contract_no')
+      .select('id, event_name, function_date, venue_name, location, client_name, billing_name, session, extra_plates_charge, manual_plate_rate_paise, total_plates, complementary_plates, created_user_name, department, contract_no')
       .gte('function_date', iso(now))
       .lte('function_date', iso(new Date(now.getFullYear(), now.getMonth() + 1, 0)))
       .in('department', ['Venue', 'Catering'])
@@ -183,7 +183,7 @@ function ExtraPlateCollect({ profile, onBalanceChange, inAdmin }) {
     if (!d) { setEvents([]); return }
     setEventsLoading(true)
     var { data } = await supabase.from('events')
-      .select('id, event_name, function_date, venue_name, client_name, billing_name, session, extra_plates_charge, manual_plate_rate_paise, total_plates, complementary_plates, created_user_name, department, contract_no')
+      .select('id, event_name, function_date, venue_name, location, client_name, billing_name, session, extra_plates_charge, manual_plate_rate_paise, total_plates, complementary_plates, created_user_name, department, contract_no')
       .eq('function_date', d)
       .in('department', ['Venue', 'Catering'])
       .is('lms_cancelled_at', null)
@@ -298,12 +298,12 @@ function ExtraPlateCollect({ profile, onBalanceChange, inAdmin }) {
     var toISO = filterTo ? filterTo + 'T23:59:59' : null
 
     var iQ = supabase.from('extra_plate_issues')
-      .select('id, event_id, plates_count, receipt_path, notes, status, cancelled_reason, cancelled_at, created_at, issued_by, events(event_name, venue_name, client_name, billing_name, function_date, total_plates, complementary_plates, extra_plates_charge, contract_no, created_user_name)')
+      .select('id, event_id, plates_count, receipt_path, notes, status, cancelled_reason, cancelled_at, created_at, issued_by, events(event_name, venue_name, location, client_name, billing_name, function_date, total_plates, complementary_plates, extra_plates_charge, contract_no, created_user_name)')
       .gte('created_at', fromISO)
       .order('created_at', { ascending: false })
       .limit(1000)
     var cQ = supabase.from('extra_plate_collections')
-      .select('id, event_id, extras_charged, plates_returned, rate_paise, total_paise, discount_paise, payment_mode, payment_sub_mode, receipt_path, notes, status, cancelled_reason, cancelled_at, created_at, collected_by, events(event_name, venue_name, client_name, billing_name, function_date, total_plates, complementary_plates, extra_plates_charge, contract_no, created_user_name)')
+      .select('id, event_id, extras_charged, plates_returned, rate_paise, total_paise, discount_paise, payment_mode, payment_sub_mode, receipt_path, notes, status, cancelled_reason, cancelled_at, created_at, collected_by, events(event_name, venue_name, location, client_name, billing_name, function_date, total_plates, complementary_plates, extra_plates_charge, contract_no, created_user_name)')
       .gte('created_at', fromISO)
       .order('created_at', { ascending: false })
       .limit(1000)
@@ -964,7 +964,7 @@ function ExtraPlateCollect({ profile, onBalanceChange, inAdmin }) {
                 </div>
                 <p className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1 text-[13.5px] font-medium text-slate-600">
                   <span className="inline-flex items-center gap-1.5"><Icon name="calendar" size={14} className="text-slate-400" />{formatDate(eventDetail.function_date || date)}</span>
-                  {eventDetail.venue_name && <span className="inline-flex items-center gap-1.5"><Icon name="mapPin" size={14} className="text-slate-400" />{eventDetail.venue_name + (eventDetail.session ? ' · ' + eventDetail.session : '')}</span>}
+                  {eventDetail.venue_name && <span className="inline-flex items-center gap-1.5"><Icon name="mapPin" size={14} className="text-slate-400" />{eventDetail.venue_name + (eventDetail.location ? ' · ' + eventDetail.location : '') + (eventDetail.session ? ' · ' + eventDetail.session : '')}</span>}
                   {eventDetail.contract_no && <span className="inline-flex items-center gap-1.5"><Icon name="idCard" size={14} className="text-slate-400" />#{eventDetail.contract_no}</span>}
                   {eventDetail.created_user_name && <span className="inline-flex items-center gap-1.5"><Icon name="user" size={14} className="text-slate-400" />{eventDetail.created_user_name}</span>}
                 </p>
@@ -1255,7 +1255,7 @@ function ExtraPlateCollect({ profile, onBalanceChange, inAdmin }) {
                             {ev.department && <span className="shrink-0 text-[10.5px] font-bold uppercase px-1.5 py-[2px] rounded bg-indigo-100 text-indigo-700">{ev.department}</span>}
                           </span>
                           <span className="block mt-0.5 text-[11.5px] font-medium text-slate-500 truncate">
-                            {[(ev.venue_name || '') + (ev.session ? ' · ' + ev.session : ''), ev.contract_no ? '#' + ev.contract_no : ''].filter(Boolean).join(' · ')}
+                            {[(ev.venue_name || '') + (ev.location ? ' · ' + ev.location : '') + (ev.session ? ' · ' + ev.session : ''), ev.contract_no ? '#' + ev.contract_no : ''].filter(Boolean).join(' · ')}
                           </span>
                         </button>
                       )
@@ -1333,7 +1333,7 @@ function ExtraPlateCollect({ profile, onBalanceChange, inAdmin }) {
                               )}
                             </div>
                             <p className="mt-0.5 text-[12.5px] font-medium text-slate-500 truncate">
-                              {[(ev.venue_name || '') + (ev.session ? ' · ' + ev.session : ''), ev.contract_no ? '#' + ev.contract_no : '', ev.created_user_name || ''].filter(Boolean).join(' · ')}
+                              {[(ev.venue_name || '') + (ev.location ? ' · ' + ev.location : '') + (ev.session ? ' · ' + ev.session : ''), ev.contract_no ? '#' + ev.contract_no : '', ev.created_user_name || ''].filter(Boolean).join(' · ')}
                             </p>
                           </button>
                         )
@@ -1366,7 +1366,7 @@ function ExtraPlateCollect({ profile, onBalanceChange, inAdmin }) {
                     {eventDetail.client_name && <span className="font-semibold text-slate-600">{' · ' + eventDetail.client_name}</span>}
                   </p>
                   <p className="text-[11.5px] font-medium text-slate-500 truncate">
-                    {[formatDate(date), (eventDetail.venue_name || '') + (eventDetail.session ? ' · ' + eventDetail.session : ''), eventDetail.contract_no ? '#' + eventDetail.contract_no : ''].filter(Boolean).join(' · ')}
+                    {[formatDate(date), (eventDetail.venue_name || '') + (eventDetail.location ? ' · ' + eventDetail.location : '') + (eventDetail.session ? ' · ' + eventDetail.session : ''), eventDetail.contract_no ? '#' + eventDetail.contract_no : ''].filter(Boolean).join(' · ')}
                   </p>
                 </div>
                 <button type="button" onClick={clearFunctionSelection}
@@ -1878,7 +1878,7 @@ function ExtraPlateCollect({ profile, onBalanceChange, inAdmin }) {
                               <td className={TD + ' whitespace-nowrap text-slate-500'}>{formatDateTime(r.created_at)}</td>
                               <td className={TD + ' min-w-[220px]'}>
                                 <p className="font-bold text-slate-900 leading-snug">{r._ev.event_name || 'Event ' + r.event_id}{r._ev.client_name && <span className="font-semibold text-slate-500">{' · ' + r._ev.client_name}</span>}</p>
-                                <p className="text-[11.5px] text-slate-500">{[r._ev.venue_name || '', r._ev.function_date ? formatDate(r._ev.function_date) : ''].filter(Boolean).join(' · ')}</p>
+                                <p className="text-[11.5px] text-slate-500">{[r._ev.venue_name || '', r._ev.location || '', r._ev.function_date ? formatDate(r._ev.function_date) : ''].filter(Boolean).join(' · ')}</p>
                               </td>
                               <td className={TD}>
                                 <span className={'inline-flex items-center gap-1.5 font-semibold ' + (isCancelled ? 'line-through text-slate-500' : 'text-slate-800')}>
@@ -2121,7 +2121,7 @@ function ExtraPlateCollect({ profile, onBalanceChange, inAdmin }) {
                       : <span className="shrink-0 h-6 px-2 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11.5px] font-extrabold inline-flex items-center gap-1"><Icon name="check" size={11} strokeWidth={3} />Settled</span>}
                   </div>
                   <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12.5px] font-medium text-slate-500">
-                    {g.event?.venue_name && <span className="inline-flex items-center gap-1"><Icon name="mapPin" size={12} className="text-slate-400" />{g.event.venue_name}</span>}
+                    {g.event?.venue_name && <span className="inline-flex items-center gap-1"><Icon name="mapPin" size={12} className="text-slate-400" />{g.event.venue_name + (g.event.location ? ' · ' + g.event.location : '')}</span>}
                     <span className="inline-flex items-center gap-1"><Icon name="calendar" size={12} className="text-slate-400" />{formatDate(g.event?.function_date || g.items[0].created_at)}</span>
                   </p>
                   <div className="mt-2.5 grid grid-cols-4 gap-1.5">
