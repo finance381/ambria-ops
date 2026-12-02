@@ -47,6 +47,32 @@ function reconciledDueDisplay(lb) {
   return { settled: true }
 }
 
+// A net-negative Function Add-on total is a discount/credit against the
+// real amount owed, not a separate due with its own collection flow (a
+// net-positive total stays that way -- see functionAddonsSurplusOffset,
+// only a genuine cash surplus pays that down). The credit is applied cash
+// first, then bank, same channel-priority settleAcrossChannels itself
+// uses -- confirmed live, contract #00595: a -Rs.58,800 net Function
+// Add-on total left Pending -- cash still showing the full Rs.58,800 LMS-
+// package shortfall forever, even though the collected total already
+// matched the discounted Total Deal exactly, because pendingCashPaise/
+// pendingBankPaise only ever settle against LMS's own agreed_cash/
+// agreed_bank and never knew the discount existed. All paise here must
+// already be true scale (functionAddonsTotalPaise always is; pass
+// pending_cash_paise *10 in, same as every other true-scale use of it).
+function netFunctionAddonCredit(pendingCashPaise, pendingBankPaise, functionAddonsTotalPaise) {
+  if (functionAddonsTotalPaise >= 0) return { cash: pendingCashPaise, bank: pendingBankPaise }
+  var credit = -functionAddonsTotalPaise
+  var creditToCash = Math.min(credit, Math.max(0, pendingCashPaise))
+  var cash = pendingCashPaise - creditToCash
+  var remaining = credit - creditToCash
+  var creditToBank = Math.min(remaining, Math.max(0, pendingBankPaise))
+  var bank = pendingBankPaise - creditToBank
+  var leftover = remaining - creditToBank
+  if (leftover > 0) cash -= leftover
+  return { cash: cash, bank: bank }
+}
+
 var CONTRACT_SELECT = 'id, lms_event_id, contract_no, contract_date, function_date, department, contract_type, ' +
   'venue_name, location, contact_person, contact_number, secondary_contact, event_name, client_name, session, ' +
   'catering, total_plates, complementary_plates, extra_plates_charge, balance_received, balance_bank, ' +
@@ -1379,6 +1405,9 @@ function ContractList({ profile, deepLinkContractId }) {
               var advBankPaise = Number(balance.collected_bank_paise || 0)
               var pendingCashPaise = Number(balance.pending_cash_paise || 0) * 10
               var pendingBankPaise = Number(balance.pending_bank_paise || 0) + Number(balance.pending_tax_paise || 0)
+              var pendingNet = netFunctionAddonCredit(pendingCashPaise, pendingBankPaise, functionAddonsTotalPaise)
+              pendingCashPaise = pendingNet.cash
+              pendingBankPaise = pendingNet.bank
               var totalCollectedPaise = advCashPaise + advBankPaise
               var surplusPaise = totalCollectedPaise > totalDealPaise ? totalCollectedPaise - totalDealPaise : 0
               // A Function Add-on has no collection flow of its own, but real
@@ -2103,13 +2132,21 @@ function ContractList({ profile, deepLinkContractId }) {
               <div className="bg-gray-50 rounded-lg p-3 space-y-1.5">
                 <div className="flex items-center justify-between mb-1">
                   <p className="text-xs font-bold text-gray-500 uppercase tracking-wide">Balance</p>
-                  {liveBalance && Number(liveBalance.pending_cash_paise || 0) <= 0 &&
-                    (Number(liveBalance.pending_bank_paise || 0) + Number(liveBalance.pending_tax_paise || 0)) <= 0 &&
+                  {liveBalance && (function () {
                     // A real over-collection (pending_cash_paise going negative --
                     // the only pending figure settleAcrossChannels ever lets go
-                    // negative) counts toward a Function Add-on too, same as the
-                    // print statement's own isSettled -- see its note for why.
-                    Math.max(0, functionAddonsTotalPaise - Math.max(0, -Number(liveBalance.pending_cash_paise || 0) * 10)) <= 0 && (
+                    // negative) counts toward a Function Add-on due, same as the
+                    // print statement's own isSettled -- see its note for why. A
+                    // net-negative Function Add-on total is the opposite -- a
+                    // discount/credit against the real amount owed -- and nets
+                    // against pendingCash/pendingBank instead, see
+                    // netFunctionAddonCredit's own note for why.
+                    var pendingCashTrue = Number(liveBalance.pending_cash_paise || 0) * 10
+                    var pendingBankTrue = Number(liveBalance.pending_bank_paise || 0) + Number(liveBalance.pending_tax_paise || 0)
+                    var net = netFunctionAddonCredit(pendingCashTrue, pendingBankTrue, functionAddonsTotalPaise)
+                    var addonsDue = functionAddonsTotalPaise > 0 ? Math.max(0, functionAddonsTotalPaise - Math.max(0, -pendingCashTrue)) : 0
+                    return net.cash <= 0 && net.bank <= 0 && addonsDue <= 0
+                  })() && (
                     <span className="inline-flex items-center text-[10.5px] font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full uppercase tracking-wide">Settled</span>
                   )}
                 </div>
@@ -2161,12 +2198,18 @@ function ContractList({ profile, deepLinkContractId }) {
                     var pkg = pkgFromTotal && pkgX2 ? pkgRaw * 2 : pkgRaw
                     return { pkg: pkg, tax: pkgFromTotal ? Number(a.tax_amount_paise || 0) : 0 }
                   })() : null
-                  var pendingCash = Number(liveBalance.pending_cash_paise || 0)
                   // Tax is an agreed-bank item, not its own collection channel
                   // -- clubbed into Pending bank here rather than shown as a
                   // separate Pending tax line (effective agreed bank = agreed
                   // bank + agreed tax, per the user's own framing).
-                  var pendingBank = Number(liveBalance.pending_bank_paise || 0) + Number(liveBalance.pending_tax_paise || 0)
+                  // A net-negative Function Add-on total (a discount) is netted
+                  // in true scale, then cash is brought back to masked scale --
+                  // see netFunctionAddonCredit's own note for why pendingCash/
+                  // pendingBank can't just stay whatever liveBalance gave us.
+                  var pendingNetDisp = netFunctionAddonCredit(Number(liveBalance.pending_cash_paise || 0) * 10,
+                    Number(liveBalance.pending_bank_paise || 0) + Number(liveBalance.pending_tax_paise || 0), functionAddonsTotalPaise)
+                  var pendingCash = pendingNetDisp.cash / 10
+                  var pendingBank = pendingNetDisp.bank
                   // What finance actually means by "the LMS package" is this
                   // package+tax total, not LMS's own agreed_cash/agreed_bank
                   // fields that pending_cash/bank_paise above are settled
