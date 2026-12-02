@@ -249,7 +249,7 @@ function Spark({ values, color }) {
   var pts = v.map(function (x, i) { return ((i / (v.length - 1)) * 100).toFixed(1) + ',' + (28 - (x / max) * 24).toFixed(1) }).join(' ')
   var c = color || S[0]
   return (
-    <svg viewBox="0 0 100 30" preserveAspectRatio="none" className="an-reveal w-20 h-8 shrink-0" aria-hidden="true">
+    <svg viewBox="0 0 100 30" preserveAspectRatio="none" className="an-reveal block w-full h-8" aria-hidden="true">
       <polygon points={'0,30 ' + pts + ' 100,30'} fill={c} fillOpacity="0.12" />
       <polyline points={pts} fill="none" stroke={c} strokeWidth="2.25" vectorEffect="non-scaling-stroke" strokeLinejoin="round" strokeLinecap="round" />
     </svg>
@@ -277,16 +277,18 @@ function Tile({ icon, label, value, sub, tone, accent, delta, spark }) {
   var [ref, seen] = useInView()
   return (
     <div ref={ref} style={{ '--tile-accent': (accent || S[0]) + '66' }}
-      className={'group an-rise bg-white border border-slate-200/80 rounded-2xl px-4 py-4 min-w-0 shadow-[0_1px_3px_rgba(15,23,42,0.07),0_8px_24px_rgba(15,23,42,0.09)] transition-[translate,box-shadow,border-color] duration-200 ease-out hover:-translate-y-1 hover:border-[var(--tile-accent)] hover:shadow-[0_4px_8px_rgba(15,23,42,0.08),0_20px_40px_rgba(15,23,42,0.16)]' + (seen ? '' : ' an-wait')}>
+      className={'group an-rise relative overflow-hidden bg-white border border-slate-200/80 rounded-2xl px-4 py-4 min-w-0 shadow-[0_1px_3px_rgba(15,23,42,0.07),0_8px_24px_rgba(15,23,42,0.09)] transition-[translate,box-shadow,border-color] duration-200 ease-out hover:-translate-y-1 hover:border-[var(--tile-accent)] hover:shadow-[0_4px_8px_rgba(15,23,42,0.08),0_20px_40px_rgba(15,23,42,0.16)]' + (seen ? '' : ' an-wait')}>
       <div className="flex items-center gap-2">
         <span className="shrink-0 w-8 h-8 rounded-xl inline-flex items-center justify-center transition-[scale] duration-200 group-hover:scale-110" style={{ background: (accent || S[0]) + '1f', color: accent || S[0] }}>
           <Icon name={icon} size={16} />
         </span>
         <p className="flex-1 min-w-0 text-[13px] font-bold leading-tight text-slate-700">{label}</p>
       </div>
-      <div className="mt-3 flex items-end justify-between gap-2">
-        <p className={'font-display text-[30px] leading-none font-extrabold tabular-nums tracking-tight ' + (tone || 'text-slate-900')}>{value}</p>
-        {spark && <Spark values={spark} color={accent} />}
+      <div className="mt-3 flex items-end justify-between gap-2 min-w-0">
+        <p className={'shrink-0 font-display text-[clamp(22px,1.9vw,30px)] leading-none font-extrabold tabular-nums tracking-tight ' + (tone || 'text-slate-900')}>{value}</p>
+        {/* the sparkline takes only the room the number leaves (max 80px), so
+            it never spills out of a narrow tile */}
+        {spark && <div className="flex-1 min-w-0 max-w-[80px] overflow-hidden"><Spark values={spark} color={accent} /></div>}
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-0.5 min-h-[18px]">
         {delta && <Delta cur={delta.cur} prev={delta.prev} kind={delta.kind} downIsGood={delta.downIsGood} />}
