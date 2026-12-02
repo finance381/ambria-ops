@@ -53,9 +53,9 @@ function addFooter(doc, FONT, pageNum, totalPages) {
 }
 
 function sectionLabel(doc, FONT, y, text) {
-  doc.setFont(FONT, 'bold'); doc.setFontSize(8.5); doc.setTextColor(GRAY[0], GRAY[1], GRAY[2])
+  doc.setFont(FONT, 'bold'); doc.setFontSize(8); doc.setTextColor(GRAY[0], GRAY[1], GRAY[2])
   doc.text(text.toUpperCase(), MARGIN, y)
-  return y + 6
+  return y + 5
 }
 
 function row(doc, FONT, y, label, value, opts) {
@@ -80,17 +80,17 @@ function twoCol(doc, FONT, y, pairs) {
     var x0 = MARGIN + col * colW
     var x1 = x0 + colW - 4
     var yy = col === 0 ? leftY : rightY
-    doc.setFont(FONT, 'normal'); doc.setFontSize(9.5); doc.setTextColor(GRAY[0], GRAY[1], GRAY[2])
+    doc.setFont(FONT, 'normal'); doc.setFontSize(7.2); doc.setTextColor(GRAY[0], GRAY[1], GRAY[2])
     doc.text(p[0], x0, yy)
-    doc.setFont(FONT, 'bold'); doc.setFontSize(9.5); doc.setTextColor(DARK[0], DARK[1], DARK[2])
+    doc.setFont(FONT, 'bold'); doc.setFontSize(7.2); doc.setTextColor(DARK[0], DARK[1], DARK[2])
     var val = doc.splitTextToSize(p[1] == null ? '—' : String(p[1]), colW - 4)
     doc.text(val, x1, yy, { align: 'right' })
     doc.setDrawColor(238, 240, 243); doc.setLineWidth(0.15)
-    doc.line(x0, yy + 2, x0 + colW - 4, yy + 2)
-    var h = 7.5 * val.length
+    doc.line(x0, yy + 1.3, x0 + colW - 4, yy + 1.3)
+    var h = 5 * val.length
     if (col === 0) leftY += h; else rightY += h
   })
-  return Math.max(leftY, rightY) + 2
+  return Math.max(leftY, rightY) + 1.2
 }
 
 // ═══ PAGE 1 — Overview & Balance ═══
@@ -106,7 +106,7 @@ async function drawOverviewBalancePage(doc, FONT, autoTable, d) {
     ['Contract date', d.contractDate], ['Function date', d.functionDate],
   ])
 
-  y = sectionLabel(doc, FONT, y + 4, 'Venue')
+  y = sectionLabel(doc, FONT, y + 3, 'Venue')
   y = twoCol(doc, FONT, y, [
     ['Department', d.department], ['Session', d.session],
     ['Venue', d.venue], ['Venue type', d.venueType],
@@ -168,6 +168,22 @@ async function drawOverviewBalancePage(doc, FONT, autoTable, d) {
     y += 3
   }
 
+  // Function Add-ons -- simple line-item charges tagged to a specific
+  // function via Events.jsx (event_addons), distinct from both the LMS
+  // itemized Add-ons above (addons_json) and the Add-on Decor/Entertainment
+  // CONTRACTS on page 3 (each its own separate contract_no). Already true-
+  // scale, no masking applied -- not LMS-synced data.
+  if (d.functionAddons && d.functionAddons.length > 0) {
+    y = sectionLabel(doc, FONT, y + 4, 'Function Add-ons')
+    d.functionAddons.forEach(function (it) {
+      var qtyRate = it.qty + ' × ' + fmt(it.ratePaise)
+      var label = it.name + ' (' + qtyRate + ')' + (it.eventLabel ? ' — ' + it.eventLabel : '') + (it.description ? ' · ' + it.description : '')
+      y = row(doc, FONT, y, label, fmt(it.amountPaise), { tight: true })
+    })
+    y = row(doc, FONT, y, 'Total Function Add-ons', fmt(d.functionAddonsTotalPaise), { bold: true, noRule: true })
+    y += 3
+  }
+
   // Balance
   y += 2
   doc.setDrawColor(238, 240, 243); doc.setFillColor(248, 249, 251)
@@ -183,13 +199,41 @@ async function drawOverviewBalancePage(doc, FONT, autoTable, d) {
     var val = p.taxPaise > 0 ? fmt(p.pkgPaise) + '  +  ' + fmt(p.taxPaise) + ' tax' : fmt(p.pkgPaise)
     y = row(doc, FONT, y, p.label, val)
   })
+  if (d.functionAddonsTotalPaise) {
+    y = row(doc, FONT, y, 'Total Function Add-ons', fmt(d.functionAddonsTotalPaise))
+  }
   y = row(doc, FONT, y, 'Total Deal', fmt(d.totalDealPaise), { bold: true, big: true })
   y += 1
   y = row(doc, FONT, y, 'Advance received — cash', fmt(d.advCashPaise))
   y = row(doc, FONT, y, 'Advance received — bank', fmt(d.advBankPaise))
   y += 1
-  y = row(doc, FONT, y, 'Pending — cash', fmt(Math.max(d.pendingCashPaise, 0)), { color: GREEN })
-  y = row(doc, FONT, y, 'Pending — bank', fmt(Math.max(d.pendingBankPaise, 0)), { color: GREEN, noRule: d.surplusPaise <= 0 })
+  // Once a channel is actually settled there's nothing left to say about it
+  // -- "Pending — cash ₹0.00" when cash is genuinely done is just noise, so
+  // each line only shows when that channel really still owes something
+  // (independently -- a contract can be done on one channel and not the
+  // other).
+  var hasFuncAddonDue = d.functionAddonsTotalPaise > 0
+  var hasSurplus = d.surplusPaise > 0
+  var pendingCashShow = Math.max(d.pendingCashPaise, 0)
+  var pendingBankShow = Math.max(d.pendingBankPaise, 0)
+  var showCashRow = pendingCashShow > 0
+  var showBankRow = pendingBankShow > 0
+  if (showCashRow) {
+    y = row(doc, FONT, y, 'Pending — cash', fmt(pendingCashShow), { color: GREEN, noRule: !showBankRow && !hasFuncAddonDue && !hasSurplus })
+  }
+  if (showBankRow) {
+    y = row(doc, FONT, y, 'Pending — bank', fmt(pendingBankShow), { color: GREEN, noRule: !hasFuncAddonDue && !hasSurplus })
+  }
+  // A Function Add-on has no collection flow of its own, shown as its own
+  // line rather than folded into Pending — cash/bank above (both of those
+  // settle against LMS's own agreed_cash/agreed_bank, a different thing this
+  // isn't part of) -- but real money collected beyond what cash/bank/tax
+  // needed (functionAddonsDuePaise, netted against that surplus in
+  // ContractList.jsx) still counts toward it, so this can read Rs.0 once a
+  // genuine over-collection elsewhere has covered it.
+  if (d.functionAddonsTotalPaise > 0) {
+    y = row(doc, FONT, y, 'Pending — Function Add-ons', fmt(Math.max(d.functionAddonsDuePaise || 0, 0)), { color: GREEN, noRule: d.surplusPaise <= 0 })
+  }
   if (d.surplusPaise > 0) {
     y += 1
     y = row(doc, FONT, y, 'Surplus (over LMS total)', fmt(d.surplusPaise), { bold: true, color: AMBER, noRule: true })
@@ -217,7 +261,14 @@ function drawAddonsPage(doc, FONT, d) {
     doc.text(a.chipLabel, MARGIN + 4, y + 8)
     y += 14
     y = row(doc, FONT, y, a.department + ' contract #', a.contractNo)
-    y = row(doc, FONT, y, 'Linked Venue contract', '#' + d.contractNo)
+    // "Linked Venue contract" means this card's own HOST contract (the
+    // primary, d.contractNo) -- for a Decor/Ent add-on that's unambiguous,
+    // but this same card shape is also used for a linked Venue SIBLING
+    // (chipLabel 'Linked Venue', department 'Venue'), where the line right
+    // above it already says "Venue contract #<this card's own number>" --
+    // "Primary Venue contract" here instead of repeating "Linked Venue"
+    // keeps the two lines from reading as the same fact twice.
+    y = row(doc, FONT, y, a.department === 'Venue' ? 'Primary Venue contract' : 'Linked Venue contract', '#' + d.contractNo)
     // A multi-function add-on (its own Wedding+Haldi+Sangeet, say) has no
     // single Function date/Session to show -- functionDate/session are only
     // ever its first row's, so every sibling function gets its own line
@@ -279,6 +330,7 @@ async function drawTransactionsPage(doc, FONT, autoTable, d) {
       (t.isReversal ? '-' : '') + fmt(t.amountPaise),
       t.handledBy || '—',
       t.statusLabel,
+      t.description || '—',
     ]
   })
 
@@ -287,12 +339,20 @@ async function drawTransactionsPage(doc, FONT, autoTable, d) {
     // Every row here is a collection (or its reversal) -- Type never said
     // anything else, so it's gone; Source (LMS vs OPs) is what actually
     // varies and matters, now in its place.
-    head: [['Date', 'Source', 'Mode', 'Amount', 'Handled by', 'Status']],
+    head: [['Date', 'Source', 'Mode', 'Amount', 'Handled by', 'Status', 'Description']],
     body: rows,
     theme: 'grid',
     styles: { font: FONT, fontSize: 8, cellPadding: 2.4, textColor: DARK, valign: 'top' },
     headStyles: { font: FONT, fillColor: DARK, textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 8 },
-    columnStyles: { 3: { halign: 'right' } },
+    columnStyles: {
+      0: { cellWidth: 20 },
+      1: { cellWidth: 14 },
+      2: { cellWidth: 12 },
+      3: { cellWidth: 20, halign: 'right' },
+      4: { cellWidth: 20 },
+      5: { cellWidth: 16 },
+      6: { cellWidth: 'auto' },
+    },
     margin: { left: MARGIN, right: 14 },
     didParseCell: function (data) {
       if (data.section !== 'body') return

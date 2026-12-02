@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { supabase } from '../../lib/supabase'
+import { fetchPickableDepartments } from '../../lib/departments'
 import { stopAllVoice } from '../../lib/voiceRegistry'
 import { logActivity } from '../../lib/logger'
 import { formatPoints, formatDate } from '../../lib/format'
@@ -551,7 +552,7 @@ function ExpenseForm({ profile, walletBalance, editExp, onDone, inAdmin, onCance
 
   async function loadRefData() {
     var [dR, sdR, cR] = await Promise.all([
-      supabase.from('departments').select('id, name').eq('active', true).eq('hide_from_lists', false).order('name'),
+      fetchPickableDepartments(),
       supabase.from('sub_departments').select('id, name, department_id, departments!inner(hide_from_lists)').eq('active', true).eq('departments.hide_from_lists', false).order('name'),
       supabase.from('categories').select('id, name').order('name'),
     ])
@@ -1111,10 +1112,16 @@ function ExpenseForm({ profile, walletBalance, editExp, onDone, inAdmin, onCance
         if (i !== entryIdx) return e
         var cur = e._editingItemIdx == null ? -1 : e._editingItemIdx
         var next = cur === itemIdx ? -1 : (cur > itemIdx ? cur - 1 : cur)
+        var remaining = e.items.filter(function (_, j) { return j !== itemIdx })
         var updated = Object.assign({}, e, {
-          items: e.items.filter(function (_, j) { return j !== itemIdx }),
+          items: remaining,
           _editingItemIdx: next,
         })
+        // Zero items left means item-purchase mode has nothing to validate --
+        // and on edit the "Item select" switch itself is disabled, so without
+        // this there would be no way back out of item-purchase mode at all,
+        // leaving submit permanently blocked on "Add at least one item".
+        if (remaining.length === 0) updated.isItemPurchase = false
         return syncAmountToItemsFloor(e, updated)
       })
     })

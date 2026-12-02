@@ -2,13 +2,14 @@ import { useState, useEffect, useRef } from 'react'
 import { supabase } from '../../lib/supabase'
 import { pushBack, unwind } from '../../lib/backNav'
 import { generateCollectionReceiptPdf } from '../../lib/pdfReceipt'
-import { formatPoints, formatDate, formatDateTime, titleCase } from '../../lib/format'
+import { formatPoints, formatDate, formatDateTime, titleCase, matchesAmountQuery } from '../../lib/format'
 import EventCalendar from '../../components/ui/EventCalendar'
 import { venueColor } from '../../lib/venueColors'
 import ImageLightbox from '../../components/ui/ImageLightbox'
 import Icon from '../../components/ui/Icon'
 import DescriptionNote from '../../components/ui/DescriptionNote'
 import { hasPerm } from '../../lib/permissions'
+import { isLmsRowCancelled } from '../../lib/contractBalance'
 import { scrollToTopOf } from '../../lib/scrollToTop'
 import eventBg from '../../assets/event-bg.webp'
 import { useExpenseDetailModal } from '../../hooks/useExpenseDetailModal.jsx'
@@ -54,7 +55,7 @@ var TABS = [
   { key: 'documents',    label: 'Documents',    short: 'Docs',     icon: 'paperclip' },
 ]
 
-var EVT_COLS = 'id, event_name, function_date, contract_date, venue_name, location, client_name, billing_name, contact_person, session, catering, department, created_user_name, contract_no, is_tentative, pax, total_plates, complementary_plates, synced_at, pdf_link, ppt_link, agreed_cash_paise, agreed_bank_paise'
+var EVT_COLS = 'id, event_name, function_date, contract_date, venue_name, location, client_name, billing_name, contact_person, session, catering, department, created_user_name, contract_no, is_tentative, pax, total_plates, complementary_plates, synced_at, pdf_link, ppt_link, agreed_cash_paise, agreed_bank_paise, total_amount_paise, net_amount_paise'
 
 var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July',
   'August', 'September', 'October', 'November', 'December']
@@ -211,31 +212,61 @@ function _pickOneCanonical(rows) {
   return best
 }
 
-// Collected money doesn't arrive earmarked by channel -- a guest who was
-// agreed to pay bank + tax but paid the whole thing in cash still settled
-// the contract, even though cash/bank/tax are tracked as separate targets.
-// Pools everything collected into one hidden-cash-scale total (bank
-// converted down via /10, the same scale collCash/agreedCash already use)
-// and allocates it against agreed cash, then bank, then tax, in that order
-// -- confirmed live: a contract paid entirely in cash showed Agreed Bank and
-// Agreed Tax both still fully pending while cash showed a huge, confusing
-// over-collection, even though the whole deal was genuinely settled.
-// Whatever's left after all three targets are satisfied is real
-// over-collection beyond the whole deal, folded back into cash (negative =
-// over-collected), the same convention pending_cash_paise already had.
-// (Mirrors contractBalance.js's settleAcrossChannels -- kept as its own copy,
-// same reason as _pickOneCanonical above.)
-function _settleAcrossChannels(agreedCash, collCash, agreedBank, collBank, tax) {
-  var pool = collCash + Math.round(collBank / 10)
+// LMS's own synced agreed_cash_paise ("cash_part") isn't reliable -- confirmed
+// live on Entertainment contract #00107: Total Package is cash + bank only
+// (tax is never inside it, per how every contract here is actually agreed),
+// but LMS's cash_part field had tax subtracted out of it too (cash_part =
+// package - bank - tax instead of package - bank), understating the real cash
+// owed by exactly the tax amount. agreed_bank_paise/tax_amount_paise are
+// trusted as-is (no evidence either is wrong); cash is instead derived as
+// whatever's left of the package once bank is accounted for, matching how
+// the deal is actually structured everywhere else in this app (package =
+// cash + bank, tax always additional on top -- see _settleAcrossChannels).
+// (Mirrors contractBalance.js's deriveAgreedCash -- kept as its own copy,
+// same reason as _pickOneCanonical above. Change one, change the other.)
+function _deriveAgreedCash(canonicalRow, agreedBankReal) {
+  if (!canonicalRow) return 0
+  var pkgFromTotal = Number(canonicalRow.total_amount_paise || 0) > 0
+  var packageReal = (pkgFromTotal ? Number(canonicalRow.total_amount_paise || 0) : Number(canonicalRow.net_amount_paise || 0)) * 2
+  if (packageReal <= 0) return Number(canonicalRow.agreed_cash_paise || 0)
+  return Math.round((packageReal - agreedBankReal) / 10)
+}
 
-  var cashApplied = Math.min(pool, Math.max(0, agreedCash))
-  pool -= cashApplied
+// Each channel settles its OWN target first -- cash collected against agreed
+// cash, bank collected against agreed bank -- and only genuine surplus (money
+// collected on a channel beyond what that channel's own target needed) spills
+// over to help a shortfall elsewhere, cash-surplus/bank-surplus pooled and
+// applied bank-then-tax, same priority order as before.
+//
+// Replaces an earlier version that pooled EVERYTHING collected (cash + bank)
+// into one total and always drained it into the cash target first, regardless
+// of which channel the money actually came in on -- confirmed live on Decor
+// contract #00313 (agreed cash ₹4,25,000 / bank ₹1,50,000 / tax ₹27,000):
+// ₹2,00,000 cash + ₹1,77,000 genuinely bank-tagged collections left Bank+Tax
+// showing 100% pending, because the cash-first drain swallowed the real bank
+// money into covering the cash shortfall before bank ever got a look at its
+// own target, even though bank had actually been paid in full. Own-channel-
+// first now correctly reads Bank ₹0 / Cash ₹2,25,000 (same ₹2,25,000 total
+// still owed either way). (Mirrors contractBalance.js's settleAcrossChannels
+// -- kept as its own copy, same reason as _pickOneCanonical above. Change
+// one, change the other.)
+function _settleAcrossChannels(agreedCash, collCash, agreedBank, collBank, tax) {
+  var cashApplied = Math.min(Math.max(0, collCash), Math.max(0, agreedCash))
+  var cashSurplus = Math.max(0, collCash) - cashApplied
   var pendingCash = agreedCash - cashApplied
 
+  var collBankHidden = Math.round(collBank / 10)
   var bankNeedHidden = Math.round(agreedBank / 10)
-  var bankAppliedHidden = Math.min(pool, Math.max(0, bankNeedHidden))
-  pool -= bankAppliedHidden
+  var bankAppliedHidden = Math.min(Math.max(0, collBankHidden), Math.max(0, bankNeedHidden))
+  var bankSurplusHidden = Math.max(0, collBankHidden) - bankAppliedHidden
   var pendingBank = agreedBank - bankAppliedHidden * 10
+
+  var pool = cashSurplus + bankSurplusHidden
+
+  var bankDeficitHidden = Math.max(0, Math.round(pendingBank / 10))
+  var bankCoverHidden = Math.min(pool, bankDeficitHidden)
+  pool -= bankCoverHidden
+  pendingBank -= bankCoverHidden * 10
 
   var taxNeedHidden = Math.round(tax / 10)
   var taxAppliedHidden = Math.min(pool, Math.max(0, taxNeedHidden))
@@ -639,9 +670,9 @@ function EventLedger(props) {
   function reconcileContractPool(pool, byId, lmsRows) {
     var canonical = _pickOneCanonical(pool)
     var canonicalRow = canonical ? byId[canonical.id] : null
-    var agreedCash = canonicalRow ? Number(canonicalRow.agreed_cash_paise || 0) : 0
     var agreedBank = canonicalRow ? Number(canonicalRow.agreed_bank_paise || 0) : 0
     var tax = canonicalRow ? Number(canonicalRow.tax_amount_paise || 0) : 0
+    var agreedCash = _deriveAgreedCash(canonical, agreedBank)
     var collCash = 0, collBank = 0, spent = 0
     pool.forEach(function (e) {
       var row = byId[e.id]
@@ -654,6 +685,7 @@ function EventLedger(props) {
     // toward the real total too — otherwise "Collected" understates what the
     // contract has actually taken in, and "Pending" overstates what's owed.
     ;(lmsRows || []).forEach(function (r) {
+      if (isLmsRowCancelled(r)) return
       if (r.payment_mode === 'cash') collCash += Number(r.amount_paise || 0)
       else collBank += Number(r.amount_paise || 0)
     })
@@ -709,20 +741,24 @@ function EventLedger(props) {
     })
     var keys = ['agreed_cash_paise', 'agreed_bank_paise', 'tax_amount_paise', 'collected_cash_paise',
       'collected_bank_paise', 'pending_cash_paise', 'pending_bank_paise', 'pending_tax_paise', 'spent_paise']
-    var pendingKeys = ['pending_cash_paise', 'pending_bank_paise', 'pending_tax_paise']
     var total = {}
     keys.forEach(function (k) { total[k] = 0 })
-    // Each contract's own pending figure can go negative (over-collected --
-    // see reconcileContractPool) -- real for that one contract, but summed
-    // raw across contracts it would let one department's over-collection
-    // cancel out another's shortfall (a Decor contract paid ahead erasing a
-    // real Venue due). Clamped at zero here so the combined Pending can
-    // only ever mean "what's still owed, across all of them".
+    // Deliberately NOT clamped at zero: each contract's own pending figure can
+    // go negative (over-collected -- see reconcileContractPool, which already
+    // returns it unclamped for exactly this reason), and real money collected
+    // on one linked contract beyond its own target should be able to offset a
+    // shortfall on another contract in the SAME consolidated deal (Venue +
+    // its linked Decor/Entertainment add-ons are one guest's one package).
+    // An earlier version clamped each contract's pending at zero before
+    // summing here: confirmed live it overstated the combined Pending by
+    // exactly the over-collected amount on contract #00500 (Venue
+    // over-collected Rs.52,000, its linked Decor add-on Rs.5,50,000 still
+    // fully due -- true combined Pending Rs.4,98,000, showed Rs.5,50,000
+    // instead). Every caller already clamps at zero for its own display --
+    // this must not do that again upstream (mirrors contractBalance.js's
+    // sumBalances -- change one, change the other).
     perContract.forEach(function (c) {
-      keys.forEach(function (k) {
-        var v = Number(c.balance[k] || 0)
-        total[k] += pendingKeys.indexOf(k) !== -1 ? Math.max(0, v) : v
-      })
+      keys.forEach(function (k) { total[k] += Number(c.balance[k] || 0) })
     })
     setBalance(total)
     setBalanceByContractList(perContract)
@@ -881,6 +917,8 @@ function EventLedger(props) {
         created_by: null,
         created_at: p.date,
         event_id: null,
+        status: p.status,
+        _lmsCancelRemarks: p.cancel_remarks || null,
         _lmsEntryBy: p.entry_by || null,
         _checkedBy: p.checked_by || null,
         _checkedAt: p.checked_at || null,
@@ -1247,7 +1285,7 @@ function EventLedger(props) {
       if (q) {
         var hay = [e.description, e.payment_mode, entryLabel(e.entry_type), rowPerson(e),
           formatPoints(e.amount_paise), formatDate(rowDate(e))].join(' ').toLowerCase()
-        if (hay.indexOf(q) === -1) return false
+        if (hay.indexOf(q) === -1 && !matchesAmountQuery(q, e.amount_paise)) return false
       }
       return true
     })
@@ -1331,13 +1369,14 @@ function EventLedger(props) {
           var isExpRow = e.entry_type === 'expense' && !!e.reference_id
           var isCollRow = e.entry_type === 'collection' && !!e._wt
           var isLmsRow = e.reference_type === 'lms_payment'
+          var isLmsCancelled = isLmsRow && isLmsRowCancelled(e)
           var isClickable = isExpRow || isCollRow
           var person = rowPerson(e)
           var on = isExpRow ? e._checkedBy : (isCollRow ? e._wt.checked_by : (isLmsRow ? e._checkedBy : null))
           var onEntered = isExpRow ? e._enteredBy : (isCollRow ? e._wt.tally_entered_by : (isLmsRow ? e._enteredBy : null))
           return (
             <div key={e.id} onClick={function () { openRow(e) }}
-              className={'px-4 py-3 ' + (isClickable ? 'cursor-pointer active:bg-indigo-50/60' : '')}>
+              className={'px-4 py-3 ' + (isClickable ? 'cursor-pointer active:bg-indigo-50/60' : '') + (isLmsCancelled ? ' opacity-40 line-through' : '')}>
               <div className="flex items-start justify-between gap-3">
                 <span className="inline-flex items-center gap-1">
                   <span className={'shrink-0 inline-flex items-center h-[22px] px-2 rounded-md text-[11px] font-bold ' + badgeClass(e.entry_type, e.direction)}>
@@ -1346,6 +1385,11 @@ function EventLedger(props) {
                   {isLmsRow && (
                     <span title="Collected outside Ambria Ops, per LMS's own record" className="shrink-0 inline-flex items-center h-[22px] px-1.5 rounded-md text-[10px] font-bold uppercase bg-slate-100 text-slate-500">
                       LMS
+                    </span>
+                  )}
+                  {isLmsCancelled && (
+                    <span title={e._lmsCancelRemarks || 'Cancelled in LMS'} className="shrink-0 inline-flex items-center h-[22px] px-1.5 rounded-md text-[10px] font-bold uppercase bg-rose-100 text-rose-700">
+                      Cancelled
                     </span>
                   )}
                 </span>
@@ -1444,13 +1488,16 @@ function EventLedger(props) {
             {rows.map(function (e) {
               var isExpRow = e.entry_type === 'expense' && !!e.reference_id
               var isCollRow = e.entry_type === 'collection' && !!e._wt
+              var isLmsRowDesk = e.reference_type === 'lms_payment'
+              var isLmsCancelledDesk = isLmsRowDesk && isLmsRowCancelled(e)
               var isClickable = isExpRow || isCollRow
               var person = rowPerson(e)
               return (
                 <tr key={e.id}
                   onClick={function () { openRow(e) }}
                   className={'border-b border-slate-100 last:border-b-0 transition-colors ' +
-                    (isClickable ? 'cursor-pointer hover:bg-indigo-50/40' : '')}>
+                    (isClickable ? 'cursor-pointer hover:bg-indigo-50/40' : '') +
+                    (isLmsCancelledDesk ? ' opacity-40 line-through' : '')}>
                   <td className="px-3 py-2.5 align-top whitespace-nowrap" data-notranslate>
                     <div className="text-[13px] font-semibold text-slate-700">{formatDate(rowDate(e))}</div>
                     <div className="text-[11px] text-slate-400">Logged {formatDateTime(e.created_at)}</div>
@@ -1460,9 +1507,14 @@ function EventLedger(props) {
                       <span className={'shrink-0 inline-flex items-center h-[22px] px-2 rounded-md text-[11px] font-bold ' + badgeClass(e.entry_type, e.direction)}>
                         {entryLabel(e.entry_type)}
                       </span>
-                      {e.reference_type === 'lms_payment' && (
+                      {isLmsRowDesk && (
                         <span title="Collected outside Ambria Ops, per LMS's own record" className="shrink-0 inline-flex items-center h-[22px] px-1.5 rounded-md text-[10px] font-bold uppercase bg-slate-100 text-slate-500">
                           LMS
+                        </span>
+                      )}
+                      {isLmsCancelledDesk && (
+                        <span title={e._lmsCancelRemarks || 'Cancelled in LMS'} className="shrink-0 inline-flex items-center h-[22px] px-1.5 rounded-md text-[10px] font-bold uppercase bg-rose-100 text-rose-700">
+                          Cancelled
                         </span>
                       )}
                     </div>
@@ -1985,7 +2037,11 @@ function EventLedger(props) {
                   {realContracts.map(function (c) {
                     var bc = balanceByContractList && balanceByContractList.find(function (x) { return x.contract_no === c.contract_no && x.department === c.department })
                     var b = bc ? bc.balance : null
-                    var pend = b ? Number(b.pending_cash_paise || 0) + Number(b.pending_bank_paise || 0) : null
+                    // pending_cash_paise is on the hidden ÷10 cash scale (same convention
+                    // _settleAcrossChannels above returns) -- missing the ×10 here understated
+                    // "due" by roughly the cash component's masking factor, and silently
+                    // dropped pending_tax_paise entirely.
+                    var pend = b ? Number(b.pending_cash_paise || 0) * 10 + Number(b.pending_bank_paise || 0) + Number(b.pending_tax_paise || 0) : null
                     return (
                       <div key={c.department + '|' + c.contract_no} className="px-4 py-3 space-y-1.5">
                         <div className="flex items-center justify-between gap-3">

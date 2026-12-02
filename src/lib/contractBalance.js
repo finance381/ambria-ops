@@ -1,5 +1,18 @@
 import { supabase } from './supabase'
 
+// LMS marks a mis-entered collection cancelled by flipping pr_status to "C"
+// on the same row (pr_cancel_remarks carries the reason) rather than deleting
+// it or posting a paired reversal entry the way Ambria Ops' own wallet
+// cancellations do. Confirmed live against get_all_payment_collection: a
+// ₹19,90,000 fat-finger entry (meant to be ₹1,99,000) sat with status "C" and
+// a remark saying so, while every genuine row around it was "N". Every
+// consumer of lms-payment-collections' output must exclude a row this flags
+// from any money total — there's nothing that nets it back out the way an
+// Ambria Ops reversal does.
+export function isLmsRowCancelled(r) {
+  return String((r && r.status) || '').trim().toUpperCase() === 'C'
+}
+
 // An LMS resync mints a new event row for the same function rather than
 // updating the old one, marking the old one lms_cancelled_at, so one real
 // function can appear as several rows sharing a contract_no. Every pool this
@@ -25,31 +38,76 @@ function pickOneCanonical(rows) {
   return best
 }
 
-var EVT_COLS = 'id, event_name, function_date, venue_name, location, client_name, session, department, contract_no, lms_cancelled_at'
+var EVT_COLS = 'id, event_name, function_date, venue_name, location, client_name, session, department, contract_no, lms_cancelled_at, total_amount_paise, net_amount_paise, agreed_cash_paise'
 
-// Collected money doesn't arrive earmarked by channel -- a guest who was
-// agreed to pay bank + tax but paid the whole thing in cash still settled
-// the contract, even though cash/bank/tax are tracked as separate targets.
-// Pools everything collected into one hidden-cash-scale total (bank
-// converted down via /10, the same scale collCash/agreedCash already use)
-// and allocates it against agreed cash, then bank, then tax, in that order
-// -- confirmed live: a contract paid entirely in cash showed Agreed Bank and
-// Agreed Tax both still fully pending while cash showed a huge, confusing
-// over-collection, even though the whole deal was genuinely settled.
-// Whatever's left after all three targets are satisfied is real
+// LMS's own synced agreed_cash_paise ("cash_part") isn't reliable -- confirmed
+// live on Entertainment contract #00107: Total Package is cash + bank only
+// (tax is never inside it, per how every contract here is actually agreed),
+// but LMS's cash_part field had tax subtracted out of it too (cash_part =
+// package - bank - tax instead of package - bank), understating the real cash
+// owed by exactly the tax amount. agreed_bank_paise/tax_amount_paise are
+// trusted as-is (no evidence either is wrong); cash is instead derived as
+// whatever's left of the package once bank is accounted for, matching how
+// the deal is actually structured everywhere else in this app (package =
+// cash + bank, tax always additional on top -- see settleAcrossChannels).
+// total_amount_paise carries LMS's own half-value package habit (needs *2,
+// same as every other package figure this app shows); net_amount_paise is
+// the fallback when a contract has no total_amount_paise entered at all.
+function deriveAgreedCash(canonicalRow, agreedBankReal) {
+  if (!canonicalRow) return 0
+  var pkgFromTotal = Number(canonicalRow.total_amount_paise || 0) > 0
+  var packageReal = (pkgFromTotal ? Number(canonicalRow.total_amount_paise || 0) : Number(canonicalRow.net_amount_paise || 0)) * 2
+  if (packageReal <= 0) return Number(canonicalRow.agreed_cash_paise || 0)
+  return Math.round((packageReal - agreedBankReal) / 10)
+}
+
+// Each channel settles its OWN target first -- cash collected against agreed
+// cash, bank collected against agreed bank -- and only genuine surplus (money
+// collected on a channel beyond what that channel's own target needed) spills
+// over to help a shortfall elsewhere, cash-surplus/bank-surplus pooled and
+// applied bank-then-tax, same priority order as before.
+//
+// This replaces an earlier version that pooled EVERYTHING collected (cash +
+// bank) into one total and always drained it into the cash target first,
+// regardless of which channel the money actually came in on. That was built
+// for one real case -- a guest agreed to pay bank + tax but paid the whole
+// thing in cash, which should still settle the deal instead of showing cash
+// hugely over-collected while bank/tax sat fully pending -- but it broke the
+// mirror case just as badly: confirmed live on Decor contract #00313 (agreed
+// cash ₹4,25,000 / bank ₹1,50,000 / tax ₹27,000), where ₹2,00,000 cash +
+// ₹1,77,000 genuinely bank-tagged collections (sitting right there in the
+// Collections tab) left Bank+Tax showing as 100% pending -- the cash-first
+// drain silently swallowed the real bank money into covering the cash
+// shortfall before bank ever got a look at its own target, even though bank
+// had actually been paid in full (₹1,77,000 against a ₹1,77,000 bank+tax
+// target) and only cash was genuinely short.
+//
+// Own-channel-first fixes that: bank's own ₹1,77,000 clears bank (₹1,50,000)
+// then tax (₹27,000) with ₹0 surplus left, cash's own ₹2,00,000 against
+// ₹4,25,000 leaves a real ₹2,25,000 cash shortfall with no surplus anywhere
+// to cross-subsidize it -- Pending now correctly reads Bank ₹0 / Cash
+// ₹2,25,000, same ₹2,25,000 total still owed either way.
+//
+// Whatever surplus remains after bank and tax are both fully covered is real
 // over-collection beyond the whole deal, folded back into cash (negative =
-// over-collected), the same convention pending_cash_paise already had.
-function settleAcrossChannels(agreedCash, collCash, agreedBank, collBank, tax) {
-  var pool = collCash + Math.round(collBank / 10)
-
-  var cashApplied = Math.min(pool, Math.max(0, agreedCash))
-  pool -= cashApplied
+// over-collected), same convention as before.
+export function settleAcrossChannels(agreedCash, collCash, agreedBank, collBank, tax) {
+  var cashApplied = Math.min(Math.max(0, collCash), Math.max(0, agreedCash))
+  var cashSurplus = Math.max(0, collCash) - cashApplied
   var pendingCash = agreedCash - cashApplied
 
+  var collBankHidden = Math.round(collBank / 10)
   var bankNeedHidden = Math.round(agreedBank / 10)
-  var bankAppliedHidden = Math.min(pool, Math.max(0, bankNeedHidden))
-  pool -= bankAppliedHidden
+  var bankAppliedHidden = Math.min(Math.max(0, collBankHidden), Math.max(0, bankNeedHidden))
+  var bankSurplusHidden = Math.max(0, collBankHidden) - bankAppliedHidden
   var pendingBank = agreedBank - bankAppliedHidden * 10
+
+  var pool = cashSurplus + bankSurplusHidden
+
+  var bankDeficitHidden = Math.max(0, Math.round(pendingBank / 10))
+  var bankCoverHidden = Math.min(pool, bankDeficitHidden)
+  pool -= bankCoverHidden
+  pendingBank -= bankCoverHidden * 10
 
   var taxNeedHidden = Math.round(tax / 10)
   var taxAppliedHidden = Math.min(pool, Math.max(0, taxNeedHidden))
@@ -75,6 +133,7 @@ export async function fetchLmsCollected(contractNo, department) {
     if (lmsRes.error) return null
     var cash = 0, bank = 0
     ;((lmsRes.data && lmsRes.data.data) || []).forEach(function (r) {
+      if (isLmsRowCancelled(r)) return
       var isCash = String(r.pay_mode || '').toLowerCase().indexOf('cash') !== -1
       if (isCash) cash += Number(r.net_amount_paise || 0)
       else bank += Number(r.net_amount_paise || 0)
@@ -123,9 +182,9 @@ export async function fetchContractBalancesBatch(contracts) {
     if (!pool) return null
     var canonical = pickOneCanonical(pool)
     var canonicalRow = canonical ? byId[canonical.id] : null
-    var agreedCash = canonicalRow ? Number(canonicalRow.agreed_cash_paise || 0) : 0
     var agreedBank = canonicalRow ? Number(canonicalRow.agreed_bank_paise || 0) : 0
     var tax = canonicalRow ? Number(canonicalRow.tax_amount_paise || 0) : 0
+    var agreedCash = deriveAgreedCash(canonical, agreedBank)
     var collCash = 0, collBank = 0, spent = 0
     pool.forEach(function (e) {
       var row = byId[e.id]
@@ -185,9 +244,9 @@ function reconcileOneContract(loaded) {
 
   var canonical = pickOneCanonical(loaded.pool)
   var canonicalRow = canonical ? byId[canonical.id] : null
-  var agreedCash = canonicalRow ? Number(canonicalRow.agreed_cash_paise || 0) : 0
   var agreedBank = canonicalRow ? Number(canonicalRow.agreed_bank_paise || 0) : 0
   var tax = canonicalRow ? Number(canonicalRow.tax_amount_paise || 0) : 0
+  var agreedCash = deriveAgreedCash(canonical, agreedBank)
   var collCash = 0, collBank = 0, spent = 0
   loaded.balanceRows.forEach(function (row) {
     collCash += Number(row.collected_cash_paise || 0)
@@ -207,8 +266,6 @@ function reconcileOneContract(loaded) {
   }
 }
 
-var PENDING_KEYS = ['pending_cash_paise', 'pending_bank_paise', 'pending_tax_paise']
-
 function sumBalances(list) {
   var keys = ['agreed_cash_paise', 'agreed_bank_paise', 'tax_amount_paise', 'collected_cash_paise',
     'collected_bank_paise', 'pending_cash_paise', 'pending_bank_paise', 'pending_tax_paise', 'spent_paise']
@@ -216,19 +273,30 @@ function sumBalances(list) {
   keys.forEach(function (k) { out[k] = 0 })
   list.forEach(function (b) {
     if (!b) return
-    keys.forEach(function (k) {
-      // Each contract's own pending figure can go negative (over-collected,
-      // see reconcileOneContract) -- real and worth showing for that one
-      // contract on its own, but summed across contracts it would let one
-      // department's over-collection cancel out another's shortfall, e.g. a
-      // Decor contract paid ahead erasing a Venue contract's real due. Each
-      // department owes LMS its own balance; clamped at zero here so the
-      // combined Pending can only ever be "what's still owed, across all of
-      // them", never a net that hides one of them being short.
-      var v = Number(b[k] || 0)
-      out[k] += PENDING_KEYS.indexOf(k) !== -1 ? Math.max(0, v) : v
-    })
+    keys.forEach(function (k) { out[k] += Number(b[k] || 0) })
   })
+  // Deliberately NOT clamped at zero, in or out of this loop: each contract's
+  // own pending figure can go negative (over-collected, see
+  // reconcileOneContract, which already returns it unclamped for exactly this
+  // reason), and real money collected on one linked contract that genuinely
+  // exceeds its own target should be able to offset a shortfall on another
+  // contract in the SAME consolidated deal (Venue + its linked Decor/
+  // Entertainment add-ons are one guest's one package, not unrelated
+  // bookings) -- or offset a Function Add-on's own pending, which every
+  // caller of this nets separately (see ContractList.jsx's isSettled/Pending
+  // — Function Add-ons). An earlier version clamped each contract's pending
+  // at zero before summing: confirmed live it overstated the combined
+  // Pending by exactly the over-collected amount on contract #00500 (Venue
+  // over-collected by Rs.52,000, its linked Decor add-on Rs.5,50,000 still
+  // fully due -- true combined Pending Rs.4,98,000, showed Rs.5,50,000
+  // instead). A later version clamped only the final combined total here
+  // instead, which still broke the Function Add-on netting one level up
+  // (confirmed live on contract #00848): that netting needs to see this
+  // value negative when there IS a real surplus, and clamping it to 0 here,
+  // before it ever reaches that caller, destroys the one signal it needs.
+  // Every caller already clamps at zero for its own DISPLAY (print's
+  // `Math.max(d.pendingCashPaise, 0)`, the on-screen `pendingCash > 0 ...`)
+  // -- this function doesn't need to, and must not, do that again upstream.
   return out
 }
 

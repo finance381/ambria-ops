@@ -1,11 +1,12 @@
 import { supabase } from './supabase'
 import { deptOrder } from './ui'
+import { isLmsRowCancelled } from './contractBalance'
 
 // Shared by every "For a function?" cost/collection entry point (Expense,
 // Decor Var Cost, GV, Wallet Collect) so a fix to the grouping or the
 // contract-pooling logic only has to be made once.
 
-export var FUNC_PICKER_COLS = 'id, event_name, function_date, venue_name, location, session, client_name, department, contract_no, created_user_name'
+export var FUNC_PICKER_COLS = 'id, event_name, function_date, venue_name, location, session, client_name, department, contract_no, created_user_name, total_amount_paise, net_amount_paise, agreed_cash_paise'
 
 // One evening at one venue is booked as up to four contracts — one per
 // department — and every one of them carries the same client, venue and
@@ -139,31 +140,41 @@ function pickOneCanonical(rows) {
   return best
 }
 
-// Collected money doesn't arrive earmarked by channel -- a guest who was
-// agreed to pay bank + tax but paid the whole thing in cash still settled
-// the contract, even though cash/bank/tax are tracked as separate targets.
-// Pools everything collected into one hidden-cash-scale total (bank
-// converted down via /10, the same scale collCash/agreedCash already use)
-// and allocates it against agreed cash, then bank, then tax, in that order
-// -- confirmed live: a contract paid entirely in cash showed Agreed Bank and
-// Agreed Tax both still fully pending while cash showed a huge, confusing
-// over-collection, even though the whole deal was genuinely settled.
-// Whatever's left after all three targets are satisfied is real
-// over-collection beyond the whole deal, folded back into cash (negative =
-// over-collected), the same convention pending_cash_paise already had.
-// (Mirrors contractBalance.js's settleAcrossChannels -- kept as its own copy,
-// same reason as pickOneCanonical above.)
+// Each channel settles its OWN target first -- cash collected against agreed
+// cash, bank collected against agreed bank -- and only genuine surplus (money
+// collected on a channel beyond what that channel's own target needed) spills
+// over to help a shortfall elsewhere, cash-surplus/bank-surplus pooled and
+// applied bank-then-tax, same priority order as before.
+//
+// Replaces an earlier version that pooled EVERYTHING collected (cash + bank)
+// into one total and always drained it into the cash target first, regardless
+// of which channel the money actually came in on -- confirmed live on Decor
+// contract #00313 (agreed cash ₹4,25,000 / bank ₹1,50,000 / tax ₹27,000):
+// ₹2,00,000 cash + ₹1,77,000 genuinely bank-tagged collections left Bank+Tax
+// showing 100% pending, because the cash-first drain swallowed the real bank
+// money into covering the cash shortfall before bank ever got a look at its
+// own target, even though bank had actually been paid in full. Own-channel-
+// first now correctly reads Bank ₹0 / Cash ₹2,25,000 (same ₹2,25,000 total
+// still owed either way). (Mirrors contractBalance.js's settleAcrossChannels
+// -- kept as its own copy, same reason as pickOneCanonical above. Change one,
+// change the other.)
 function settleAcrossChannels(agreedCash, collCash, agreedBank, collBank, tax) {
-  var pool = collCash + Math.round(collBank / 10)
-
-  var cashApplied = Math.min(pool, Math.max(0, agreedCash))
-  pool -= cashApplied
+  var cashApplied = Math.min(Math.max(0, collCash), Math.max(0, agreedCash))
+  var cashSurplus = Math.max(0, collCash) - cashApplied
   var pendingCash = agreedCash - cashApplied
 
+  var collBankHidden = Math.round(collBank / 10)
   var bankNeedHidden = Math.round(agreedBank / 10)
-  var bankAppliedHidden = Math.min(pool, Math.max(0, bankNeedHidden))
-  pool -= bankAppliedHidden
+  var bankAppliedHidden = Math.min(Math.max(0, collBankHidden), Math.max(0, bankNeedHidden))
+  var bankSurplusHidden = Math.max(0, collBankHidden) - bankAppliedHidden
   var pendingBank = agreedBank - bankAppliedHidden * 10
+
+  var pool = cashSurplus + bankSurplusHidden
+
+  var bankDeficitHidden = Math.max(0, Math.round(pendingBank / 10))
+  var bankCoverHidden = Math.min(pool, bankDeficitHidden)
+  pool -= bankCoverHidden
+  pendingBank -= bankCoverHidden * 10
 
   var taxNeedHidden = Math.round(tax / 10)
   var taxAppliedHidden = Math.min(pool, Math.max(0, taxNeedHidden))
@@ -174,15 +185,35 @@ function settleAcrossChannels(agreedCash, collCash, agreedBank, collBank, tax) {
   return { pending_cash_paise: pendingCash, pending_bank_paise: pendingBank, pending_tax_paise: pendingTax }
 }
 
-// agreed_cash_paise/agreed_bank_paise/tax_amount_paise are LMS's own
-// contract-level fields, restated identically on every function-detail row
-// of the same contract -- taken from exactly ONE row for the whole contract
-// (see pickOneCanonical), never summed across its functions, which would
-// multiply that contract-level figure by its function count. Collected/spent
-// are safe to sum across every id in the pool: each id's own ledger rows are
-// disjoint, so the total is just whatever money actually exists, regardless
-// of which row it's attached to. Pending is then recomputed from those
-// corrected totals. (Mirrors EventLedger.jsx's loadContractBalance.)
+// LMS's own synced agreed_cash_paise ("cash_part") isn't reliable -- confirmed
+// live on Entertainment contract #00107: Total Package is cash + bank only
+// (tax is never inside it, per how every contract here is actually agreed),
+// but LMS's cash_part field had tax subtracted out of it too (cash_part =
+// package - bank - tax instead of package - bank), understating the real cash
+// owed by exactly the tax amount. agreed_bank_paise/tax_amount_paise are
+// trusted as-is (no evidence either is wrong); cash is instead derived as
+// whatever's left of the package once bank is accounted for, matching how
+// the deal is actually structured everywhere else in this app (package =
+// cash + bank, tax always additional on top -- see settleAcrossChannels).
+// (Mirrors contractBalance.js's deriveAgreedCash -- kept as its own copy,
+// same reason as pickOneCanonical above. Change one, change the other.)
+function deriveAgreedCash(canonicalRow, agreedBankReal) {
+  if (!canonicalRow) return 0
+  var pkgFromTotal = Number(canonicalRow.total_amount_paise || 0) > 0
+  var packageReal = (pkgFromTotal ? Number(canonicalRow.total_amount_paise || 0) : Number(canonicalRow.net_amount_paise || 0)) * 2
+  if (packageReal <= 0) return Number(canonicalRow.agreed_cash_paise || 0)
+  return Math.round((packageReal - agreedBankReal) / 10)
+}
+
+// agreed_bank_paise/tax_amount_paise are LMS's own contract-level fields,
+// restated identically on every function-detail row of the same contract --
+// taken from exactly ONE row for the whole contract (see pickOneCanonical),
+// never summed across its functions, which would multiply that contract-level
+// figure by its function count. Collected/spent are safe to sum across every
+// id in the pool: each id's own ledger rows are disjoint, so the total is
+// just whatever money actually exists, regardless of which row it's attached
+// to. Pending is then recomputed from those corrected totals. (Mirrors
+// EventLedger.jsx's loadContractBalance.)
 export async function computeContractBalance(pool, lmsRows) {
   var allIds = pool.map(function (e) { return e.id })
   if (allIds.length === 0) return { balance: null, balancesByEventId: {} }
@@ -193,9 +224,9 @@ export async function computeContractBalance(pool, lmsRows) {
 
   var canonical = pickOneCanonical(pool)
   var canonicalRow = canonical ? byId[canonical.id] : null
-  var agreedCash = canonicalRow ? Number(canonicalRow.agreed_cash_paise || 0) : 0
   var agreedBank = canonicalRow ? Number(canonicalRow.agreed_bank_paise || 0) : 0
   var tax = canonicalRow ? Number(canonicalRow.tax_amount_paise || 0) : 0
+  var agreedCash = deriveAgreedCash(canonical, agreedBank)
   var collCash = 0, collBank = 0, spent = 0
   data.forEach(function (row) {
     collCash += Number(row.collected_cash_paise || 0)
@@ -205,9 +236,18 @@ export async function computeContractBalance(pool, lmsRows) {
   // LMS-only collections (never touched Ambria Ops' own wallet) count toward
   // the real total too — otherwise "Collected" understates what the
   // contract has actually taken in, and "Pending" overstates what's owed.
+  //
+  // lmsRows here is the RAW lms-payment-collections response (pay_mode/
+  // net_amount_paise), not the payment_mode/amount_paise shape EventLedger.jsx's
+  // own fetchLmsPayments remaps to for its Transactions tab — this previously
+  // read those wrong field names, so every row fell through to the `else`
+  // (collBank) with amount_paise always undefined → 0: LMS collections were
+  // silently never actually counted here at all, cancelled or not.
   ;(lmsRows || []).forEach(function (r) {
-    if (r.payment_mode === 'cash') collCash += Number(r.amount_paise || 0)
-    else collBank += Number(r.amount_paise || 0)
+    if (isLmsRowCancelled(r)) return
+    var isCash = String(r.pay_mode || '').toLowerCase().indexOf('cash') !== -1
+    if (isCash) collCash += Number(r.net_amount_paise || 0)
+    else collBank += Number(r.net_amount_paise || 0)
   })
   var pending = settleAcrossChannels(agreedCash, collCash, agreedBank, collBank, tax)
   return {

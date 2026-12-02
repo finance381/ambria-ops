@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { supabase } from '../../lib/supabase'
+import { fetchPickableDepartments } from '../../lib/departments'
 import { logActivity } from '../../lib/logger'
 import { appConfirm } from '../../components/ui/AppDialog'
 
@@ -38,7 +39,7 @@ function CasualRoster({ profile }) {
 
   async function loadRefData() {
     var [dR, sdR, ctR] = await Promise.all([
-      supabase.from('departments').select('id, name').eq('active', true).eq('hide_from_lists', false).order('name'),
+      fetchPickableDepartments(),
       supabase.from('sub_departments').select('id, name, department_id, departments!inner(hide_from_lists)').eq('active', true).eq('departments.hide_from_lists', false).order('name'),
       supabase.from('casual_types').select('id, name').eq('active', true).order('name'),
     ])

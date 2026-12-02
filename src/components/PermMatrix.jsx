@@ -178,6 +178,15 @@ function PermMatrix(props) {
   var onChange = props.onChange || function () {}
   var readOnly = !!props.readOnly
 
+  // Collapsed by default -- a role's full feature list runs to dozens of
+  // rows across a dozen-plus groups, which used to all render open at once.
+  // Keyed by group name rather than index so toggling one doesn't shift if
+  // PERM_GROUPS itself is ever reordered.
+  var [collapsed, setCollapsed] = useState({})
+  function toggleGroup(name) {
+    setCollapsed(function (prev) { return Object.assign({}, prev, { [name]: !prev[name] }) })
+  }
+
   return (
     <div className="border border-gray-200 rounded-lg overflow-hidden">
       <div className="grid items-center bg-gray-50 border-b border-gray-200 text-[10px] font-bold text-gray-500 uppercase tracking-wider"
@@ -189,15 +198,21 @@ function PermMatrix(props) {
       </div>
 
       {PERM_GROUPS.map(function (grp) {
+        // undefined (not yet touched) reads as collapsed -- only an explicit
+        // false (the user expanded it) opens a group.
+        var isOpen = collapsed[grp.group] === false
         return (
           <div key={grp.group}>
-            <div className="bg-indigo-50 border-b border-indigo-100 text-[12px] font-bold text-indigo-800 flex items-center gap-2"
+            <button type="button" onClick={function () { toggleGroup(grp.group) }}
+              aria-expanded={isOpen}
+              className="w-full bg-indigo-50 border-b border-indigo-100 text-[12px] font-bold text-indigo-800 flex items-center gap-2 hover:bg-indigo-100 transition-colors"
               style={{ padding: '6px 12px' }}>
+              <i className={"ti " + (isOpen ? "ti-chevron-down" : "ti-chevron-right")} style={{ fontSize: '13px' }} aria-hidden="true" />
               <span>{grp.icon}</span>
               <span>{grp.group}</span>
               <span className="text-[10px] font-normal text-indigo-500">{grp.children.length}</span>
-            </div>
-            {grp.children.map(function (feat) {
+            </button>
+            {isOpen && grp.children.map(function (feat) {
               return (
                 <NodeRow key={feat.key} node={feat} value={value} onChange={onChange} indent={0} readOnly={readOnly} />
               )
