@@ -1393,7 +1393,7 @@ function ContractList({ profile, deepLinkContractId }) {
               // (Rs.6,86,800) was fully settled, but the two never netted
               // against each other, so isSettled stayed false and Pending --
               // Function Add-ons kept showing the full amount forever.
-              var functionAddonsSurplusOffset = Math.min(functionAddonsTotalPaise, Math.max(0, -pendingCashPaise))
+              var functionAddonsSurplusOffset = functionAddonsTotalPaise > 0 ? Math.min(functionAddonsTotalPaise, Math.max(0, -pendingCashPaise)) : 0
               var functionAddonsDuePaise = functionAddonsTotalPaise - functionAddonsSurplusOffset
               var isSettled = pendingCashPaise <= 0 && pendingBankPaise <= 0 && functionAddonsDuePaise <= 0
 
@@ -2252,10 +2252,10 @@ function ContractList({ profile, deepLinkContractId }) {
                       {linkedDisp && (
                         <div className="flex justify-between"><span className="text-gray-500">Linked Venue package (#{selectedLinkedVenue.rows[0].contract_no})</span>{pkgCell(linkedDisp.pkg, linkedDisp.tax)}</div>
                       )}
-                      {functionAddonsTotalPaise > 0 && (
+                      {functionAddonsTotalPaise !== 0 && (
                         <div className="flex justify-between"><span className="text-gray-500">Function Add-ons ({functionAddons.length})</span><span className="font-medium text-gray-800">{formatPaise(functionAddonsTotalPaise)}</span></div>
                       )}
-                      {(hasDecorAddon || hasEntAddon || linkedDisp || functionAddonsTotalPaise > 0) && (
+                      {(hasDecorAddon || hasEntAddon || linkedDisp || functionAddonsTotalPaise !== 0) && (
                         <div className="flex justify-between pt-1 border-t border-gray-200">
                           <span className="text-gray-700 font-semibold">Total Deal</span>
                           <span className="font-bold text-gray-900">{formatPaise(venuePkg + venueTax + decor.pkg + decor.tax + ent.pkg + ent.tax + (linkedDisp ? linkedDisp.pkg + linkedDisp.tax : 0) + functionAddonsTotalPaise)}</span>
