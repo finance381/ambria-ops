@@ -19,7 +19,6 @@ var GRAY = [107, 114, 128]
 var MUTED = [154, 160, 171]
 var GREEN = [4, 120, 87]
 var AMBER = [180, 83, 9]
-var RED = [180, 35, 24]
 
 var MARGIN = 14
 var PAGE_RIGHT = 196
@@ -73,9 +72,6 @@ function row(doc, FONT, y, label, value, opts) {
   return y + (opts.tight ? 6 : 7.5)
 }
 
-// p: [label, value] or [label, value, color] (an [r,g,b] triple for the
-// value, DARK when omitted -- every existing caller only ever passed two
-// elements, so this is additive.
 function twoCol(doc, FONT, y, pairs) {
   var colW = (PAGE_RIGHT - MARGIN) / 2
   var leftY = y, rightY = y
@@ -86,9 +82,7 @@ function twoCol(doc, FONT, y, pairs) {
     var yy = col === 0 ? leftY : rightY
     doc.setFont(FONT, 'normal'); doc.setFontSize(9.5); doc.setTextColor(GRAY[0], GRAY[1], GRAY[2])
     doc.text(p[0], x0, yy)
-    doc.setFont(FONT, 'bold'); doc.setFontSize(9.5)
-    var vc = p[2] || DARK
-    doc.setTextColor(vc[0], vc[1], vc[2])
+    doc.setFont(FONT, 'bold'); doc.setFontSize(9.5); doc.setTextColor(DARK[0], DARK[1], DARK[2])
     var val = doc.splitTextToSize(p[1] == null ? '—' : String(p[1]), colW - 4)
     doc.text(val, x1, yy, { align: 'right' })
     doc.setDrawColor(238, 240, 243); doc.setLineWidth(0.15)
@@ -154,65 +148,39 @@ async function drawOverviewBalancePage(doc, FONT, autoTable, d) {
   }
 
   // LMS's own per-department split of this contract's total (Menu rate/
-  // Venue rental/Venue+Menu/Decor amount/Entertainment amount), folded into
-  // the same two-column grid as LMS's own itemized Addons list (e.g.
-  // "L.L. ₹25,000") -- distinct from the Add-on Decor/Entertainment
-  // CONTRACTS on page 3 (each its own separate contract_no, not a line item
-  // or split field here). One merged section instead of two, each line a
-  // paired cell instead of its own full-width row -- a handful of these
-  // used to run to several lines each.
-  var breakdownPairs = []
-  ;(d.packageBreakdown || []).forEach(function (it) { breakdownPairs.push([it.label, fmt(it.amountPaise)]) })
-  if (d.addonItems && d.addonItems.length > 0) {
-    d.addonItems.forEach(function (it) { breakdownPairs.push([it.label, fmt(it.amountPaise)]) })
-    if (d.addonItems.length > 1) breakdownPairs.push(['Total add-ons', fmt(d.addonItemsTotalPaise)])
+  // Venue rental/Venue+Menu/Decor amount/Entertainment amount) -- distinct
+  // from both the itemized Add-ons below (LMS's own addons_json list) and
+  // the Add-on Decor/Entertainment CONTRACTS on page 3 (each its own
+  // separate contract_no, not a split field on this one).
+  if (d.packageBreakdown && d.packageBreakdown.length > 0) {
+    y = sectionLabel(doc, FONT, y + 4, 'Package Breakdown (LMS)')
+    d.packageBreakdown.forEach(function (it) { y = row(doc, FONT, y, it.label, fmt(it.amountPaise), { tight: true }) })
+    y += 3
   }
-  if (breakdownPairs.length > 0) {
-    y = sectionLabel(doc, FONT, y + 3, 'Package Breakdown (LMS) & Add-ons')
-    y = twoCol(doc, FONT, y, breakdownPairs)
-    y += 1
+
+  // LMS's own itemized Addons list on this contract (e.g. "L.L. ₹25,000") --
+  // distinct from the per-department Decor/Entertainment ADD-ON CONTRACTS on
+  // page 3, which are each a whole separate contract, not a line item here.
+  if (d.addonItems && d.addonItems.length > 0) {
+    y = sectionLabel(doc, FONT, y + 4, 'Add-ons')
+    d.addonItems.forEach(function (it) { y = row(doc, FONT, y, it.label, fmt(it.amountPaise), { tight: true }) })
+    y = row(doc, FONT, y, 'Total add-ons', fmt(d.addonItemsTotalPaise), { bold: true, noRule: true })
+    y += 3
   }
 
   // Function Add-ons -- simple line-item charges tagged to a specific
   // function via Events.jsx (event_addons), distinct from both the LMS
   // itemized Add-ons above (addons_json) and the Add-on Decor/Entertainment
   // CONTRACTS on page 3 (each its own separate contract_no). Already true-
-  // scale, no masking applied -- not LMS-synced data. A real table instead
-  // of one concatenated "name (qty × rate) — event · note" string per row:
-  // that string had no width limit or wrap, so a longer note ran under the
-  // amount instead of staying clear of it -- a table wraps inside its own
-  // cell, and (built on the same jspdf-autotable the Functions/Collections
-  // tables below already use) auto-continues onto a new page if the list
-  // gets long enough, where the old one-row-per-call() approach had no such
-  // fallback at all and would have silently drawn off the bottom of the page.
+  // scale, no masking applied -- not LMS-synced data.
   if (d.functionAddons && d.functionAddons.length > 0) {
-    y = sectionLabel(doc, FONT, y + 3, 'Function Add-ons')
-    autoTable(doc, {
-      startY: y,
-      head: [['Add-on', 'Note', 'Qty × Rate', 'Amount']],
-      body: d.functionAddons.map(function (it) {
-        var note = [it.eventLabel, it.description].filter(Boolean).join(' · ')
-        return [it.name, note || '—', it.qty + ' × ' + fmt(it.ratePaise), fmt(it.amountPaise)]
-      }),
-      theme: 'grid',
-      styles: { font: FONT, fontSize: 7.5, cellPadding: 1.8, textColor: DARK },
-      headStyles: { font: FONT, fillColor: DARK, textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 7.5 },
-      columnStyles: {
-        0: { cellWidth: 32 },
-        1: { cellWidth: 'auto' },
-        2: { cellWidth: 26, halign: 'right' },
-        3: { cellWidth: 26, halign: 'right' },
-      },
-      margin: { left: MARGIN, right: 14 },
-      didParseCell: function (data) {
-        if (data.section !== 'body' || data.column.index !== 3) return
-        var it = d.functionAddons[data.row.index]
-        if (it && Number(it.amountPaise) < 0) data.cell.styles.textColor = RED
-      },
+    y = sectionLabel(doc, FONT, y + 4, 'Function Add-ons')
+    d.functionAddons.forEach(function (it) {
+      var qtyRate = it.qty + ' × ' + fmt(it.ratePaise)
+      var label = it.name + ' (' + qtyRate + ')' + (it.eventLabel ? ' — ' + it.eventLabel : '') + (it.description ? ' · ' + it.description : '')
+      y = row(doc, FONT, y, label, fmt(it.amountPaise), { tight: true })
     })
-    y = doc.lastAutoTable.finalY + 2
-    y = row(doc, FONT, y, 'Total Function Add-ons', fmt(d.functionAddonsTotalPaise),
-      { bold: true, noRule: true, color: d.functionAddonsTotalPaise < 0 ? RED : undefined })
+    y = row(doc, FONT, y, 'Total Function Add-ons', fmt(d.functionAddonsTotalPaise), { bold: true, noRule: true })
     y += 3
   }
 
@@ -236,12 +204,11 @@ async function drawOverviewBalancePage(doc, FONT, autoTable, d) {
   }
   y = row(doc, FONT, y, 'Total Deal', fmt(d.totalDealPaise), { bold: true, big: true })
   y += 1
-  // Advance received dropped -- Pending already says what's left to
-  // collect, so the two were just the same money stated a second way.
-  y = twoCol(doc, FONT, y, [
-    ['Pending — cash', fmt(Math.max(d.pendingCashPaise, 0)), GREEN],
-    ['Pending — bank', fmt(Math.max(d.pendingBankPaise, 0)), GREEN],
-  ])
+  y = row(doc, FONT, y, 'Advance received — cash', fmt(d.advCashPaise))
+  y = row(doc, FONT, y, 'Advance received — bank', fmt(d.advBankPaise))
+  y += 1
+  y = row(doc, FONT, y, 'Pending — cash', fmt(Math.max(d.pendingCashPaise, 0)), { color: GREEN })
+  y = row(doc, FONT, y, 'Pending — bank', fmt(Math.max(d.pendingBankPaise, 0)), { color: GREEN, noRule: !(d.functionAddonsTotalPaise > 0) && d.surplusPaise <= 0 })
   // A Function Add-on has no collection flow of its own, shown as its own
   // line rather than folded into Pending — cash/bank above (both of those
   // settle against LMS's own agreed_cash/agreed_bank, a different thing this
