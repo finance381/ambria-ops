@@ -128,6 +128,12 @@ function Events({ profile }) {
   // All queued here plus whatever's left in the form get sent together when
   // Save is pressed.
   var [pendingAddons, setPendingAddons] = useState([])
+  // Delete confirmation with a mandatory reason, separate from appConfirm
+  // (a plain yes/no) since this needs a text field.
+  var [deletingAddon, setDeletingAddon] = useState(null)
+  var [deleteAddonReason, setDeleteAddonReason] = useState('')
+  var [deletingAddonSaving, setDeletingAddonSaving] = useState(false)
+  var [deleteAddonError, setDeleteAddonError] = useState('')
   // Which of rate/amount the user last typed into directly -- qty changing
   // re-derives whichever one ISN'T this, same direction the user already
   // picked (enter qty+rate -> amount fills; enter qty+amount -> rate fills).
@@ -153,6 +159,9 @@ function Events({ profile }) {
   var canQuickSend = hasPerm(permsNew, 'broadcast.quicksend')
   var canMergeEvents = hasPerm(permsNew, 'events.list.merge')
   var canAddFunctionAddon = hasPerm(permsNew, 'events.list.addon')
+  // Editing an existing add-on's details (not adding a new one, not
+  // deleting) is admin-only -- the user's own call.
+  var canEditFunctionAddon = canAddFunctionAddon && profile?.role === 'admin'
   // the client popup's combined P&L is for finance/admin only
   var canSeePnL = hasPerm(permsNew, 'finance.ledgers.event') || hasPerm(permsNew, 'admin.dashboard')
   var [quickSendGroup, setQuickSendGroup] = useState(null)
@@ -358,11 +367,22 @@ function Events({ profile }) {
     resetAddonForm()
   }
 
-  async function deleteAddon(a) {
-    if (!(await appConfirm('Remove add-on "' + a.name + '" (' + formatPaise(a.amount_paise) + ')? This also removes it from the contract’s collection needed.'))) return
-    var res = await supabase.rpc('fn_delete_event_addon', { p_addon_id: a.id })
-    if (res.error) { alert('Could not remove: ' + res.error.message); return }
-    setFunctionAddons(function (prev) { return prev.filter(function (x) { return x.id !== a.id }) })
+  function openDeleteAddon(a) {
+    setDeletingAddon(a)
+    setDeleteAddonReason('')
+    setDeleteAddonError('')
+  }
+
+  async function confirmDeleteAddon() {
+    if (deletingAddonSaving || !deletingAddon) return
+    if (!deleteAddonReason.trim()) { setDeleteAddonError('A reason is required'); return }
+    setDeletingAddonSaving(true)
+    setDeleteAddonError('')
+    var res = await supabase.rpc('fn_delete_event_addon', { p_addon_id: deletingAddon.id, p_reason: deleteAddonReason.trim() })
+    setDeletingAddonSaving(false)
+    if (res.error) { setDeleteAddonError(res.error.message || 'Could not remove'); return }
+    setFunctionAddons(function (prev) { return prev.filter(function (x) { return x.id !== deletingAddon.id }) })
+    setDeletingAddon(null)
   }
 
   useEffect(function () {
@@ -948,16 +968,20 @@ function Events({ profile }) {
                           </div>
                           {canAddFunctionAddon && (
                             <div className="flex items-center gap-1 shrink-0">
-                              <button type="button" onClick={function () { openEditAddon(a) }}
-                                aria-label="Edit add-on"
-                                className="w-7 h-7 inline-flex items-center justify-center rounded-lg text-gray-400 hover:bg-gray-100 hover:text-gray-700 transition-colors">
-                                <Icon name="edit" size={13} />
-                              </button>
-                              <button type="button" onClick={function () { deleteAddon(a) }}
+                              {canEditFunctionAddon && (
+                                <button type="button" onClick={function () { openEditAddon(a) }}
+                                  aria-label="Edit add-on"
+                                  className="w-7 h-7 inline-flex items-center justify-center rounded-lg text-gray-400 hover:bg-gray-100 hover:text-gray-700 transition-colors">
+                                  <Icon name="edit" size={13} />
+                                </button>
+                              )}
+                              {canAddFunctionAddon && (
+                              <button type="button" onClick={function () { openDeleteAddon(a) }}
                                 aria-label="Remove add-on"
                                 className="w-7 h-7 inline-flex items-center justify-center rounded-lg text-red-400 hover:bg-red-50 hover:text-red-600 transition-colors">
                                 <Icon name="close" size={13} />
                               </button>
+                              )}
                             </div>
                           )}
                         </div>
@@ -1181,6 +1205,40 @@ function Events({ profile }) {
                 var total = pendingAddons.length + hasCurrent
                 return total > 1 ? 'Save ' + total + ' add-ons' : 'Add'
               })())}
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* ═══ FUNCTION ADD-ON DELETE (reason required) ═══ */}
+      <Modal open={!!deletingAddon} onClose={function () { if (!deletingAddonSaving) setDeletingAddon(null) }}
+        title="Remove Function Add-on">
+        <div className="space-y-3">
+          {deletingAddon && (
+            <p className="text-sm text-gray-700">
+              Remove add-on <span className="font-semibold">"{deletingAddon.name}"</span> ({formatPaise(deletingAddon.amount_paise)})?
+              This also removes it from the contract's collection needed.
+            </p>
+          )}
+          {deleteAddonError && (
+            <p className="text-xs font-semibold text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{deleteAddonError}</p>
+          )}
+          <div>
+            <label className="block text-xs font-medium text-gray-600 mb-1">Reason <span className="text-red-500">*</span></label>
+            <textarea value={deleteAddonReason} onChange={function (e) { setDeleteAddonReason(e.target.value) }} rows={2}
+              placeholder="e.g. added by mistake"
+              className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm resize-none focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              style={{ fontSize: '16px' }} />
+          </div>
+          <div className="flex gap-2 pt-1">
+            <button type="button" onClick={function () { if (!deletingAddonSaving) setDeletingAddon(null) }}
+              disabled={deletingAddonSaving}
+              className="flex-1 h-10 text-sm font-bold text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 disabled:opacity-40 transition-colors">
+              Cancel
+            </button>
+            <button type="button" onClick={confirmDeleteAddon} disabled={deletingAddonSaving}
+              className="flex-1 h-10 text-sm font-bold text-white bg-red-600 rounded-lg hover:bg-red-700 disabled:opacity-40 transition-colors">
+              {deletingAddonSaving ? 'Removing…' : 'Remove'}
             </button>
           </div>
         </div>
