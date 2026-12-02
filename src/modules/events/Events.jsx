@@ -122,6 +122,12 @@ function Events({ profile }) {
   var [addonRate, setAddonRate] = useState('')
   var [addonAmount, setAddonAmount] = useState('')
   var [addonDesc, setAddonDesc] = useState('')
+  // Add-mode only (never used while editing an existing one): add-ons queued
+  // with "+ Add another" below, not yet sent to the server -- so entering a
+  // handful in one sitting doesn't mean reopening this modal once per line.
+  // All queued here plus whatever's left in the form get sent together when
+  // Save is pressed.
+  var [pendingAddons, setPendingAddons] = useState([])
   // Which of rate/amount the user last typed into directly -- qty changing
   // re-derives whichever one ISN'T this, same direction the user already
   // picked (enter qty+rate -> amount fills; enter qty+amount -> rate fills).
@@ -208,6 +214,39 @@ function Events({ profile }) {
     setEditingAddon(null)
     setAddonName(''); setAddonQty(''); setAddonRate(''); setAddonAmount(''); setAddonDesc('')
     setAddonDriver('rate'); setAddonError('')
+    setPendingAddons([])
+  }
+
+  function validateAddonFields(name, qty, rate, amount) {
+    var qtyNum = Number(qty)
+    var rateNum = Number(rate)
+    var amountNum = Number(amount)
+    if (!name.trim()) return 'Name is required'
+    if (!qty || isNaN(qtyNum) || qtyNum <= 0) return 'Enter a valid qty'
+    if (rate === '' || isNaN(rateNum)) return 'Enter a valid rate'
+    if (amount === '' || isNaN(amountNum)) return 'Enter a valid amount'
+    return null
+  }
+
+  // Queues the currently-filled-in line and clears the form for the next
+  // one, without touching the server or closing the modal.
+  function queueCurrentAddon() {
+    var err = validateAddonFields(addonName, addonQty, addonRate, addonAmount)
+    if (err) { setAddonError(err); return }
+    setPendingAddons(function (prev) {
+      return prev.concat([{
+        name: addonName.trim(), qty: Number(addonQty),
+        rate_paise: Math.round(Number(addonRate) * 100),
+        amount_paise: Math.round(Number(addonAmount) * 100),
+        description: addonDesc.trim() || null,
+      }])
+    })
+    setAddonName(''); setAddonQty(''); setAddonRate(''); setAddonAmount(''); setAddonDesc('')
+    setAddonDriver('rate'); setAddonError('')
+  }
+
+  function removeQueuedAddon(i) {
+    setPendingAddons(function (prev) { return prev.filter(function (_, idx) { return idx !== i }) })
   }
 
   function openAddAddon() {
@@ -224,6 +263,7 @@ function Events({ profile }) {
     setAddonDesc(a.description || '')
     setAddonDriver('rate')
     setAddonError('')
+    setPendingAddons([])
     setAddonModalOpen(true)
   }
 
@@ -259,27 +299,62 @@ function Events({ profile }) {
 
   async function saveAddon() {
     if (addonSaving || !selectedFunction) return
-    var name = addonName.trim()
-    var qtyNum = Number(addonQty)
-    var rateNum = Number(addonRate)
-    var amountNum = Number(addonAmount)
-    if (!name) { setAddonError('Name is required'); return }
-    if (!addonQty || isNaN(qtyNum) || qtyNum <= 0) { setAddonError('Enter a valid qty'); return }
-    if (addonRate === '' || isNaN(rateNum)) { setAddonError('Enter a valid rate'); return }
-    if (addonAmount === '' || isNaN(amountNum)) { setAddonError('Enter a valid amount'); return }
+
+    if (editingAddon) {
+      var err = validateAddonFields(addonName, addonQty, addonRate, addonAmount)
+      if (err) { setAddonError(err); return }
+      setAddonSaving(true)
+      setAddonError('')
+      var res = await supabase.rpc('fn_update_event_addon', {
+        p_addon_id: editingAddon.id, p_name: addonName.trim(), p_qty: Number(addonQty),
+        p_rate_paise: Math.round(Number(addonRate) * 100), p_amount_paise: Math.round(Number(addonAmount) * 100),
+        p_description: addonDesc.trim() || null,
+      })
+      setAddonSaving(false)
+      if (res.error) { setAddonError(res.error.message || 'Save failed'); return }
+      setAddonModalOpen(false)
+      resetAddonForm()
+      loadFunctionAddons(selectedFunction.id)
+      return
+    }
+
+    // Add mode: whatever's already queued, plus the form's current line if
+    // the user filled it in but never clicked "+ Add another" for it.
+    var batch = pendingAddons.slice()
+    var hasCurrentInput = addonName.trim() || addonQty || addonRate || addonAmount || addonDesc.trim()
+    if (hasCurrentInput) {
+      var curErr = validateAddonFields(addonName, addonQty, addonRate, addonAmount)
+      if (curErr) { setAddonError(curErr); return }
+      batch.push({
+        name: addonName.trim(), qty: Number(addonQty),
+        rate_paise: Math.round(Number(addonRate) * 100),
+        amount_paise: Math.round(Number(addonAmount) * 100),
+        description: addonDesc.trim() || null,
+      })
+    }
+    if (batch.length === 0) { setAddonError('Add at least one add-on'); return }
+
     setAddonSaving(true)
     setAddonError('')
-    var ratePaise = Math.round(rateNum * 100)
-    var amountPaise = Math.round(amountNum * 100)
-    var desc = addonDesc.trim() || null
-    var res = editingAddon
-      ? await supabase.rpc('fn_update_event_addon', { p_addon_id: editingAddon.id, p_name: name, p_qty: qtyNum, p_rate_paise: ratePaise, p_amount_paise: amountPaise, p_description: desc })
-      : await supabase.rpc('fn_add_event_addon', { p_event_id: selectedFunction.id, p_name: name, p_qty: qtyNum, p_rate_paise: ratePaise, p_amount_paise: amountPaise, p_description: desc })
+    var failed = []
+    for (var i = 0; i < batch.length; i++) {
+      var item = batch[i]
+      var r = await supabase.rpc('fn_add_event_addon', {
+        p_event_id: selectedFunction.id, p_name: item.name, p_qty: item.qty,
+        p_rate_paise: item.rate_paise, p_amount_paise: item.amount_paise, p_description: item.description,
+      })
+      if (r.error) failed.push({ item: item, message: r.error.message })
+    }
     setAddonSaving(false)
-    if (res.error) { setAddonError(res.error.message || 'Save failed'); return }
+    loadFunctionAddons(selectedFunction.id)
+    if (failed.length > 0) {
+      setPendingAddons(failed.map(function (f) { return f.item }))
+      setAddonName(''); setAddonQty(''); setAddonRate(''); setAddonAmount(''); setAddonDesc('')
+      setAddonError(failed.length + ' of ' + batch.length + ' failed: ' + failed[0].message + ' — the rest are back in the list below to retry.')
+      return
+    }
     setAddonModalOpen(false)
     resetAddonForm()
-    loadFunctionAddons(selectedFunction.id)
   }
 
   async function deleteAddon(a) {
@@ -1061,6 +1136,36 @@ function Events({ profile }) {
               className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm resize-none focus:outline-none focus:ring-2 focus:ring-indigo-500"
               style={{ fontSize: '16px' }} />
           </div>
+
+          {!editingAddon && (
+            <button type="button" onClick={queueCurrentAddon} disabled={addonSaving}
+              className="w-full h-9 flex items-center justify-center gap-1.5 text-xs font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-lg hover:bg-indigo-100 disabled:opacity-40 transition-colors">
+              <Icon name="plus" size={14} /> Add another
+            </button>
+          )}
+
+          {!editingAddon && pendingAddons.length > 0 && (
+            <div className="rounded-lg border border-indigo-100 bg-indigo-50/60 divide-y divide-indigo-100 max-h-48 overflow-y-auto">
+              {pendingAddons.map(function (a, i) {
+                return (
+                  <div key={i} className="flex items-center justify-between gap-2 px-3 py-2">
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-gray-800 truncate">{a.name}</p>
+                      <p className="text-[11px] text-gray-500">{a.qty} × {formatPaise(a.rate_paise)}</p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="text-xs font-bold text-gray-900">{formatPaise(a.amount_paise)}</span>
+                      <button type="button" onClick={function () { removeQueuedAddon(i) }} disabled={addonSaving}
+                        className="text-gray-400 hover:text-red-600 disabled:opacity-40" aria-label="Remove">
+                        <Icon name="close" size={14} />
+                      </button>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+
           <div className="flex gap-2 pt-1">
             <button type="button" onClick={function () { if (!addonSaving) { setAddonModalOpen(false); resetAddonForm() } }}
               disabled={addonSaving}
@@ -1069,7 +1174,11 @@ function Events({ profile }) {
             </button>
             <button type="button" onClick={saveAddon} disabled={addonSaving}
               className="flex-1 h-10 text-sm font-bold text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 disabled:opacity-40 transition-colors">
-              {addonSaving ? 'Saving…' : (editingAddon ? 'Save changes' : 'Add')}
+              {addonSaving ? 'Saving…' : (editingAddon ? 'Save changes' : (function () {
+                var hasCurrent = (addonName.trim() || addonQty || addonRate || addonAmount || addonDesc.trim()) ? 1 : 0
+                var total = pendingAddons.length + hasCurrent
+                return total > 1 ? 'Save ' + total + ' add-ons' : 'Add'
+              })())}
             </button>
           </div>
         </div>
