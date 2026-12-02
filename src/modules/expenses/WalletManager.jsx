@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { supabase, edgeFnErrorMessage } from '../../lib/supabase'
+import { fetchPickableDepartments } from '../../lib/departments'
 import { stopAllVoice } from '../../lib/voiceRegistry'
 import { formatDate, formatPoints, formatPointsPlain } from '../../lib/format'
 import { logActivity } from '../../lib/logger'
@@ -14,6 +15,7 @@ import { useVoice } from '../../hooks/useVoice'
 import { useAudioRecorder } from '../../hooks/useAudioRecorder'
 import { generateCollectionReceiptPdf } from '../../lib/pdfReceipt'
 import { loadFunctionPickerPool, buildDeptContractBuckets, computeContractBalance, loadFullContractPool } from '../../lib/functionPicker'
+import { isLmsRowCancelled } from '../../lib/contractBalance'
 // Imported rather than read out of public/, for the same reasons PageBackdrop
 // gives: the base path is handled for us, and the content hash means a new
 // backdrop is never served from a stale cache. It was a 1.05MB PNG; as WebP at
@@ -288,6 +290,8 @@ var REF_TYPE_LABELS = {
   deducted: 'Deducted',
   collection: 'Collection',
   collection_cancel: 'Cancel',
+  other_income: 'Other Income',
+  other_income_cancel: 'Cancel',
   transfer_cancel: 'Transfer Cancel',
   opening: 'Opening',
   vendor_payment: 'Vendor Payment',
@@ -310,6 +314,8 @@ var REF_TYPE_TONES = {
   deducted: 'text-orange-700 border-orange-300',
   collection: 'text-emerald-700 border-emerald-300',
   collection_cancel: 'text-rose-700 border-rose-300',
+  other_income: 'text-emerald-700 border-emerald-300',
+  other_income_cancel: 'text-rose-700 border-rose-300',
   transfer_cancel: 'text-rose-700 border-rose-300',
   opening: 'text-gray-700 border-gray-300',
   vendor_payment: 'text-red-700 border-red-300',
@@ -329,6 +335,8 @@ var REF_TYPE_MARKS = {
   deducted:          { icon: 'minus',      tone: 'bg-orange-50 text-orange-600' },
   collection:        { icon: 'banknote',   tone: 'bg-emerald-50 text-emerald-600' },
   collection_cancel: { icon: 'close',      tone: 'bg-rose-50 text-rose-600' },
+  other_income:      { icon: 'banknote',   tone: 'bg-emerald-50 text-emerald-600' },
+  other_income_cancel: { icon: 'close',    tone: 'bg-rose-50 text-rose-600' },
   transfer_cancel:   { icon: 'close',      tone: 'bg-rose-50 text-rose-600' },
   opening:           { icon: 'wallet',     tone: 'bg-slate-100 text-slate-500' },
   vendor_payment:    { icon: 'creditCard', tone: 'bg-red-50 text-red-600' },
@@ -397,6 +405,12 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
   // now admin/auditor or an explicit grant only — being the sender or
   // recipient no longer qualifies on its own.
   var canCancelTransfer = isAdmin || isAuditor || hasPerm(permsNew, 'finance.wallet.cancel_transfer')
+  // Gates both the "Wallet Matched" button and the remove (×) control on a
+  // marker it already added — the RPC itself additionally restricts delete
+  // to the marker's own creator or admin/auditor, same rule as
+  // fn_toggle_wallet_check2, so this client-side check only needs to decide
+  // whether to show the control at all.
+  var canMarkMatched = hasPerm(permsNew, 'finance.wallet.mark_matched')
   var [checkingTxnId, setCheckingTxnId] = useState(null)
   var [checking2TxnId, setChecking2TxnId] = useState(null)
   var [checkingExpId, setCheckingExpId] = useState(null)
@@ -440,6 +454,13 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
   var [walletProfiles, setWalletProfiles] = useState({})
   var [selectedWallet, setSelectedWallet] = useState(null)
   var [walletTxns, setWalletTxns] = useState([])
+  // "Wallet Matched" checkpoints — a zero-amount separator in the same
+  // transaction timeline, never a money movement. Fetched alongside
+  // walletTxns (same user, same openWalletTxns lifecycle) but kept in its
+  // own state so it never touches walletTxns itself — that keeps it out of
+  // stats/CSV/PDF export, which all read walletTxns directly.
+  var [walletMarkers, setWalletMarkers] = useState([])
+  var [markerBusy, setMarkerBusy] = useState(false)
   var [txnFrom, setTxnFrom] = useState('')
   var [txnTo, setTxnTo] = useState('')
   var [txnRefType, setTxnRefType] = useState('')
@@ -542,6 +563,30 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
   var [cancelReason, setCancelReason] = useState('')
   var [cancelSaving, setCancelSaving] = useState(false)
   var [collectModal, setCollectModal] = useState(false)
+  // Which kind of collection the sheet is logging — 'event' is the original
+  // flow (pick a function, collect against its balance). 'other_income' is
+  // money with no event behind it at all (interest, scrap sale, etc.) — a
+  // Restaurant Collection kind is coming once its own form is defined.
+  var [collectKind, setCollectKind] = useState('event')
+  var [incomeTypes, setIncomeTypes] = useState([])
+  var [otherIncomeDate, setOtherIncomeDate] = useState(new Date().toISOString().split('T')[0])
+  var [otherIncomeTypeId, setOtherIncomeTypeId] = useState('')
+  var [otherIncomeAmount, setOtherIncomeAmount] = useState('')
+  var [otherIncomeDesc, setOtherIncomeDesc] = useState('')
+  var [otherIncomeMode, setOtherIncomeMode] = useState('')
+  var [otherIncomeBankPaymentType, setOtherIncomeBankPaymentType] = useState('')
+  var [otherIncomeImage, setOtherIncomeImage] = useState(null)
+  var [otherIncomeSaving, setOtherIncomeSaving] = useState(false)
+  var [otherIncomeMsg, setOtherIncomeMsg] = useState('')
+  var [otherIncomeError, setOtherIncomeError] = useState('')
+  // Department + Expense Type -- required for bank (posts a credit against
+  // that expense type's own ledger, same mechanism a vendor-deduction
+  // credit already uses), optional for cash.
+  var [otherIncomeDeptId, setOtherIncomeDeptId] = useState('')
+  var [otherIncomeExpTypeId, setOtherIncomeExpTypeId] = useState('')
+  var [oiDepartments, setOiDepartments] = useState([])
+  var [oiSubDepartments, setOiSubDepartments] = useState([])
+  var [oiExpenseTypes, setOiExpenseTypes] = useState([])
   var [collectDate, setCollectDate] = useState('')
   var [collectEvents, setCollectEvents] = useState([])
   var [collectAllEventRows, setCollectAllEventRows] = useState([])
@@ -874,6 +919,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     if (wallet) setSelectedWallet(wallet)
     var wid = (wallet || selectedWallet)?.id
     if (!wid) return
+    var ownerUserId = (wallet || selectedWallet)?.user_id
 
     var ticket = ++txnReqRef.current
     function current() { return txnReqRef.current === ticket }
@@ -890,6 +936,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
       // person, and showing their rows under this person's name for a second
       // would be worse than showing nothing.
       setWalletTxns([])
+      setWalletMarkers([])
       setTransferParties({})
       setExpenseRefs({})
       setPaymentRefs({})
@@ -917,6 +964,10 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
       setWalletView('transactions')
     }
     setTxnsLoading(true)
+    // Independent of the transactions query below — a marker is its own
+    // table, scoped to the wallet's owner, not to a real wallets row (which
+    // the 'no_wallet_' synthetic-id case right below doesn't have yet).
+    loadWalletMarkers(ownerUserId)
 
     // loadAllWallets() invents a synthetic id ('no_wallet_' + user id) for a
     // profile that has never had a real wallets row — there's nothing in
@@ -1270,6 +1321,58 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     refreshView()
   }
 
+  // One query, independent of the big openWalletTxns pipeline above — markers
+  // live in their own table and don't need any of walletTxns' expense/
+  // transfer/collection enrichment. Resolves creator names through the same
+  // fn_profile_names path the rest of this file uses (RLS on profiles only
+  // lets a user read their own row), skipping ids walletProfiles already has.
+  async function loadWalletMarkers(userId) {
+    if (!userId) { setWalletMarkers([]); return }
+    var { data, error } = await supabase.from('wallet_reconciliation_markers')
+      .select('id, created_by, created_at')
+      .eq('user_id', userId)
+      .is('deleted_at', null)
+      .order('created_at', { ascending: false })
+    if (error) { setWalletMarkers([]); return }
+    var rows = data || []
+    setWalletMarkers(rows)
+    var seen = {}
+    var missing = rows.map(function (m) { return m.created_by }).filter(function (id) {
+      if (!id || seen[id] || walletProfiles[id]) return false
+      seen[id] = true
+      return true
+    })
+    if (missing.length > 0) {
+      var { data: pData } = await supabase.rpc('fn_profile_names', { p_ids: missing })
+      var pMap = {}
+      ;(pData || []).forEach(function (p) { pMap[p.id] = p })
+      setWalletProfiles(function (prev) { return Object.assign({}, prev, pMap) })
+    }
+  }
+
+  // Button handler — adds a checkpoint for the currently open wallet.
+  async function addWalletMatchedMarker() {
+    if (!selectedWallet || markerBusy) return
+    var uName = (walletProfiles[selectedWallet.user_id] && walletProfiles[selectedWallet.user_id].name) || 'this user'
+    if (!(await appConfirm('Mark ' + uName + '’s wallet as matched up to now? This adds a checkpoint row to the transaction history — it’s not a money movement, and can be removed later if added by mistake.'))) return
+    setMarkerBusy(true)
+    var { error } = await supabase.rpc('fn_add_wallet_matched_marker', { p_user_id: selectedWallet.user_id })
+    setMarkerBusy(false)
+    if (error) { alert('Could not add marker: ' + error.message); return }
+    loadWalletMarkers(selectedWallet.user_id)
+  }
+
+  // Row-level remove (×) — the RPC itself re-checks that this is either the
+  // marker's own creator or an admin/auditor (fn_delete_wallet_matched_marker,
+  // same rule as fn_toggle_wallet_check2's un-check), so a rejected call here
+  // just surfaces that message rather than re-deriving the same check.
+  async function deleteWalletMatchedMarker(marker) {
+    if (!(await appConfirm('Remove this "Wallet Matched" checkpoint? This only removes the marker — no transactions or balances are affected.'))) return
+    var { error } = await supabase.rpc('fn_delete_wallet_matched_marker', { p_marker_id: marker.id })
+    if (error) { alert('Could not remove marker: ' + error.message); return }
+    setWalletMarkers(function (prev) { return prev.filter(function (x) { return x.id !== marker.id }) })
+  }
+
   async function cancelTransfer(t) {
     // Nothing is deducted from the sender until the recipient confirms
     // (initiate_transfer no longer debits), so a still-pending transfer has
@@ -1396,6 +1499,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
 
   async function openCollectModal() {
     setCollectModal(true)
+    setCollectKind('event')
     setCollectDate('')
     setCollectEvents([])
     setCollectEventId('')
@@ -1407,6 +1511,32 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     setCollectTxnDate(toYMD(new Date()))
     setCollectImage(null)
     setCollectJustSaved(false)
+    setOtherIncomeDate(toYMD(new Date()))
+    setOtherIncomeTypeId('')
+    setOtherIncomeAmount('')
+    setOtherIncomeDesc('')
+    setOtherIncomeMode('')
+    setOtherIncomeBankPaymentType('')
+    setOtherIncomeImage(null)
+    setOtherIncomeMsg('')
+    setOtherIncomeError('')
+    setOtherIncomeDeptId('')
+    setOtherIncomeExpTypeId('')
+    if (incomeTypes.length === 0) {
+      supabase.from('income_types').select('id, name').eq('active', true).order('sort_order').order('name')
+        .then(function (res) { setIncomeTypes(res.data || []) })
+    }
+    if (oiDepartments.length === 0) {
+      Promise.all([
+        fetchPickableDepartments(),
+        supabase.from('sub_departments').select('id, department_id, departments!inner(hide_from_lists)').eq('active', true).eq('departments.hide_from_lists', false),
+        supabase.from('expense_types').select('id, name, department_id, sub_department_id').eq('active', true).order('sort_order').order('name'),
+      ]).then(function (res) {
+        setOiDepartments(res[0].data || [])
+        setOiSubDepartments(res[1].data || [])
+        setOiExpenseTypes(res[2].data || [])
+      })
+    }
   }
 
   async function loadFunctionsForDate(dateStr) {
@@ -1534,6 +1664,12 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
           enteredBy: p.entry_by || null,
           receiptUrl: p.receipt_url || null,
           orderNo: p.order_no || null,
+          // A cancelled LMS row (mis-entered amount, corrected elsewhere) is
+          // kept visible here, struck through, rather than hidden — the
+          // amount itself is excluded from computeContractBalance's totals
+          // above regardless (see isLmsRowCancelled).
+          isCancelled: isLmsRowCancelled(p),
+          cancelRemarks: p.cancel_remarks || null,
         }
       })
       setCollectHistory(opsRows.concat(lmsNormalized).sort(function (a, b) { return new Date(b.date || 0) - new Date(a.date || 0) }))
@@ -1681,6 +1817,11 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
       params = { p_transfer_id: t.reference_id, p_reason: reason }
       actName = 'WALLET_TRANSFER_CANCEL'
       lbl = formatPoints(t.amount_paise) + (t._cpName ? ' · ' + t._cpName : '')
+    } else if (kind === 'other_income') {
+      rpc = 'fn_wallet_collect_other_income_cancel'
+      params = { p_txn_id: t.id, p_reason: reason }
+      actName = 'WALLET_OTHER_INCOME_CANCEL'
+      lbl = (t.receipt_no ? '#' + t.receipt_no + ' · ' : '') + formatPoints(t.amount_paise)
     } else {
       rpc = 'fn_wallet_collect_cancel'
       params = { p_txn_id: t.id, p_reason: reason }
@@ -1716,7 +1857,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
         <div className="bg-white rounded-t-2xl sm:rounded-2xl w-full sm:max-w-md p-5 space-y-3 max-h-[90vh] overflow-y-auto"
           onClick={function (ev) { ev.stopPropagation() }}>
           <h3 className="text-base font-bold text-gray-900">
-            Cancel {isTransfer ? 'Transfer' : (isEpc ? 'Extra Plate Collection' : 'Event Collection')}
+            Cancel {isTransfer ? 'Transfer' : (isEpc ? 'Extra Plate Collection' : (kind === 'other_income' ? 'Other Income' : 'Event Collection'))}
           </h3>
           <div className="text-sm text-gray-600">
             {isTransfer
@@ -1731,7 +1872,9 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
               ? (t._pending
                   ? 'Nothing has been deducted from the sender’s wallet yet — this just cancels the request. This cannot be undone.'
                   : 'The sender is refunded ' + formatPoints(t.amount_paise) + ', and it is clawed back out of the recipient’s wallet too. This cannot be undone.')
-              : 'Wallet will be debited ' + formatPoints(t.amount_paise) + ' and the event ledger reversed. This cannot be undone.'}
+              : kind === 'other_income'
+                ? 'Wallet will be debited ' + formatPoints(t.amount_paise) + ' (cash only), and any linked expense-type ledger credit reversed. This cannot be undone.'
+                : 'Wallet will be debited ' + formatPoints(t.amount_paise) + ' and the event ledger reversed. This cannot be undone.'}
           </div>
           <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide">Reason</label>
           <VoiceInput type="text" value={cancelReason} onChange={function (e) { setCancelReason(e.target.value) }}
@@ -2312,6 +2455,62 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     openWalletTxns(null)
   }
 
+  async function submitOtherIncome() {
+    if (otherIncomeSaving) return
+    if (!otherIncomeTypeId) { setOtherIncomeError('Select a type of income'); return }
+    if (!otherIncomeAmount || Number(otherIncomeAmount) <= 0) { setOtherIncomeError('Enter amount'); return }
+    if (!otherIncomeDate) { setOtherIncomeError('Select the entry date'); return }
+    if (!otherIncomeMode) { setOtherIncomeError('Select Cash or Bank'); return }
+    if (otherIncomeMode === 'bank' && !otherIncomeBankPaymentType) { setOtherIncomeError('Select a payment type'); return }
+    if (otherIncomeMode === 'bank' && (!otherIncomeDeptId || !otherIncomeExpTypeId)) { setOtherIncomeError('Select a department and expense type'); return }
+    if (!otherIncomeImage) { setOtherIncomeError('Receipt photo is required'); return }
+    stopAllVoice()
+    setOtherIncomeSaving(true)
+    setOtherIncomeError('')
+    var amountPaise = Math.round(Number(otherIncomeAmount) * 100)
+
+    var cF = await prepUpload(otherIncomeImage, 100)
+    var ext = (cF.name && cF.name.indexOf('.') !== -1) ? cF.name.split('.').pop() : 'jpg'
+    var imagePath = 'wallet/other_income/' + profile.id + '_' + Date.now() + '.' + ext
+    var { error: upErr } = await supabase.storage.from('receipts').upload(imagePath, cF, { upsert: true })
+    if (upErr) { setOtherIncomeError('Receipt upload failed: ' + upErr.message); setOtherIncomeSaving(false); return }
+
+    var typeName = (incomeTypes.find(function (t) { return String(t.id) === String(otherIncomeTypeId) }) || {}).name || 'Other income'
+    var desc = otherIncomeDesc.trim() ? otherIncomeDesc.trim() + ' — ' + typeName : typeName
+    var { data, error } = await supabase.rpc('fn_wallet_collect_other_income', {
+      p_income_type_id: Number(otherIncomeTypeId),
+      p_payment_mode: otherIncomeMode,
+      p_amount_paise: amountPaise,
+      p_description: desc,
+      p_receipt_path: imagePath,
+      p_bank_payment_type: otherIncomeMode === 'bank' ? otherIncomeBankPaymentType : null,
+      p_entry_date: otherIncomeDate,
+      p_department_id: otherIncomeDeptId ? Number(otherIncomeDeptId) : null,
+      p_expense_type_id: otherIncomeExpTypeId ? Number(otherIncomeExpTypeId) : null,
+    })
+    if (error) { setOtherIncomeError('Collection failed: ' + error.message); setOtherIncomeSaving(false); return }
+    try { await logActivity('WALLET_OTHER_INCOME', typeName + ' | ' + otherIncomeMode + ' | ' + formatPoints(amountPaise)) } catch (_) {}
+
+    // Unlike Event Collection (which deliberately stays open — see
+    // submitCollection's own note — so a pending balance updates across
+    // several collections against the same function), Other Income has no
+    // running balance to watch update: it's a one-off entry, so the modal
+    // closes right after, same as the user expects any other submit to.
+    alert('Logged ' + formatPoints(amountPaise) + ' — ' + typeName + (data && data.receipt_no ? ' (#' + data.receipt_no + ')' : ''))
+    setOtherIncomeTypeId('')
+    setOtherIncomeAmount('')
+    setOtherIncomeDesc('')
+    setOtherIncomeMode('')
+    setOtherIncomeBankPaymentType('')
+    setOtherIncomeImage(null)
+    setOtherIncomeDeptId('')
+    setOtherIncomeExpTypeId('')
+    setOtherIncomeSaving(false)
+    setCollectModal(false)
+    refreshBalance()
+    openWalletTxns(null)
+  }
+
   async function runBulkIssue() {
     var userIds = Object.keys(bulkSelected).filter(function (k) { return bulkSelected[k] })
     if (bulkSaving || !userIds.length || !bulkAmount || Number(bulkAmount) <= 0) return
@@ -2376,7 +2575,42 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
       var xp = isExpRow ? expenseRefs[t.reference_id] : null
       return !(xp && xp.deleted_at)
     })
-    return mergeExpenseWalletRows(visible)
+    var rows = mergeExpenseWalletRows(visible)
+    // "Wallet Matched" checkpoints belong in the exported statement too --
+    // that's the whole point of one (a reviewer re-matching this wallet
+    // later shouldn't have to redo everything above a point someone already
+    // confirmed). No amount/balance of their own, so both exports' gap/
+    // continuity checks must skip them the same way they already skip a
+    // merged row (see _isMarker checks in exportWalletPDF).
+    return rows.concat(walletMarkers.map(function (m) {
+      return {
+        _isMarker: true,
+        id: 'marker_' + m.id,
+        created_at: m.created_at,
+        _sortAt: m.created_at,
+        type: 'credit',
+        amount_paise: 0,
+        balance_after_paise: null,
+        description: 'All wallet balance matched',
+        performed_by: m.created_by,
+        reference_type: 'wallet_matched',
+        reference_id: m.id,
+      }
+    }))
+  }
+
+  // A transfer is logged (both sides) only once the recipient confirms it,
+  // days after it was actually sent -- but it still carries the date the
+  // sender meant it for (transfer_date, set once at send time). The on-screen
+  // list already shows that date instead of the real logging time; these
+  // exports didn't, so a statement for either wallet showed the acceptance
+  // date instead of the date the money was actually sent for. Position and
+  // balance_after_paise stay anchored to the real created_at (that's when the
+  // balance actually moved) -- only this displayed date changes.
+  function displayDateFor(t) {
+    var tr = t.reference_type === 'transfer' && t.reference_id ? transferParties[t.reference_id] : null
+    if (tr && tr.transfer_date && tr.transfer_date !== String(t.created_at).slice(0, 10)) return tr.transfer_date
+    return t.created_at
   }
 
   function exportWalletCSV() {
@@ -2391,10 +2625,21 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     var rows = getExportRows().sort(function (a, b) {
       return new Date(b._sortAt || b.created_at) - new Date(a._sortAt || a.created_at)
     }).map(function (t) {
+      if (t._isMarker) {
+        return [
+          String(t.created_at).split('T')[0],
+          'checkpoint',
+          '', '',
+          t.description + ' (by ' + (walletProfiles[t.performed_by]?.name || '—') + ')',
+          walletProfiles[t.performed_by]?.name || '—',
+          '',
+        ].join(',')
+      }
       var isExpRow = (t.reference_type === 'expense' || t.reference_type === 'expense_refund') && t.reference_id
       var isDeletedExp = isExpRow && !!expenseRefs[t.reference_id] && !!expenseRefs[t.reference_id].deleted_at
+      var dd = displayDateFor(t)
       return [
-        t.created_at ? t.created_at.split('T')[0] : '',
+        dd ? String(dd).split('T')[0] : '',
         t.type || '',
         t.amount_paise ? (t.amount_paise / 100) : 0,
         t.balance_after_paise ? (t.balance_after_paise / 100) : 0,
@@ -2469,6 +2714,13 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
       // offers — sub-type fields, a per-allocation breakdown with right-pinned
       // amounts, event name, counterparty, payment mode, etc.
       function particularsLinesFor(t) {
+        if (t._isMarker) {
+          return [
+            { kind: 'header', text: 'WALLET MATCHED' },
+            { kind: 'desc', text: t.description },
+            { kind: 'chip', text: 'by ' + (walletProfiles[t.performed_by]?.name || '—') },
+          ]
+        }
         var refLabel = REF_TYPE_LABELS[t.reference_type] || (t.reference_type || '')
         var refNo = t.reference_id ? String(t.reference_id).slice(0, 10) : ''
         var e = (t.reference_type === 'expense' || t.reference_type === 'expense_refund') && t.reference_id
@@ -2522,7 +2774,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
             var cpName = walletProfiles[cpId]?.name
             if (cpName) lines.push({ kind: 'chip', text: (t.type === 'debit' ? '→ ' : '← ') + cpName })
           }
-        } else if (t.reference_type === 'collection') {
+        } else if (t.reference_type === 'collection' || t.reference_type === 'other_income') {
           var bits = []
           if (t.payment_mode) bits.push(t.payment_mode)
           if (t.receipt_no) bits.push('Receipt #' + t.receipt_no)
@@ -2553,7 +2805,9 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
       doc.setFont(FONT, 'normal'); doc.text(userName + (userEmail ? '  (' + userEmail + ')' : ''), 28, y)
       y += 5
       doc.setFont(FONT, 'bold'); doc.text('Period:', 10, y)
-      doc.setFont(FONT, 'normal'); doc.text(fmtD(periodFrom) + '  to  ' + fmtD(periodTo) + '     (' + chrono.length + ' transactions)', 28, y)
+      var chronoTxnCount = chrono.filter(function (t) { return !t._isMarker }).length
+      var chronoMarkerCount = chrono.length - chronoTxnCount
+      doc.setFont(FONT, 'normal'); doc.text(fmtD(periodFrom) + '  to  ' + fmtD(periodTo) + '     (' + chronoTxnCount + ' transactions' + (chronoMarkerCount > 0 ? ', ' + chronoMarkerCount + ' matched checkpoint' + (chronoMarkerCount > 1 ? 's' : '') : '') + ')', 28, y)
       y += 7
 
       // Summary strip
@@ -2582,7 +2836,16 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
       var particularsMeta = []
       var body = chrono.map(function (t, idx) {
         var dt = t.created_at ? new Date(t.created_at) : null
-        var dm = { top: dt ? fmtD(t.created_at.split('T')[0]) : '—', bottom: dt ? dt.toTimeString().slice(0, 5) : '' }
+        var ddFor = displayDateFor(t)
+        var isBackdated = dt && String(ddFor).slice(0, 10) !== String(t.created_at).slice(0, 10)
+        // A backdated transfer's TIME label would otherwise pair the real
+        // logging time with the business date shown above it -- e.g.
+        // "01-Oct / 14:32" when 14:32 was actually three days later. Printing
+        // the real date alongside its own time instead keeps the pair true.
+        var dm = {
+          top: dt ? fmtD(String(ddFor).split('T')[0]) : '—',
+          bottom: !dt ? '' : (isBackdated ? fmtD(t.created_at.split('T')[0]) + ' ' + dt.toTimeString().slice(0, 5) : dt.toTimeString().slice(0, 5)),
+        }
         dateMeta.push(dm)
         var pLines = particularsLinesFor(t)
         // chrono is oldest -> newest, so idx-1 is the row right before this one
@@ -2597,7 +2860,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
         // step -- it can legitimately span other unrelated rows in between --
         // so neither it nor a merged neighbor can be checked this way (mirrors
         // the on-screen gap check in renderTxnRow).
-        if (prevRow && !t._isMerged && !prevRow._isMerged) {
+        if (prevRow && !t._isMerged && !t._isMarker && !prevRow._isMerged && !prevRow._isMarker) {
           var expectedBal = (prevRow.balance_after_paise || 0) + (t.type === 'credit' ? (t.amount_paise || 0) : -(t.amount_paise || 0))
           var balGap = (t.balance_after_paise || 0) - expectedBal
           if (Math.abs(balGap) >= 100) {
@@ -2619,6 +2882,9 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
           }
         }
         particularsMeta.push(pLines)
+        if (t._isMarker) {
+          return [plainDateLines(dm, ''), plainParticularsLines(pLines).join('\n'), '', '', '']
+        }
         var isCredit = t.type === 'credit'
         var amt = fmtN(t.amount_paise || 0)
         return [
@@ -2857,6 +3123,22 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     return (
       <BottomSheet open={true} onClose={function () { setCollectModal(false) }} title="Collect Payment">
         <div className="space-y-4">
+          <div className="grid grid-cols-2 gap-2">
+            {[{ v: 'event', label: 'Event Collection' }, { v: 'other_income', label: 'Other Income' }].map(function (opt) {
+              var active = collectKind === opt.v
+              return (
+                <button key={opt.v} type="button" aria-pressed={active}
+                  onClick={function () { setCollectKind(opt.v) }}
+                  className={"h-11 rounded-xl border text-[13px] font-bold transition-colors " +
+                    (active ? "bg-indigo-600 border-indigo-600 text-white" : "bg-white border-slate-300 text-slate-700")}>
+                  {opt.label}
+                </button>
+              )
+            })}
+          </div>
+
+          {collectKind === 'event' && (
+          <>
           <EventDatePicker label="1. Event Date" value={collectDate} collapsible
             onChange={function (dateStr) { loadFunctionsForDate(dateStr) }} />
 
@@ -3064,7 +3346,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                     <div className="space-y-1.5">
                       {collectHistory.map(function (p) {
                         return (
-                          <div key={p.key} className="flex items-start justify-between gap-2 text-[11.5px] bg-white border border-slate-100 rounded-lg px-2.5 py-2">
+                          <div key={p.key} className={'flex items-start justify-between gap-2 text-[11.5px] bg-white border border-slate-100 rounded-lg px-2.5 py-2' + (p.isCancelled ? ' opacity-40 line-through' : '')}>
                             <div className="min-w-0">
                               <div className="font-semibold text-slate-800">
                                 {p.date ? formatDate(p.date) : '—'}
@@ -3073,6 +3355,11 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                                 <span className={p.source === 'lms' ? 'text-amber-700' : 'text-emerald-700'}>
                                   {p.source === 'lms' ? 'LMS' : 'Ambria Ops'}
                                 </span>
+                                {p.isCancelled && (
+                                  <span title={p.cancelRemarks || 'Cancelled in LMS'} className="ml-1.5 inline-flex items-center px-1.5 rounded text-[10px] font-bold uppercase bg-rose-100 text-rose-700">
+                                    Cancelled
+                                  </span>
+                                )}
                               </div>
                               <DescriptionNote text={p.description} label="Remarks" className="mt-1" />
                               <div className="text-slate-400 mt-0.5 flex items-center gap-2">
@@ -3213,32 +3500,219 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
               )}
             </div>
           )}
+          </>
+          )}
+
+          {collectKind === 'other_income' && (
+          <>
+          <div>
+            <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">1. Entry Date</label>
+            <EventDatePicker value={otherIncomeDate} collapsible includePast
+              onChange={function (v) { setOtherIncomeDate(v) }} />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">2. Type of Income</label>
+            <div className="relative">
+              <select value={otherIncomeTypeId} onChange={function (e) { setOtherIncomeTypeId(e.target.value) }}
+                className="w-full h-11 px-3 bg-white border border-slate-300 rounded-xl text-[13px] text-slate-900 appearance-none focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
+                style={{ fontSize: '16px' }}>
+                <option value="">Select…</option>
+                {incomeTypes.map(function (t) {
+                  return <option key={t.id} value={t.id}>{t.name}</option>
+                })}
+              </select>
+            </div>
+            {incomeTypes.length === 0 && (
+              <p className="mt-1 text-[11.5px] text-slate-400">No income types set up yet — add them under Categories &gt; Income Types.</p>
+            )}
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">3. Amount (pts)</label>
+            <input type="number" inputMode="decimal" value={otherIncomeAmount}
+              onChange={function (e) { setOtherIncomeAmount(e.target.value) }}
+              placeholder="0" min="0" step="any"
+              className="w-full h-11 px-3 bg-white border border-slate-300 rounded-xl text-[13px] text-slate-900 tabular-nums focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
+              style={{ fontSize: '16px' }} />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">4. Description</label>
+            <VoiceInput type="text" value={otherIncomeDesc}
+              onChange={function (e) { setOtherIncomeDesc(e.target.value) }}
+              placeholder="Details (optional)"
+              className="w-full h-11 px-3 bg-white border border-slate-300 rounded-xl text-[13px] text-slate-900 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20" />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">5. Payment Mode</label>
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" onClick={function () { setOtherIncomeMode('cash'); setOtherIncomeBankPaymentType('') }}
+                aria-pressed={otherIncomeMode === 'cash'}
+                className={"h-12 inline-flex items-center justify-center gap-2 rounded-xl border text-[14px] font-bold transition-colors " +
+                  (otherIncomeMode === 'cash' ? "bg-indigo-600 border-indigo-600 text-white" : "bg-white border-slate-300 text-slate-700")}>
+                Cash
+              </button>
+              <button type="button" onClick={function () { setOtherIncomeMode('bank') }}
+                aria-pressed={otherIncomeMode === 'bank'}
+                className={"h-12 inline-flex items-center justify-center gap-2 rounded-xl border text-[14px] font-bold transition-colors " +
+                  (otherIncomeMode === 'bank' ? "bg-indigo-600 border-indigo-600 text-white" : "bg-white border-slate-300 text-slate-700")}>
+                Bank
+              </button>
+            </div>
+          </div>
+
+          {otherIncomeMode === 'bank' && (
+            <div>
+              <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">6. Bank Payment Type</label>
+              <select value={otherIncomeBankPaymentType} onChange={function (e) { setOtherIncomeBankPaymentType(e.target.value) }}
+                className="w-full h-11 px-3 bg-white border border-slate-300 rounded-xl text-[13px] text-slate-900 appearance-none focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
+                style={{ fontSize: '16px' }}>
+                <option value="">Select…</option>
+                {BANK_PAYMENT_TYPES.map(function (t) { return <option key={t} value={t}>{t}</option> })}
+              </select>
+            </div>
+          )}
+
+          {otherIncomeMode && (function () {
+            // An expense type belongs to a department either directly or by
+            // way of a sub_department — same resolution ExpenseForm.jsx uses
+            // when it resolves an entry's department for its own allocation.
+            var deptExpTypes = oiExpenseTypes.filter(function (t) {
+              if (!otherIncomeDeptId) return false
+              if (t.department_id != null) return String(t.department_id) === String(otherIncomeDeptId)
+              if (t.sub_department_id != null) {
+                var sd = oiSubDepartments.find(function (s) { return s.id === t.sub_department_id })
+                return sd && String(sd.department_id) === String(otherIncomeDeptId)
+              }
+              return false
+            })
+            return (
+              <div>
+                <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">
+                  7. Department &amp; Expense Type {otherIncomeMode === 'bank' && <span className="text-red-500">*</span>}
+                  {otherIncomeMode === 'cash' && <span className="text-gray-400 normal-case">(optional)</span>}
+                </label>
+                <p className="-mt-1 mb-2 text-[11.5px] text-slate-500">Credits this amount against that expense type's own ledger.</p>
+                <div className="grid grid-cols-2 gap-2">
+                  <select value={otherIncomeDeptId}
+                    onChange={function (e) { setOtherIncomeDeptId(e.target.value); setOtherIncomeExpTypeId('') }}
+                    className="h-11 px-3 bg-white border border-slate-300 rounded-xl text-[13px] text-slate-900 appearance-none focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
+                    style={{ fontSize: '16px' }}>
+                    <option value="">Department…</option>
+                    {oiDepartments.map(function (d) { return <option key={d.id} value={d.id}>{d.name}</option> })}
+                  </select>
+                  <select value={otherIncomeExpTypeId} onChange={function (e) { setOtherIncomeExpTypeId(e.target.value) }}
+                    disabled={!otherIncomeDeptId}
+                    className="h-11 px-3 bg-white border border-slate-300 rounded-xl text-[13px] text-slate-900 appearance-none focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 disabled:opacity-50"
+                    style={{ fontSize: '16px' }}>
+                    <option value="">Expense type…</option>
+                    {deptExpTypes.map(function (t) { return <option key={t.id} value={t.id}>{t.name}</option> })}
+                  </select>
+                </div>
+              </div>
+            )
+          })()}
+
+          <div>
+            <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">
+              {otherIncomeMode === 'bank' ? '8' : '7'}. Receipt Photo <span className="text-red-500">*</span>
+            </label>
+            {otherIncomeImage ? (
+              <div className="flex items-center gap-2 px-3 py-2.5 border border-green-300 bg-green-50 rounded-lg">
+                <Icon name="checkCircle" size={16} className="shrink-0 text-emerald-600" />
+                <span className="flex-1 min-w-0 text-[13px] font-medium text-emerald-800 truncate">{otherIncomeImage.name}</span>
+                <button type="button" onClick={function () { setOtherIncomeImage(null) }} aria-label="Remove photo"
+                  className="shrink-0 w-7 h-7 inline-flex items-center justify-center rounded-lg text-red-600 hover:bg-red-100 transition-colors">
+                  <Icon name="close" size={14} />
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-2">
+                <button type="button" onClick={function () { setCameraFor('other_income') }}
+                  className="h-12 inline-flex items-center justify-center gap-2 text-[13px] font-bold text-slate-700 border border-slate-200 bg-white rounded-xl hover:border-indigo-400 hover:text-indigo-600 transition-colors">
+                  <Icon name="camera" size={16} />
+                  Camera
+                </button>
+                <label className="h-12 inline-flex items-center justify-center gap-2 text-[13px] font-bold text-slate-700 border border-slate-200 bg-white rounded-xl cursor-pointer hover:border-indigo-400 hover:text-indigo-600 transition-colors">
+                  <Icon name="gallery" size={16} />
+                  Gallery
+                  <input type="file" accept="image/*" className="sr-only"
+                    onChange={function (e) { if (e.target.files?.[0]) setOtherIncomeImage(e.target.files[0]); e.target.value = '' }} />
+                </label>
+              </div>
+            )}
+          </div>
+
+          {otherIncomeError && (
+            <p className="flex items-start gap-2 px-3 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-[12.5px] font-semibold text-rose-700">
+              {otherIncomeError}
+            </p>
+          )}
+          {otherIncomeMsg && (
+            <p className="flex items-start gap-2 px-3 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-[12.5px] font-semibold text-emerald-700">
+              {otherIncomeMsg}
+            </p>
+          )}
+          </>
+          )}
 
           <div className="flex gap-3 pt-1">
             <button type="button" onClick={function () { setCollectModal(false) }}
               className="flex-1 h-12 rounded-xl text-[14px] font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 active:scale-[0.98] transition-all">
               Cancel
             </button>
-            <button type="button" onClick={submitCollection} disabled={!canSubmit}
-              className={"flex-1 h-12 inline-flex items-center justify-center gap-1.5 rounded-xl text-[14px] font-bold text-white transition-all " +
-                (canSubmit
-                  ? "bg-gradient-to-b from-indigo-500 to-indigo-600 shadow-[0_2px_8px_rgba(79,70,229,0.30)] hover:from-indigo-600 hover:to-indigo-700 active:scale-[0.98]"
-                  : "bg-slate-300 cursor-not-allowed")}>
-              {collectSaving
-                ? 'Saving…'
-                : (
-                  <>
-                    Collect
-                    {collectAmount && Number(collectAmount) > 0 && (
-                      <span className="tabular-nums" data-notranslate>{Number(collectAmount).toLocaleString('en-IN') + ' pts'}</span>
-                    )}
-                  </>
-                )}
-            </button>
+            {collectKind === 'event' ? (
+              <button type="button" onClick={submitCollection} disabled={!canSubmit}
+                className={"flex-1 h-12 inline-flex items-center justify-center gap-1.5 rounded-xl text-[14px] font-bold text-white transition-all " +
+                  (canSubmit
+                    ? "bg-gradient-to-b from-indigo-500 to-indigo-600 shadow-[0_2px_8px_rgba(79,70,229,0.30)] hover:from-indigo-600 hover:to-indigo-700 active:scale-[0.98]"
+                    : "bg-slate-300 cursor-not-allowed")}>
+                {collectSaving
+                  ? 'Saving…'
+                  : (
+                    <>
+                      Collect
+                      {collectAmount && Number(collectAmount) > 0 && (
+                        <span className="tabular-nums" data-notranslate>{Number(collectAmount).toLocaleString('en-IN') + ' pts'}</span>
+                      )}
+                    </>
+                  )}
+              </button>
+            ) : (
+              (function () {
+                var canSubmitOI = otherIncomeTypeId && otherIncomeAmount && Number(otherIncomeAmount) > 0 && otherIncomeDate &&
+                  otherIncomeMode && (otherIncomeMode === 'cash' || otherIncomeBankPaymentType) &&
+                  (otherIncomeMode === 'cash' || (otherIncomeDeptId && otherIncomeExpTypeId)) &&
+                  otherIncomeImage && !otherIncomeSaving
+                return (
+                  <button type="button" onClick={submitOtherIncome} disabled={!canSubmitOI}
+                    className={"flex-1 h-12 inline-flex items-center justify-center gap-1.5 rounded-xl text-[14px] font-bold text-white transition-all " +
+                      (canSubmitOI
+                        ? "bg-gradient-to-b from-indigo-500 to-indigo-600 shadow-[0_2px_8px_rgba(79,70,229,0.30)] hover:from-indigo-600 hover:to-indigo-700 active:scale-[0.98]"
+                        : "bg-slate-300 cursor-not-allowed")}>
+                    {otherIncomeSaving
+                      ? 'Saving…'
+                      : (
+                        <>
+                          Collect
+                          {otherIncomeAmount && Number(otherIncomeAmount) > 0 && (
+                            <span className="tabular-nums" data-notranslate>{Number(otherIncomeAmount).toLocaleString('en-IN') + ' pts'}</span>
+                          )}
+                        </>
+                      )}
+                  </button>
+                )
+              })()
+            )}
           </div>
         </div>
         {cameraFor === 'collect' && (
           <CameraCapture onCapture={function (file) { setCollectImage(file); setCameraFor(null) }} onClose={function () { setCameraFor(null) }} />
+        )}
+        {cameraFor === 'other_income' && (
+          <CameraCapture onCapture={function (file) { setOtherIncomeImage(file); setCameraFor(null) }} onClose={function () { setCameraFor(null) }} />
         )}
       </BottomSheet>
     )
@@ -3714,6 +4188,10 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                   enrichLine = <p className="text-[11px] text-emerald-600 truncate">🎉 Event Collection{t.payment_mode ? ' · ' + t.payment_mode : ''}</p>
                 } else if (t.reference_type === 'collection_cancel') {
                   enrichLine = <p className="text-[11px] text-rose-600 truncate">🔁 Cancellation reversal</p>
+                } else if (t.reference_type === 'other_income') {
+                  enrichLine = <p className="text-[11px] text-emerald-600 truncate">💰 Other Income{t.payment_mode ? ' · ' + t.payment_mode : ''}</p>
+                } else if (t.reference_type === 'other_income_cancel') {
+                  enrichLine = <p className="text-[11px] text-rose-600 truncate">🔁 Cancellation reversal</p>
                 } else if (isEpc) {
                   enrichLine = <p className="text-[11px] text-emerald-600 truncate">🍽 Extra Plates · {epcHit.epc.extras_charged}{epcHit.epc.payment_mode ? ' · ' + epcHit.epc.payment_mode : ''}</p>
                 } else if (isEpcCancel) {
@@ -3727,6 +4205,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                 }
                 var epcCancellable = isEpc && epcHit.epc.status !== 'cancelled' && (isAdmin || epcHit.epc.collected_by === profile.id)
                 var collCancellable = t.reference_type === 'collection' && !isCancelled && (isAdmin || t.performed_by === profile.id)
+                var oiCancellable = t.reference_type === 'other_income' && !isCancelled && (isAdmin || t.performed_by === profile.id)
                 var transferCancellable = t.reference_type === 'transfer' && !isCancelled && canCancelTransfer
                 var isExpRow = (t.reference_type === 'expense' || t.reference_type === 'expense_refund') && t.reference_id
                 var isPayRow = PAYMENT_REF_TYPES.indexOf(t.reference_type) !== -1
@@ -3780,6 +4259,12 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                         )}
                         {collCancellable && (
                           <button onClick={function (ev) { ev.stopPropagation(); openCancel(t, 'collection') }}
+                            className="px-2 py-1 text-[10px] font-bold text-red-700 bg-red-50 border border-red-200 rounded hover:bg-red-100 transition-colors">
+                            🚫 Cancel
+                          </button>
+                        )}
+                        {oiCancellable && (
+                          <button onClick={function (ev) { ev.stopPropagation(); openCancel(t, 'other_income') }}
                             className="px-2 py-1 text-[10px] font-bold text-red-700 bg-red-50 border border-red-200 rounded hover:bg-red-100 transition-colors">
                             🚫 Cancel
                           </button>
@@ -4436,6 +4921,31 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
   // ═══════════════════════════════════════════════
   if (walletView === 'transactions' && selectedWallet) {
     var txnUser = walletProfiles[selectedWallet.user_id] || {}
+    // A marker never goes through renderTxnRow below — it has none of the
+    // shape (amount, balance, reference_type) that function's logic keys
+    // off, so it gets its own small row instead of threading _isMarker
+    // checks through 240 lines built for real transactions.
+    function renderMarkerRow(m) {
+      var who = (walletProfiles[m.created_by] && walletProfiles[m.created_by].name) || '—'
+      return (
+        <div key={m.id} className="flex items-center gap-3 px-3.5 py-2.5 bg-emerald-50/60 border border-emerald-200 rounded-xl">
+          <span aria-hidden="true" className="shrink-0 w-8 h-8 rounded-lg bg-emerald-100 text-emerald-700 inline-flex items-center justify-center">
+            <Icon name="checkCircle" size={16} />
+          </span>
+          <div className="flex-1 min-w-0">
+            <p className="text-[13px] font-bold text-emerald-800">All wallet balance matched</p>
+            <p className="text-[11.5px] text-emerald-600">by {who} · {formatDate(m.created_at)}</p>
+          </div>
+          {canMarkMatched && (
+            <button type="button" onClick={function (ev) { ev.stopPropagation(); deleteWalletMatchedMarker(m) }}
+              aria-label="Remove marker"
+              className="shrink-0 w-7 h-7 inline-flex items-center justify-center rounded-lg text-emerald-500 hover:bg-emerald-100 hover:text-emerald-800 transition-colors">
+              <Icon name="close" size={13} />
+            </button>
+          )}
+        </div>
+      )
+    }
     // One row, drawn the same whichever layout asks for it. It was written
     // inline in the list; the desktop layout needs the same row inside a
     // different card, and 240 lines is not something to keep two copies of.
@@ -4469,6 +4979,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     var isCancelled = t.status === 'cancelled'
     var epcCancellable = isEpc && epcHit.epc.status !== 'cancelled' && (isAdmin || epcHit.epc.collected_by === profile.id)
     var collCancellable = t.reference_type === 'collection' && !isCancelled && (isAdmin || t.performed_by === profile.id)
+    var oiCancellable = t.reference_type === 'other_income' && !isCancelled && (isAdmin || t.performed_by === profile.id)
     var fullListTr = t.reference_type === 'transfer' && t.reference_id ? transferParties[t.reference_id] : null
     var fullListCpName = fullListTr ? walletProfiles[t.type === 'debit' ? fullListTr.to_user_id : fullListTr.from_user_id]?.name : null
     var transferCancellable = t.reference_type === 'transfer' && !isCancelled && canCancelTransfer
@@ -5013,6 +5524,12 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                 🚫 Cancel
               </button>
             )}
+            {oiCancellable && (
+              <button onClick={function (ev) { ev.stopPropagation(); openCancel(t, 'other_income') }}
+                className="mt-1.5 ml-1 px-2 py-1 text-[10px] font-bold text-red-700 bg-red-50 border border-red-200 rounded hover:bg-red-100 transition-colors">
+                🚫 Cancel
+              </button>
+            )}
             {transferCancellable && (
               <button onClick={function (ev) { ev.stopPropagation(); openCancel(Object.assign({}, t, { _cpName: fullListCpName }), 'transfer') }}
                 className="mt-1.5 ml-1 px-2 py-1 text-[10px] font-bold text-red-700 bg-red-50 border border-red-200 rounded hover:bg-red-100 transition-colors">
@@ -5057,10 +5574,21 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
         return !(xp && xp.deleted_at)
       })
       var rows = mergeExpenseWalletRows(visible)
+      // Marker checkpoints merge in here, after the expense-row grouping
+      // above (they're never expense rows so mergeExpenseWalletRows would
+      // just pass them straight through anyway) — kept always visible below
+      // regardless of the Type filter (which is really a server-side
+      // reference_type filter on the walletTxns query and never touches this
+      // separate table) or the search box, since they're orientation
+      // context, not something that should vanish when you filter down.
+      rows = rows.concat(walletMarkers.map(function (m) {
+        return { _isMarker: true, id: m.id, created_by: m.created_by, created_at: m.created_at, _sortAt: m.created_at, amount_paise: 0, type: 'credit' }
+      }))
       var q = txnSearch.trim().toLowerCase()
       if (q) {
         var qNum = q.replace(/[,\s]/g, '').replace(/pts?$/, '')
         rows = rows.filter(function (t) {
+          if (t._isMarker) return true
           var isExp = (t.reference_type === 'expense' || t.reference_type === 'expense_refund') && t.reference_id
           var xp = isExp ? expenseRefs[t.reference_id] : null
           var text = [
@@ -5198,18 +5726,29 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                 Green and red on a pair of downloads read as a verdict on the
                 file — one safe, one dangerous — when the only thing that
                 differs is the format, which the word already says. */}
-            {walletTxns.length > 0 && (
-              <div className="shrink-0 flex items-center gap-2">
-                <button type="button" onClick={exportWalletCSV}
-                  className="inline-flex items-center gap-2 h-10 px-3.5 rounded-xl text-[13px] font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 hover:text-slate-900 active:scale-[0.98] disabled:opacity-60 transition-all">
-                  <Icon name="download" size={15} className="text-slate-400" />
-                  Download CSV
-                </button>
-                <button type="button" onClick={exportWalletPDF} disabled={pdfBusy}
-                  className="inline-flex items-center gap-2 h-10 px-3.5 rounded-xl text-[13px] font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 hover:text-slate-900 active:scale-[0.98] disabled:opacity-60 transition-all">
-                  <Icon name={pdfBusy ? 'refresh' : 'fileText'} size={15} className="text-slate-400" />
-                  {pdfBusy ? 'Generating…' : 'Download PDF'}
-                </button>
+            {(walletTxns.length > 0 || canMarkMatched) && (
+              <div className="shrink-0 flex items-center gap-2 flex-wrap justify-end">
+                {canMarkMatched && (
+                  <button type="button" onClick={addWalletMatchedMarker} disabled={markerBusy}
+                    className="inline-flex items-center gap-2 h-10 px-3.5 rounded-xl text-[13px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 active:scale-[0.98] disabled:opacity-60 transition-all">
+                    <Icon name={markerBusy ? 'refresh' : 'checkCircle'} size={15} />
+                    {markerBusy ? 'Marking…' : 'Wallet Matched'}
+                  </button>
+                )}
+                {walletTxns.length > 0 && (
+                  <>
+                    <button type="button" onClick={exportWalletCSV}
+                      className="inline-flex items-center gap-2 h-10 px-3.5 rounded-xl text-[13px] font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 hover:text-slate-900 active:scale-[0.98] disabled:opacity-60 transition-all">
+                      <Icon name="download" size={15} className="text-slate-400" />
+                      Download CSV
+                    </button>
+                    <button type="button" onClick={exportWalletPDF} disabled={pdfBusy}
+                      className="inline-flex items-center gap-2 h-10 px-3.5 rounded-xl text-[13px] font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 hover:text-slate-900 active:scale-[0.98] disabled:opacity-60 transition-all">
+                      <Icon name={pdfBusy ? 'refresh' : 'fileText'} size={15} className="text-slate-400" />
+                      {pdfBusy ? 'Generating…' : 'Download PDF'}
+                    </button>
+                  </>
+                )}
               </div>
             )}
           </div>
@@ -5436,7 +5975,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
               <>
                 {/* scroll-mt clears the sticky header the rows slide under, so
                     Next lands on the first row rather than just above it. */}
-                <div ref={txnListRef} className="p-3 space-y-2 scroll-mt-24">{pagedTxns.map(renderTxnRow)}</div>
+                <div ref={txnListRef} className="p-3 space-y-2 scroll-mt-24">{pagedTxns.map(function (t) { return t._isMarker ? renderMarkerRow(t) : renderTxnRow(t) })}</div>
                 {renderTxnPager()}
               </>
             )}
@@ -5496,18 +6035,29 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                 data-notranslate>{formatPoints(selectedWallet.balance_paise)}</span>
             </div>
 
-            {walletTxns.length > 0 && (
-              <div className="shrink-0 flex gap-2">
-                <button type="button" onClick={exportWalletCSV} title="Export CSV"
-                  className="inline-flex items-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-xl text-[12px] font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 hover:text-slate-900 active:scale-[0.98] disabled:opacity-60 transition-all">
-                  <Icon name="download" size={15} className="text-slate-400" />
-                  <span className="hidden sm:inline">CSV</span>
-                </button>
-                <button type="button" onClick={exportWalletPDF} disabled={pdfBusy} title="Export PDF"
-                  className="inline-flex items-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-xl text-[12px] font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 hover:text-slate-900 active:scale-[0.98] disabled:opacity-60 transition-all">
-                  <Icon name={pdfBusy ? 'refresh' : 'fileText'} size={14} className="text-slate-400" />
-                  <span className="hidden sm:inline">{pdfBusy ? 'Generating…' : 'PDF'}</span>
-                </button>
+            {(walletTxns.length > 0 || canMarkMatched) && (
+              <div className="shrink-0 flex gap-2 flex-wrap justify-end">
+                {canMarkMatched && (
+                  <button type="button" onClick={addWalletMatchedMarker} disabled={markerBusy} title="Mark wallet as matched"
+                    className="inline-flex items-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-xl text-[12px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 active:scale-[0.98] disabled:opacity-60 transition-all">
+                    <Icon name={markerBusy ? 'refresh' : 'checkCircle'} size={14} />
+                    <span className="hidden sm:inline">{markerBusy ? 'Marking…' : 'Wallet Matched'}</span>
+                  </button>
+                )}
+                {walletTxns.length > 0 && (
+                  <>
+                    <button type="button" onClick={exportWalletCSV} title="Export CSV"
+                      className="inline-flex items-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-xl text-[12px] font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 hover:text-slate-900 active:scale-[0.98] disabled:opacity-60 transition-all">
+                      <Icon name="download" size={15} className="text-slate-400" />
+                      <span className="hidden sm:inline">CSV</span>
+                    </button>
+                    <button type="button" onClick={exportWalletPDF} disabled={pdfBusy} title="Export PDF"
+                      className="inline-flex items-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-xl text-[12px] font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 hover:text-slate-900 active:scale-[0.98] disabled:opacity-60 transition-all">
+                      <Icon name={pdfBusy ? 'refresh' : 'fileText'} size={14} className="text-slate-400" />
+                      <span className="hidden sm:inline">{pdfBusy ? 'Generating…' : 'PDF'}</span>
+                    </button>
+                  </>
+                )}
               </div>
             )}
           </div>
@@ -5717,7 +6267,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
         ) : (
           <>
             <div ref={txnListRef} className="space-y-2 scroll-mt-20">
-              {pagedTxns.map(renderTxnRow)}
+              {pagedTxns.map(function (t) { return t._isMarker ? renderMarkerRow(t) : renderTxnRow(t) })}
             </div>
             {renderTxnPager()}
           </>

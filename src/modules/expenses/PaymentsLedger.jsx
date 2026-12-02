@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { supabase } from '../../lib/supabase'
 import { fetchAllRows } from '../../lib/fetchAll'
-import { formatPoints, formatPointsPlain, formatDate, formatDateTime } from '../../lib/format'
+import { formatPoints, formatPointsPlain, formatDate, formatDateTime, matchesAmountQuery } from '../../lib/format'
 import { useRealtime } from '../../lib/useRealtime'
 import { scrollToTopOf } from '../../lib/scrollToTop'
 import { hasPerm } from '../../lib/permissions'
@@ -206,6 +206,8 @@ function PaymentsLedger({ profile, onNavigateToExpenses }) {
   var [dirFilter, setDirFilter] = useState('all') // 'all' | 'in' | 'out'
   var [search, setSearch] = useState('')
   var [typeFilter, setTypeFilter] = useState('')
+  var [enteredFilter, setEnteredFilter] = useState('') // '' | 'yes' | 'no' -- tally_entered_by set or not
+  var [checkedFilter, setCheckedFilter] = useState('') // '' | 'yes' | 'no' -- checked_by set or not
   var [showMore, setShowMore] = useState(false)
   var [page, setPage] = useState(1)
   var listRef = useRef(null)
@@ -673,6 +675,10 @@ function PaymentsLedger({ profile, onNavigateToExpenses }) {
       if (modeFilter !== 'all' && r.mode !== modeFilter) return false
       if (dirFilter !== 'all' && r.direction !== dirFilter) return false
       if (typeFilter && r.type_label !== typeFilter) return false
+      if (enteredFilter === 'yes' && !r.tally_entered_by) return false
+      if (enteredFilter === 'no' && r.tally_entered_by) return false
+      if (checkedFilter === 'yes' && !r.checked_by) return false
+      if (checkedFilter === 'no' && r.checked_by) return false
       if (q) {
         // The collector and the type are on the row, so they are worth
         // searching: "who took this" is a question people actually ask of
@@ -685,7 +691,7 @@ function PaymentsLedger({ profile, onNavigateToExpenses }) {
         // name ("SANGEET") -- without it, searching the guest's own name found
         // nothing.
         var hay = [r.party_name, r._clientName, r.description, r.collector_name, r.recorded_by, r.type_label, r._receiptNo].join(' ').toLowerCase()
-        if (hay.indexOf(q) === -1) return false
+        if (hay.indexOf(q) === -1 && !matchesAmountQuery(q, r.amount_paise)) return false
       }
       return true
     })
@@ -694,7 +700,7 @@ function PaymentsLedger({ profile, onNavigateToExpenses }) {
     // nobody chose and the one it already had.
     out.sort(function (a, b) { return (b.logged_at || '').localeCompare(a.logged_at || '') })
     return out
-  }, [rows, modeFilter, dirFilter, typeFilter, search])
+  }, [rows, modeFilter, dirFilter, typeFilter, enteredFilter, checkedFilter, search])
 
   // Every type present in the range, so the filter cannot offer one that
   // returns nothing — and how many rows are behind each, so pressing one is a
@@ -711,8 +717,22 @@ function PaymentsLedger({ profile, onNavigateToExpenses }) {
       .sort(function (a, b) { return b.count - a.count || a.label.localeCompare(b.label) })
   }, [rows])
 
+  // Counts for the Entered/Checked filter buttons, same reasoning as
+  // typesPresent above -- shown against "Yes"/"No" so pressing one is a
+  // decision rather than a guess.
+  var enteredCounts = useMemo(function () {
+    var yes = 0
+    rows.forEach(function (r) { if (r.tally_entered_by) yes++ })
+    return { yes: yes, no: rows.length - yes }
+  }, [rows])
+  var checkedCounts = useMemo(function () {
+    var yes = 0
+    rows.forEach(function (r) { if (r.checked_by) yes++ })
+    return { yes: yes, no: rows.length - yes }
+  }, [rows])
+
   // Any narrowing makes the page you were on meaningless.
-  useEffect(function () { setPage(1) }, [modeFilter, dirFilter, typeFilter, search, dateFrom, dateTo])
+  useEffect(function () { setPage(1) }, [modeFilter, dirFilter, typeFilter, enteredFilter, checkedFilter, search, dateFrom, dateTo])
 
   function exportCsv() {
     function esc(v) {
@@ -762,13 +782,13 @@ function PaymentsLedger({ profile, onNavigateToExpenses }) {
     else if (pageButtons[pageButtons.length - 1] !== '…') pageButtons.push('…')
   }
 
-  var quickActive = modeFilter === 'all' && dirFilter === 'all' && !typeFilter
+  var quickActive = modeFilter === 'all' && dirFilter === 'all' && !typeFilter && !enteredFilter && !checkedFilter
   // Anything narrowing the list beyond the default view — a quick filter, a
   // type, a search, or a date range other than Last Month.
   var anyFilterOn = !quickActive || !!search || datePreset !== 'lastMonth'
   // Back to the default: All, no type, no search, Last Month.
   function resetAllFilters() {
-    setModeFilter('all'); setDirFilter('all'); setTypeFilter(''); setSearch('')
+    setModeFilter('all'); setDirFilter('all'); setTypeFilter(''); setEnteredFilter(''); setCheckedFilter(''); setSearch('')
     if (datePreset !== 'lastMonth') applyDatePreset('lastMonth')
   }
 
@@ -922,10 +942,10 @@ function PaymentsLedger({ profile, onNavigateToExpenses }) {
                 it does not live one press deep behind More Filters. On a phone
                 it takes what the row has left. */}
             <SearchField value={search} onChange={function (v) { setSearch(v) }}
-              placeholder="Search transactions..." className="flex-1 min-w-0 @3xl:flex-none @3xl:w-[220px]" />
+              placeholder="Search transactions or amount..." className="flex-1 min-w-0 @3xl:flex-none @3xl:w-[220px]" />
             <button type="button" onClick={function () { setShowMore(!showMore) }} aria-pressed={showMore}
               className={'shrink-0 h-10 @3xl:h-9 px-3 inline-flex items-center gap-1.5 rounded-xl border text-[12.5px] font-bold transition-colors ' +
-                (showMore || typeFilter
+                (showMore || typeFilter || enteredFilter || checkedFilter
                   ? 'border-indigo-300 bg-indigo-50 text-indigo-700'
                   : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900')}>
               <Icon name="filter" size={14} />
@@ -975,6 +995,60 @@ function PaymentsLedger({ profile, onNavigateToExpenses }) {
                     <span className="truncate">{t.label}</span>
                     <span data-notranslate className={'shrink-0 px-1.5 rounded-md text-[11px] tabular-nums ' +
                       (on ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-500')}>{t.count}</span>
+                  </button>
+                )
+              })}
+            </div>
+
+            {/* Entered/Checked are two independent tally markers (see
+                MARK ENTERED/MARK CHECKED on each row) -- Any/Yes/No each,
+                same button style as Transaction type above but with no
+                count-per-value needed beyond the two outcomes. */}
+            <div className="flex items-center justify-between gap-3 mt-3.5 mb-1.5">
+              <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-slate-500">Entered</p>
+              {enteredFilter && (
+                <button type="button" onClick={function () { setEnteredFilter('') }}
+                  className="text-[11.5px] font-bold text-rose-600 hover:text-rose-700 transition-colors">
+                  Clear
+                </button>
+              )}
+            </div>
+            <div className="grid grid-cols-3 gap-1.5 @2xl:flex @2xl:flex-wrap">
+              {[{ v: '', label: 'Any', count: rows.length }, { v: 'yes', label: 'Entered', count: enteredCounts.yes }, { v: 'no', label: 'Not Entered', count: enteredCounts.no }].map(function (opt) {
+                var on = enteredFilter === opt.v
+                return (
+                  <button key={opt.v || 'any'} type="button" aria-pressed={on}
+                    onClick={function () { setEnteredFilter(opt.v) }}
+                    className={'min-w-0 h-9 @2xl:h-8 pl-3 pr-2 inline-flex items-center justify-between @2xl:justify-start gap-2 rounded-lg border text-[12px] font-bold transition-colors ' +
+                      (on ? 'border-indigo-500 bg-indigo-50 text-indigo-700' : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50')}>
+                    <span className="truncate">{opt.label}</span>
+                    <span data-notranslate className={'shrink-0 px-1.5 rounded-md text-[11px] tabular-nums ' +
+                      (on ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-500')}>{opt.count}</span>
+                  </button>
+                )
+              })}
+            </div>
+
+            <div className="flex items-center justify-between gap-3 mt-3.5 mb-1.5">
+              <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-slate-500">Checked</p>
+              {checkedFilter && (
+                <button type="button" onClick={function () { setCheckedFilter('') }}
+                  className="text-[11.5px] font-bold text-rose-600 hover:text-rose-700 transition-colors">
+                  Clear
+                </button>
+              )}
+            </div>
+            <div className="grid grid-cols-3 gap-1.5 @2xl:flex @2xl:flex-wrap">
+              {[{ v: '', label: 'Any', count: rows.length }, { v: 'yes', label: 'Checked', count: checkedCounts.yes }, { v: 'no', label: 'Not Checked', count: checkedCounts.no }].map(function (opt) {
+                var on = checkedFilter === opt.v
+                return (
+                  <button key={opt.v || 'any'} type="button" aria-pressed={on}
+                    onClick={function () { setCheckedFilter(opt.v) }}
+                    className={'min-w-0 h-9 @2xl:h-8 pl-3 pr-2 inline-flex items-center justify-between @2xl:justify-start gap-2 rounded-lg border text-[12px] font-bold transition-colors ' +
+                      (on ? 'border-indigo-500 bg-indigo-50 text-indigo-700' : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50')}>
+                    <span className="truncate">{opt.label}</span>
+                    <span data-notranslate className={'shrink-0 px-1.5 rounded-md text-[11px] tabular-nums ' +
+                      (on ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-500')}>{opt.count}</span>
                   </button>
                 )
               })}

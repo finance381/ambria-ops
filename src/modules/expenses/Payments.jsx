@@ -1,7 +1,8 @@
 import { useState, useEffect, useMemo } from 'react'
 import { createPortal } from 'react-dom'
 import { supabase } from '../../lib/supabase'
-import { formatPoints, formatDate } from '../../lib/format'
+import { fetchPickableDepartments } from '../../lib/departments'
+import { formatPoints, formatDate, matchesAmountQuery } from '../../lib/format'
 import { useRealtime } from '../../lib/useRealtime'
 import PayVendorModal from './PayVendorModal'
 import { hasPerm } from '../../lib/permissions'
@@ -97,7 +98,7 @@ function Payments({ profile }) {
       vendorIds.length > 0 ? supabase.from('vendors').select('id, vendor_type, category_ids, expense_type_ids, expense_sub_type_ids').in('id', vendorIds) : Promise.resolve({ data: [] }),
       supabase.from('categories').select('id, sub_department_id'),
       supabase.from('sub_departments').select('id, department_id'),
-      supabase.from('departments').select('id, name').eq('active', true).order('name')
+      fetchPickableDepartments()
     ])
     var catToSd = {}; (catsRes.data || []).forEach(function (c) { catToSd[c.id] = c.sub_department_id })
     var sdToDept = {}; (sdRes.data || []).forEach(function (s) { sdToDept[s.id] = s.department_id })
@@ -242,7 +243,7 @@ function Payments({ profile }) {
 
     function apply(list) {
       var out = list.filter(function (r) {
-        if (q && (r.vendor_name || '').toLowerCase().indexOf(q) === -1) return false
+        if (q && (r.vendor_name || '').toLowerCase().indexOf(q) === -1 && !matchesAmountQuery(q, r.balance)) return false
         if (vendorTypeFilter && r._vendorType !== vendorTypeFilter) return false
         if (deptId && (r._deptIds || []).indexOf(deptId) === -1) return false
         if (minAmt > 0 && r.balance < minAmt) return false
@@ -343,7 +344,7 @@ function Payments({ profile }) {
         <SearchField
           value={search}
           onChange={function (v) { setSearch(v) }}
-          placeholder="Search vendor name..."
+          placeholder="Search vendor name or amount..."
           className="w-full"
         />
 

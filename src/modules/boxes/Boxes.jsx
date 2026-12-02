@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { supabase } from '../../lib/supabase'
+import { fetchPickableDepartments } from '../../lib/departments'
 import { titleCase } from '../../lib/format'
 import { logActivity } from '../../lib/logger'
 import { isPrivilegedRole } from '../../lib/permissions'
@@ -79,7 +80,7 @@ function Boxes({ profile }) {
   async function loadRefs() {
     var results = await Promise.allSettled([
       supabase.from('categories').select('id, name').order('name'),
-      supabase.from('departments').select('id, name').eq('active', true).order('name'),
+      fetchPickableDepartments(),
     ])
     setCategories(results[0].value?.data || [])
     setDepartments(results[1].value?.data || [])

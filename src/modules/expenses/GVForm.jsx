@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { supabase } from '../../lib/supabase'
+import { fetchPickableDepartments } from '../../lib/departments'
 import { logActivity } from '../../lib/logger'
 import { formatPoints } from '../../lib/format'
 import { isPrivilegedRole } from '../../lib/permissions'
@@ -225,7 +226,7 @@ function GVForm({ exp, profile, onCancel, onSaved }) {
 
   useEffect(function () {
     Promise.all([
-      supabase.from('departments').select('id, name').eq('active', true).order('name'),
+      fetchPickableDepartments(),
       supabase.from('sub_departments').select('id, department_id'),
       supabase.from('expense_allocations')
         .select('id, department, department_id, expense_type_id, expense_sub_type_id, venue_id, sub_venue_id, amount_paise, remarks, event_id')

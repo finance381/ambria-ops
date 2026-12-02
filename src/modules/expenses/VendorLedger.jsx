@@ -3,7 +3,7 @@ import { pushBack } from '../../lib/backNav'
 import { supabase } from '../../lib/supabase'
 import { fetchAllRows } from '../../lib/fetchAll'
 import { logActivity } from '../../lib/logger'
-import { formatPoints, formatDate, formatDateTime } from '../../lib/format'
+import { formatPoints, formatDate, formatDateTime, matchesAmountQuery } from '../../lib/format'
 import PayVendorModal from './PayVendorModal'
 import PaymentProofThumbs from '../../components/ledger/PaymentProofThumbs'
 import SearchDropdown from '../../components/ui/SearchDropdown'
@@ -692,6 +692,12 @@ function VendorLedger({ profile, onNavigateToExpenses, inAdmin }) {
   var [selectedVendor, setSelectedVendor] = useState(null)
   var [entries, setEntries] = useState([])
   var [entriesLoading, setEntriesLoading] = useState(false)
+  // Resolved display labels for lookup-type sub-type extra fields (vendor/
+  // staff/category/venue pickers) on an expense-linked entry, keyed
+  // 'source:id' -- same mechanism WalletManager's wallet statement already
+  // uses, so a Slip No or any other custom field on the source expense
+  // (plain or lookup) prints here the same way it does there.
+  var [expLookupLabels, setExpLookupLabels] = useState({})
   var [showDeleted, setShowDeleted] = useState(false)
   var [paymentTypeFilter, setPaymentTypeFilter] = useState('all')  // 'all' | 'fnf' | 'advance'
   var [entryFrom, setEntryFrom] = useState('')
@@ -841,6 +847,57 @@ function VendorLedger({ profile, onNavigateToExpenses, inAdmin }) {
   // second and showing the set you just turned off.
   var entriesReqRef = useRef(0)
 
+  // Resolve lookup-type extra fields (vendor/staff/category/venue/job-department
+  // pickers) defined on each expense's sub-type into display labels, keyed
+  // 'source:id'. Mirrors WalletManager.jsx's resolveExpenseLookups exactly,
+  // just reading the fields/metadata off the breakdown shape loadEntries
+  // builds (subTypeFields/expenseMeta) instead of a raw expenses row.
+  function resolveExpenseLookups(breakdownMap) {
+    var bySource = {}
+    Object.keys(breakdownMap).forEach(function (eid) {
+      var b = breakdownMap[eid]
+      var fields = b.subTypeFields || []
+      var meta = b.expenseMeta || {}
+      fields.forEach(function (f) {
+        if (f.type !== 'lookup' || !f.source) return
+        var v = meta[f.key]
+        if (!v) return
+        if (!bySource[f.source]) bySource[f.source] = []
+        if (bySource[f.source].indexOf(v) === -1) bySource[f.source].push(v)
+      })
+    })
+    var sources = Object.keys(bySource)
+    if (sources.length === 0) return
+    Promise.all(sources.map(function (src) {
+      var ids = bySource[src]
+      if (src === 'vendors') {
+        return supabase.from('vendors').select('id, name').in('id', ids)
+          .then(function (r) { return { src: src, rows: (r.data || []).map(function (v) { return { id: String(v.id), label: v.name } }) } })
+      }
+      if (src === 'staff') {
+        return supabase.rpc('fn_profile_names', { p_ids: ids })
+          .then(function (r) { return { src: src, rows: (r.data || []).map(function (p) { return { id: String(p.id), label: p.name || '—' } }) } })
+      }
+      if (src === 'job_departments') {
+        return supabase.from('employees').select('id, full_name, employee_code').in('id', ids)
+          .then(function (r) { return { src: src, rows: (r.data || []).map(function (e) { return { id: String(e.id), label: e.full_name + ' (' + e.employee_code + ')' } }) } })
+      }
+      if (src === 'categories') {
+        return supabase.from('categories').select('id, name').in('id', ids)
+          .then(function (r) { return { src: src, rows: (r.data || []).map(function (c) { return { id: String(c.id), label: c.name } }) } })
+      }
+      if (src === 'venues') {
+        return supabase.from('venues').select('id, code, name').in('id', ids)
+          .then(function (r) { return { src: src, rows: (r.data || []).map(function (v) { return { id: String(v.id), label: v.code + ' — ' + v.name } }) } })
+      }
+      return Promise.resolve({ src: src, rows: [] })
+    })).then(function (results) {
+      var next = {}
+      results.forEach(function (res) { res.rows.forEach(function (row) { next[res.src + ':' + row.id] = row.label }) })
+      setExpLookupLabels(function (prev) { return Object.assign({}, prev, next) })
+    }).catch(function () {})
+  }
+
   async function loadEntries(v, withDeleted) {
     var ticket = ++entriesReqRef.current
     setEntriesLoading(true)
@@ -889,7 +946,7 @@ function VendorLedger({ profile, onNavigateToExpenses, inAdmin }) {
 
     var expsP = expIds.length > 0
       ? supabase.from('expenses')
-        .select('id, receipt_paths, receipt_path, amount_paise, tax_paise, user_id, acknowledged_by, checked_by, checked_at, tally_entered_by, tally_entered_at, expense_allocations(department, department_id, venue_id, amount_paise, remarks, expense_type_id, expense_sub_type_id)')
+        .select('id, receipt_paths, receipt_path, amount_paise, tax_paise, user_id, acknowledged_by, checked_by, checked_at, tally_entered_by, tally_entered_at, metadata, event_id, expense_sub_types(extra_fields), expense_allocations(department, department_id, venue_id, amount_paise, remarks, expense_type_id, expense_sub_type_id)')
         .in('id', expIds)
       : Promise.resolve({ data: [] })
     // fn_profile_names, not a direct select -- RLS on profiles only lets a
@@ -903,10 +960,11 @@ function VendorLedger({ profile, onNavigateToExpenses, inAdmin }) {
     ;(both[1].data || []).forEach(function (pr) { profileNameById[pr.id] = pr.name || null })
 
     var receiptsByExpId = {}
-    var breakdownByExpId = {}  // { [expId]: { amount_paise, tax_paise, allocations: [...] } }
+    var breakdownByExpId = {}  // { [expId]: { amount_paise, tax_paise, allocations: [...], subTypeFields, expenseMeta, eventId } }
     var submitterIdByExpId = {}
     var acknowledgerIdByExpId = {}
     var expCheckByExpId = {}  // { [expId]: { checked_by, checked_at } } — the expense's own check, not this ledger row's
+    var eventIdsWanted = []
     {
       var exps = both[0].data
       ;(exps || []).forEach(function (ex) {
@@ -917,13 +975,33 @@ function VendorLedger({ profile, onNavigateToExpenses, inAdmin }) {
         breakdownByExpId[ex.id] = {
           amount_paise: ex.amount_paise || 0,
           tax_paise: ex.tax_paise || 0,
-          allocations: ex.expense_allocations || []
+          allocations: ex.expense_allocations || [],
+          // Sub-type custom fields (Slip No, etc.) and the values filled into
+          // them -- same source WalletManager's own wallet statement reads,
+          // just not carried into this print before now.
+          subTypeFields: (ex.expense_sub_types && ex.expense_sub_types.extra_fields) || [],
+          expenseMeta: ex.metadata || {},
+          eventId: ex.event_id || null,
         }
         expCheckByExpId[ex.id] = { checked_by: ex.checked_by, checked_at: ex.checked_at, tally_entered_by: ex.tally_entered_by, tally_entered_at: ex.tally_entered_at }
         if (ex.user_id) submitterIdByExpId[ex.id] = ex.user_id
         if (ex.acknowledged_by) acknowledgerIdByExpId[ex.id] = ex.acknowledged_by
+        if (ex.event_id && eventIdsWanted.indexOf(ex.event_id) === -1) eventIdsWanted.push(ex.event_id)
       })
     }
+    // A function/event tagged on the source expense -- expenses.event_id
+    // actually points at an event_ledger row, not events directly (same
+    // resolution WalletManager's wallet statement already does).
+    if (eventIdsWanted.length > 0) {
+      var { data: evData } = await supabase.from('event_ledger').select('id, event_name').in('id', eventIdsWanted)
+      var evNameById = {}
+      ;(evData || []).forEach(function (ev) { evNameById[ev.id] = ev.event_name })
+      Object.keys(breakdownByExpId).forEach(function (k) {
+        var eid = breakdownByExpId[k].eventId
+        if (eid && evNameById[eid]) breakdownByExpId[k].eventName = evNameById[eid]
+      })
+    }
+    resolveExpenseLookups(breakdownByExpId)
 
     // Venue name lookup for allocation display
     var venueIds = []
@@ -1149,7 +1227,7 @@ function VendorLedger({ profile, onNavigateToExpenses, inAdmin }) {
     var hasAnyDropdownFilter = !!(fExpType || fExpSubType || fCategory || fSubCategory)
     var filtered = vendors.filter(function (v) {
       if (!v.vendor_active) return false
-      if (q && searchKey(v.vendor_name).indexOf(q) === -1) return false
+      if (q && searchKey(v.vendor_name).indexOf(q) === -1 && !matchesAmountQuery(deferredSearch, v.balance_paise)) return false
       if (deferredStatus === 'with_balance' && (v.balance_paise || 0) === 0) return false
       if (deferredStatus === 'incomplete' && v.vendor_status !== 'incomplete') return false
       if (deferredStatus === 'overdue' && (v.overdue_count || 0) === 0) return false
@@ -1350,7 +1428,7 @@ function VendorLedger({ profile, onNavigateToExpenses, inAdmin }) {
 
           <div className="flex items-center gap-2.5">
             <div className="flex-1 min-w-0">
-              <SearchField value={search} onChange={function (v) { setSearch(v) }} placeholder="Search vendors..." />
+              <SearchField value={search} onChange={function (v) { setSearch(v) }} placeholder="Search vendors or balance..." />
             </div>
             {canManageVendors && (
               <button type="button" onClick={function () { setShowMergeModal(true) }}
@@ -1486,7 +1564,7 @@ function VendorLedger({ profile, onNavigateToExpenses, inAdmin }) {
         <div className="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-3">
           <div className="flex items-center gap-2">
             <div className="flex-1 min-w-0">
-              <SearchField value={search} onChange={function (v) { setSearch(v) }} placeholder="Search vendors..." />
+              <SearchField value={search} onChange={function (v) { setSearch(v) }} placeholder="Search vendors or balance..." />
             </div>
             {/* Merging vendors is a housekeeping job, not a filter, so it
                 ends the bar rather than sitting in the middle of it. */}
@@ -1591,9 +1669,35 @@ function VendorLedger({ profile, onNavigateToExpenses, inAdmin }) {
       var pageW = doc.internal.pageSize.getWidth()
       var pageH = doc.internal.pageSize.getHeight()
 
-      // Chronological, deleted excluded (matches on-screen balance math)
-      var chrono = entries.filter(function (e) { return !e.deleted_at }).slice().sort(function (a, b) {
-        return new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+      // Deleted excluded, same order `entries` already arrived in (the
+      // loadEntries query orders by entry_date, id -- the same order the
+      // on-screen running balance walks), not a re-sort by created_at --
+      // a backdated entry has a created_at that disagrees with its own
+      // entry_date, and re-sorting by the wrong one would print rows (and
+      // their running Balance) in a different order than the screen shows.
+      //
+      // When the on-screen Entries From/To filter is set, the statement is
+      // scoped to it too -- same field (entry_date) the filter itself uses --
+      // rather than always printing the vendor's whole history regardless of
+      // what's on screen. A row before the range still moves the opening
+      // balance forward (so Opening is the real balance the range actually
+      // started from, not the vendor's all-time opening); a row after the
+      // range is simply left off the end, same as the on-screen list. A row
+      // with no entry_date at all can't be placed in the range either way --
+      // same as the on-screen filter (visibleEntries below), which hides it
+      // whenever either bound is set -- so it's folded into Opening rather
+      // than shown with a date it doesn't have.
+      var allNonDeleted = entries.filter(function (e) { return !e.deleted_at })
+      var opening = selectedVendor._opening_paise || 0
+      var chrono = []
+      var rangeActive = !!(entryFrom || entryTo)
+      allNonDeleted.forEach(function (e) {
+        if (rangeActive && (!e.entry_date || (entryFrom && e.entry_date < entryFrom))) {
+          opening += (e.credit_paise || 0) - (e.debit_paise || 0)
+          return
+        }
+        if (entryTo && e.entry_date > entryTo) return
+        chrono.push(e)
       })
 
       var totalCr = 0, totalDb = 0
@@ -1601,12 +1705,11 @@ function VendorLedger({ profile, onNavigateToExpenses, inAdmin }) {
         totalCr += (e.credit_paise || 0)
         totalDb += (e.debit_paise || 0)
       })
-      var opening = selectedVendor._opening_paise || 0
       var closing = opening + totalCr - totalDb
       var oldest = chrono[0]
       var newest = chrono[chrono.length - 1]
-      var periodFrom = oldest && oldest.created_at ? oldest.created_at.split('T')[0] : ''
-      var periodTo   = newest && newest.created_at ? newest.created_at.split('T')[0] : ''
+      var periodFrom = entryFrom || (oldest && oldest.entry_date ? oldest.entry_date : (oldest && oldest.created_at ? oldest.created_at.split('T')[0] : ''))
+      var periodTo   = entryTo || (newest && newest.entry_date ? newest.entry_date : (newest && newest.created_at ? newest.created_at.split('T')[0] : ''))
 
       var vendorName = selectedVendor.vendor_name || 'Vendor #' + selectedVendor.vendor_id
       var mm = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']
@@ -1636,6 +1739,21 @@ function VendorLedger({ profile, onNavigateToExpenses, inAdmin }) {
         if (e.metadata && e.metadata.mode) chipParts.push(String(e.metadata.mode).toUpperCase())
         if (e.metadata && e.metadata.due_date) chipParts.push('Due ' + fmtD(e.metadata.due_date))
         if (chipParts.length) lines.push({ kind: 'chip', text: chipParts.join('   ·   ') })
+        // The source expense's own sub-type custom fields (Slip No, and
+        // whatever else that sub-type defines) -- resolved the same way
+        // WalletManager's wallet statement already resolves them, just
+        // wasn't carried into this print before.
+        if (e._breakdown && e._breakdown.subTypeFields && e._breakdown.subTypeFields.length > 0) {
+          var fieldBits = []
+          e._breakdown.subTypeFields.forEach(function (f) {
+            var val = (e._breakdown.expenseMeta || {})[f.key]
+            if (val == null || val === '') return
+            var display = val
+            if (f.type === 'lookup' && f.source) display = expLookupLabels[f.source + ':' + String(val)] || val
+            fieldBits.push((f.label || f.key) + ': ' + display)
+          })
+          if (fieldBits.length > 0) lines.push({ kind: 'chip', text: fieldBits.join('   ·   ') })
+        }
         // Per-allocation split for expense-linked rows — same breakdown the
         // on-screen entry shows (e._breakdown, built in loadEntries), so the
         // statement matches what opening the entry in the app shows.
@@ -1656,6 +1774,10 @@ function VendorLedger({ profile, onNavigateToExpenses, inAdmin }) {
           if ((e._breakdown.tax_paise || 0) > 0) {
             lines.push({ kind: 'foot', text: 'GST', amount: fmtN(e._breakdown.tax_paise) })
           }
+        }
+        // The function/event this bill is tagged against, if any.
+        if (e._breakdown && e._breakdown.eventName) {
+          lines.push({ kind: 'chip', text: 'Event: ' + e._breakdown.eventName })
         }
         return lines
       }
