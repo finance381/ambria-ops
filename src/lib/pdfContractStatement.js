@@ -207,8 +207,23 @@ async function drawOverviewBalancePage(doc, FONT, autoTable, d) {
   y = row(doc, FONT, y, 'Advance received — cash', fmt(d.advCashPaise))
   y = row(doc, FONT, y, 'Advance received — bank', fmt(d.advBankPaise))
   y += 1
-  y = row(doc, FONT, y, 'Pending — cash', fmt(Math.max(d.pendingCashPaise, 0)), { color: GREEN })
-  y = row(doc, FONT, y, 'Pending — bank', fmt(Math.max(d.pendingBankPaise, 0)), { color: GREEN, noRule: !(d.functionAddonsTotalPaise > 0) && d.surplusPaise <= 0 })
+  // Once a channel is actually settled there's nothing left to say about it
+  // -- "Pending — cash ₹0.00" when cash is genuinely done is just noise, so
+  // each line only shows when that channel really still owes something
+  // (independently -- a contract can be done on one channel and not the
+  // other).
+  var hasFuncAddonDue = d.functionAddonsTotalPaise > 0
+  var hasSurplus = d.surplusPaise > 0
+  var pendingCashShow = Math.max(d.pendingCashPaise, 0)
+  var pendingBankShow = Math.max(d.pendingBankPaise, 0)
+  var showCashRow = pendingCashShow > 0
+  var showBankRow = pendingBankShow > 0
+  if (showCashRow) {
+    y = row(doc, FONT, y, 'Pending — cash', fmt(pendingCashShow), { color: GREEN, noRule: !showBankRow && !hasFuncAddonDue && !hasSurplus })
+  }
+  if (showBankRow) {
+    y = row(doc, FONT, y, 'Pending — bank', fmt(pendingBankShow), { color: GREEN, noRule: !hasFuncAddonDue && !hasSurplus })
+  }
   // A Function Add-on has no collection flow of its own, shown as its own
   // line rather than folded into Pending — cash/bank above (both of those
   // settle against LMS's own agreed_cash/agreed_bank, a different thing this
