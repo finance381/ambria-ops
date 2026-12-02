@@ -53,9 +53,9 @@ function addFooter(doc, FONT, pageNum, totalPages) {
 }
 
 function sectionLabel(doc, FONT, y, text) {
-  doc.setFont(FONT, 'bold'); doc.setFontSize(8.5); doc.setTextColor(GRAY[0], GRAY[1], GRAY[2])
+  doc.setFont(FONT, 'bold'); doc.setFontSize(8); doc.setTextColor(GRAY[0], GRAY[1], GRAY[2])
   doc.text(text.toUpperCase(), MARGIN, y)
-  return y + 6
+  return y + 5
 }
 
 function row(doc, FONT, y, label, value, opts) {
@@ -80,17 +80,17 @@ function twoCol(doc, FONT, y, pairs) {
     var x0 = MARGIN + col * colW
     var x1 = x0 + colW - 4
     var yy = col === 0 ? leftY : rightY
-    doc.setFont(FONT, 'normal'); doc.setFontSize(8); doc.setTextColor(GRAY[0], GRAY[1], GRAY[2])
+    doc.setFont(FONT, 'normal'); doc.setFontSize(7.2); doc.setTextColor(GRAY[0], GRAY[1], GRAY[2])
     doc.text(p[0], x0, yy)
-    doc.setFont(FONT, 'bold'); doc.setFontSize(8); doc.setTextColor(DARK[0], DARK[1], DARK[2])
+    doc.setFont(FONT, 'bold'); doc.setFontSize(7.2); doc.setTextColor(DARK[0], DARK[1], DARK[2])
     var val = doc.splitTextToSize(p[1] == null ? '—' : String(p[1]), colW - 4)
     doc.text(val, x1, yy, { align: 'right' })
     doc.setDrawColor(238, 240, 243); doc.setLineWidth(0.15)
-    doc.line(x0, yy + 1.6, x0 + colW - 4, yy + 1.6)
-    var h = 6 * val.length
+    doc.line(x0, yy + 1.3, x0 + colW - 4, yy + 1.3)
+    var h = 5 * val.length
     if (col === 0) leftY += h; else rightY += h
   })
-  return Math.max(leftY, rightY) + 1.5
+  return Math.max(leftY, rightY) + 1.2
 }
 
 // ═══ PAGE 1 — Overview & Balance ═══
@@ -106,7 +106,7 @@ async function drawOverviewBalancePage(doc, FONT, autoTable, d) {
     ['Contract date', d.contractDate], ['Function date', d.functionDate],
   ])
 
-  y = sectionLabel(doc, FONT, y + 4, 'Venue')
+  y = sectionLabel(doc, FONT, y + 3, 'Venue')
   y = twoCol(doc, FONT, y, [
     ['Department', d.department], ['Session', d.session],
     ['Venue', d.venue], ['Venue type', d.venueType],
