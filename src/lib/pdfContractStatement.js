@@ -80,17 +80,17 @@ function twoCol(doc, FONT, y, pairs) {
     var x0 = MARGIN + col * colW
     var x1 = x0 + colW - 4
     var yy = col === 0 ? leftY : rightY
-    doc.setFont(FONT, 'normal'); doc.setFontSize(9.5); doc.setTextColor(GRAY[0], GRAY[1], GRAY[2])
+    doc.setFont(FONT, 'normal'); doc.setFontSize(8); doc.setTextColor(GRAY[0], GRAY[1], GRAY[2])
     doc.text(p[0], x0, yy)
-    doc.setFont(FONT, 'bold'); doc.setFontSize(9.5); doc.setTextColor(DARK[0], DARK[1], DARK[2])
+    doc.setFont(FONT, 'bold'); doc.setFontSize(8); doc.setTextColor(DARK[0], DARK[1], DARK[2])
     var val = doc.splitTextToSize(p[1] == null ? '—' : String(p[1]), colW - 4)
     doc.text(val, x1, yy, { align: 'right' })
     doc.setDrawColor(238, 240, 243); doc.setLineWidth(0.15)
-    doc.line(x0, yy + 2, x0 + colW - 4, yy + 2)
-    var h = 7.5 * val.length
+    doc.line(x0, yy + 1.6, x0 + colW - 4, yy + 1.6)
+    var h = 6 * val.length
     if (col === 0) leftY += h; else rightY += h
   })
-  return Math.max(leftY, rightY) + 2
+  return Math.max(leftY, rightY) + 1.5
 }
 
 // ═══ PAGE 1 — Overview & Balance ═══
