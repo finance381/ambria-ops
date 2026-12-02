@@ -34,16 +34,36 @@ var DEPT_BADGE = {
 // it can read 0/"settled" while real money is still pending). Cash is
 // revealed ×10 before summing with bank/tax (already true scale) -- the same
 // no-mixed-scale-sum rule the Balance box's own Surplus line follows.
-function reconciledDueDisplay(lb) {
+// functionAddonsTotalPaise (optional, true scale, default 0): a net-negative
+// Function Add-on total (a discount) is netted against pendingCash then
+// pendingBank, same as ContractList's own netFunctionAddonCredit; a
+// net-positive total (a surcharge) has no collection channel of its own, so
+// only a genuine cash surplus pays it down, any remainder still counts as
+// due -- same two mechanisms the detail view's Settled badge/Balance box
+// already apply, kept in sync here. Omitted (the add-on-card/linked-venue
+// mini-balance call sites), it behaves exactly as before.
+function reconciledDueDisplay(lb, functionAddonsTotalPaise) {
   if (!lb) return null
-  var pendingCash = Number(lb.pending_cash_paise || 0)
-  var pendingBank = Number(lb.pending_bank_paise || 0)
-  var pendingTax = Number(lb.pending_tax_paise || 0)
-  if (pendingCash === 0 && (pendingBank + pendingTax) === 0) return { settled: true }
-  var duePaise = Math.max(0, pendingCash) * 10 + pendingBank + pendingTax
-  if (duePaise > 0) return { settled: false, amountPaise: duePaise, label: 'due' }
-  var cashOver = Math.max(0, -pendingCash)
-  if (pendingBank === 0 && pendingTax === 0 && cashOver > 0) return { settled: false, amountPaise: cashOver * 10, label: 'adv' }
+  var addonNet = Number(functionAddonsTotalPaise || 0)
+  var pendingCashTrue = Number(lb.pending_cash_paise || 0) * 10
+  var pendingBankTrue = Number(lb.pending_bank_paise || 0) + Number(lb.pending_tax_paise || 0)
+  if (addonNet < 0) {
+    var credit = -addonNet
+    var creditToCash = Math.min(credit, Math.max(0, pendingCashTrue))
+    pendingCashTrue -= creditToCash
+    var remaining = credit - creditToCash
+    var creditToBank = Math.min(remaining, Math.max(0, pendingBankTrue))
+    pendingBankTrue -= creditToBank
+    var leftover = remaining - creditToBank
+    if (leftover > 0) pendingCashTrue -= leftover
+  }
+  var surplusAvailable = Math.max(0, -pendingCashTrue)
+  var addonOffset = addonNet > 0 ? Math.min(addonNet, surplusAvailable) : 0
+  var addonDue = addonNet > 0 ? addonNet - addonOffset : 0
+  var duePaise = Math.max(0, pendingCashTrue) + pendingBankTrue
+  if (duePaise + addonDue > 0) return { settled: false, amountPaise: duePaise + addonDue, label: 'due' }
+  var remainingSurplus = surplusAvailable - addonOffset
+  if (pendingBankTrue <= 0 && remainingSurplus > 0) return { settled: false, amountPaise: remainingSurplus, label: 'adv' }
   return { settled: true }
 }
 
@@ -770,19 +790,77 @@ function ContractList({ profile, deepLinkContractId }) {
       var next = {}
       results.forEach(function (b, i) { if (b) next[groupsToShow[i].rows[0].id] = b })
 
-      // fetchContractBalancesBatch is Ambria Ops' own money only (see its own
-      // comment) -- a contract collected straight through LMS instead showed
-      // "due" here while its own detail view (which does pull LMS) correctly
-      // said Settled. Fetching LMS for the whole visible page would be slow
-      // (one live edge-function call per contract), so it's only done for
-      // rows this batch itself says still have something due -- a contract
-      // already Settled can only stay Settled with MORE money counted in.
-      var dueGroups = groupsToShow.filter(function (g) {
-        var b = next[g.rows[0].id]
-        var d = b && reconciledDueDisplay(b)
-        return d && !d.settled
+      // Function Add-ons attach to one of this same contract_no+department
+      // pool's own event_ids (fetchContractBalancesBatch pools the exact
+      // same set server-side) -- without this, the list's own Balance
+      // column disagreed with the detail view's Settled badge the moment a
+      // Function Add-on (surcharge or discount) existed: confirmed live,
+      // contract #00713 showed "Rs.24,400 adv" here while its own detail
+      // view correctly read Settled, the advance having exactly paid down
+      // a Rs.24,400 Function Add-on due that this column never knew about.
+      // The pool must be re-fetched from events, not read off g.rows -- a
+      // session/date filter can legitimately hide one sibling function row
+      // of a multi-function contract from g.rows while fetchContractBalancesBatch
+      // still pools that sibling's money server-side, which would otherwise
+      // silently miss that sibling's own Function Add-ons too.
+      var nos = []
+      groupsToShow.forEach(function (g) {
+        var p = g.rows[0]
+        if (p.contract_no && nos.indexOf(p.contract_no) === -1) nos.push(p.contract_no)
       })
-      if (dueGroups.length === 0) { setListBalances(next); return }
+      var poolReady = nos.length === 0 ? Promise.resolve({ data: [] })
+        : supabase.from('events').select('id, contract_no, department').in('contract_no', nos).is('merged_into_id', null)
+      poolReady.then(function (poolRes) {
+        if (cancelled) return
+        var poolByKey = {}
+        ;(poolRes.data || []).forEach(function (e) {
+          var key = e.contract_no + '|' + e.department
+          if (!poolByKey[key]) poolByKey[key] = []
+          poolByKey[key].push(e.id)
+        })
+        var poolIdsByPrimary = {}
+        var addonPoolIds = []
+        groupsToShow.forEach(function (g) {
+          var p = g.rows[0]
+          var key = p.contract_no + '|' + p.department
+          var ids = (p.contract_no && poolByKey[key] && poolByKey[key].length > 0) ? poolByKey[key] : [p.id]
+          poolIdsByPrimary[p.id] = ids
+          ids.forEach(function (id) { if (addonPoolIds.indexOf(id) === -1) addonPoolIds.push(id) })
+        })
+        var addonsReady = addonPoolIds.length === 0 ? Promise.resolve({ data: [] })
+          : supabase.from('event_addons').select('event_id, amount_paise').in('event_id', addonPoolIds).is('deleted_at', null)
+        addonsReady.then(function (addonRes) {
+        if (cancelled) return
+        var addonTotalByEventId = {}
+        ;(addonRes.data || []).forEach(function (a) {
+          addonTotalByEventId[a.event_id] = (addonTotalByEventId[a.event_id] || 0) + Number(a.amount_paise || 0)
+        })
+        groupsToShow.forEach(function (g) {
+          var id = g.rows[0].id
+          if (!next[id]) return
+          var total = 0
+          ;(poolIdsByPrimary[id] || [id]).forEach(function (eid) { total += addonTotalByEventId[eid] || 0 })
+          next[id].functionAddonsTotalPaise = total
+        })
+
+        // fetchContractBalancesBatch is Ambria Ops' own money only (see its own
+        // comment) -- a contract collected straight through LMS instead showed
+        // "due" here while its own detail view (which does pull LMS) correctly
+        // said Settled. Fetching LMS for the whole visible page would be slow
+        // (one live edge-function call per contract), so it's only done for
+        // rows this batch itself says still have something due -- a contract
+        // already Settled can only stay Settled with MORE money counted in.
+        var dueGroups = groupsToShow.filter(function (g) {
+          var b = next[g.rows[0].id]
+          var d = b && reconciledDueDisplay(b, b.functionAddonsTotalPaise)
+          return d && !d.settled
+        })
+        if (dueGroups.length === 0) { setListBalances(next); return }
+        finishWithLms(dueGroups, next)
+        })
+      })
+    })
+    function finishWithLms(dueGroups, next) {
       Promise.all(dueGroups.map(function (g) {
         var p = g.rows[0]
         return fetchLmsCollected(p.contract_no, p.department).then(function (lms) { return { id: p.id, lms: lms } })
@@ -805,7 +883,7 @@ function ContractList({ profile, deepLinkContractId }) {
         })
         setListBalances(next)
       })
-    })
+    }
     return function () { cancelled = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [listBalanceIdsKey, isAdmin])
@@ -985,7 +1063,7 @@ function ContractList({ profile, deepLinkContractId }) {
             var c = rows[0]
             var multi = rows.length > 1
             var lb = listBalances[c.id]
-            var lbDisplay = isAdmin ? reconciledDueDisplay(lb) : null
+            var lbDisplay = isAdmin ? reconciledDueDisplay(lb, lb && lb.functionAddonsTotalPaise) : null
             var liveSettled = !!(lbDisplay && lbDisplay.settled)
             var lbDue = (lbDisplay && !lbDisplay.settled) ? lbDisplay : null
             var dates = rows.map(function (r) { return r.function_date || r.contract_date }).filter(Boolean).sort()
