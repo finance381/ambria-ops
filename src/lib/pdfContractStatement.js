@@ -133,8 +133,13 @@ async function drawOverviewBalancePage(doc, FONT, autoTable, d) {
 
   if (d.totalPlates != null) {
     y += 4
-    var stats = [['Total plates', d.totalPlates], ['Pax', d.pax], ['Extra', d.extra]]
-    var statW = (PAGE_RIGHT - MARGIN - 8) / 3
+    var stats = [
+      ['Total plates', d.totalPlates],
+      ['Extras', d.plateExtras || 0],
+      ['Returned', d.plateReturned || 0],
+      ['Actual used', d.plateActualUsed || 0],
+    ]
+    var statW = (PAGE_RIGHT - MARGIN - 12) / 4
     stats.forEach(function (s, i) {
       var x = MARGIN + i * (statW + 4)
       doc.setDrawColor(238, 240, 243); doc.setFillColor(248, 249, 251)
@@ -177,7 +182,7 @@ async function drawOverviewBalancePage(doc, FONT, autoTable, d) {
     y = sectionLabel(doc, FONT, y + 4, 'Function Add-ons')
     d.functionAddons.forEach(function (it) {
       var qtyRate = it.qty + ' × ' + fmt(it.ratePaise)
-      var label = it.name + ' (' + qtyRate + ')' + (it.eventLabel ? ' — ' + it.eventLabel : '') + (it.description ? ' · ' + it.description : '')
+      var label = it.name + ' (' + qtyRate + ')' + (it.eventLabel ? ' — ' + it.eventLabel : '') + (it.description ? ' · ' + it.description : '') + (it.addedDate ? ' · added ' + it.addedDate : '')
       y = row(doc, FONT, y, label, fmt(it.amountPaise), { tight: true })
     })
     y = row(doc, FONT, y, 'Total Function Add-ons', fmt(d.functionAddonsTotalPaise), { bold: true, noRule: true })
