@@ -1240,9 +1240,15 @@ function LeadLevel({ active }) {
   })
   var convB = buckets.list.map(function (b, i) { return leadsB[i] ? pct(wonB[i] || 0, leadsB[i]) : 0 })
   var visitRateB = buckets.list.map(function (b, i) { return realB[i] ? pct(visitB[i] || 0, realB[i]) : 0 })
+  // contracts signed, split by where their lead came from: a lead of this
+  // period, or an older one (incl. Decor, where LMS keeps no lead date)
+  var newLeadB = [], oldLeadB = []
   cList.forEach(function (c) {
     var i = bucketOf(buckets.list, f.basis === 'function' ? c.first_function_date : c.contract_date)
-    if (i >= 0) doneB[i] = (doneB[i] || 0) + 1
+    if (i < 0) return
+    doneB[i] = (doneB[i] || 0) + 1
+    if (inRange(c.lead_entry_date, f.from, f.to)) newLeadB[i] = (newLeadB[i] || 0) + 1
+    else oldLeadB[i] = (oldLeadB[i] || 0) + 1
   })
 
   // leads (a) vs contracts done (b) per name, e.g. per source or salesperson
@@ -1374,8 +1380,10 @@ function LeadLevel({ active }) {
           </div>
 
           <div className={G3}>
-            <Card className={W2} title={'Leads and contracts, ' + unit} sub={'Leads by ' + (f.basis === 'function' ? 'function date' : 'lead date') + ' · contracts by ' + (f.basis === 'function' ? 'function date' : 'contract date')}>
-              <LineChart area buckets={buckets.list} series={[{ name: 'Leads', color: S[0], values: leadsB }, { name: isFn ? 'Contracts booked' : 'Contracts signed', color: S[1], values: doneB }]} />
+            <Card className={W2} title={'Leads and contracts, ' + unit} sub={isFn ? 'Leads and contracts by function date' : 'Leads by enquiry date · contracts by signing date, split by when their lead came in'}>
+              <LineChart area buckets={buckets.list} series={isFn
+                ? [{ name: 'Leads', color: S[0], values: leadsB }, { name: 'Contracts booked', color: S[1], values: doneB }]
+                : [{ name: 'Leads', color: S[0], values: leadsB }, { name: "Contracts from this period's leads", color: S[2], values: newLeadB }, { name: 'Contracts from older leads', color: S[1], values: oldLeadB }]} />
             </Card>
             <Card title="Lead status" sub="Where every lead in this period stands">
               <Donut parts={statusParts} centerLabel="leads" />
