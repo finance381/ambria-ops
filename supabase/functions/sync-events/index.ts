@@ -156,6 +156,90 @@ function lmsDate(val: any): string | null {
   return null
 }
 
+// LMS keys a function by function type + date + session (see mapRow), so
+// editing any of the three in LMS (#00313: SAGAN Dinner -> LAGAN Lunch,
+// #00537: WEDDING Lunch -> Dinner) arrives as a brand-new lms_event_id while
+// the old one simply stops coming. The upsert then inserted a second row
+// and left the old one live: an extra function everywhere, with expenses,
+// challans, add-ons, Entered marks and manual rates stuck on the old row.
+//
+// Before the upsert, per contract seen this run: an existing live row LMS
+// no longer sends + an incoming function Ops doesn't have yet = the same
+// function, edited. Re-key the old row to the new id, so the upsert updates
+// it in place -- its events.id (and everything linked to it) is kept.
+// Pairs only when they clearly match (2 of type/date/session the same, or
+// a lone old + lone new sharing at least one). Anything else is left to the
+// existing stale flow (Sync Issues) -- a row merely missing from LMS's
+// list is never touched here, since that alone pairs with nothing.
+async function rekeyEditedFunctions(supa: any, depName: string, rows: any[]): Promise<number> {
+  var sig = function (r: any) {
+    var key = String(r.lms_event_id || "")
+    var rest = key.slice(key.indexOf("_", depName.length + 1) + 1)   // "<code>-<date>-<session>"
+    return { code: rest.split("-")[0] || "", date: lmsDate(r.function_date) || "", session: String(r.session || "").trim() }
+  }
+  var incoming: Record<string, any[]> = {}
+  rows.forEach(function (r: any) {
+    if (!r.contract_no || !r.function_date) return
+    ;(incoming[r.contract_no] = incoming[r.contract_no] || []).push(r)
+  })
+  var contractNos = Object.keys(incoming)
+  var incomingIds = new Set(rows.map(function (r: any) { return r.lms_event_id }))
+  var existing: any[] = []
+  for (var i = 0; i < contractNos.length; i += 200) {
+    var q = await supa.from("events")
+      .select("id, lms_event_id, contract_no, function_date, session")
+      .eq("department", depName).in("contract_no", contractNos.slice(i, i + 200))
+      .is("lms_cancelled_at", null).is("merged_into_id", null)
+      .like("lms_event_id", depName + "_%")
+    if (q.error) throw new Error("read: " + q.error.message)
+    existing = existing.concat(q.data || [])
+  }
+  var existingIds = new Set(existing.map(function (r: any) { return r.lms_event_id }))
+  var byContract: Record<string, any[]> = {}
+  existing.forEach(function (r: any) { (byContract[r.contract_no] = byContract[r.contract_no] || []).push(r) })
+
+  var moved = 0
+  for (var c = 0; c < contractNos.length; c++) {
+    var no = contractNos[c]
+    var olds = (byContract[no] || []).filter(function (r: any) { return !incomingIds.has(r.lms_event_id) && r.function_date })
+    var news = incoming[no].filter(function (r: any) { return !existingIds.has(r.lms_event_id) })
+    if (!olds.length || !news.length) continue
+    var pairs: any[] = []
+    olds.forEach(function (o: any) {
+      var so = sig(o)
+      news.forEach(function (n: any) {
+        var sn = sig(n)
+        var score = (so.code === sn.code ? 1 : 0) + (so.date === sn.date ? 1 : 0) + (so.session === sn.session ? 1 : 0)
+        pairs.push({ o: o, n: n, score: score })
+      })
+    })
+    var lone = olds.length === 1 && news.length === 1
+    pairs = pairs.filter(function (p: any) { return p.score >= 2 || (lone && p.score >= 1) })
+      .sort(function (a: any, b: any) { return b.score - a.score })
+    var usedO = new Set(), usedN = new Set()
+    for (var k = 0; k < pairs.length; k++) {
+      var p = pairs[k]
+      if (usedO.has(p.o.id) || usedN.has(p.n.lms_event_id)) continue
+      usedO.add(p.o.id); usedN.add(p.n.lms_event_id)
+      // LMS has no stable function id, so a function deleted + another
+      // added on the same contract looks just like an edit. When the
+      // function TYPE changed (SAGAN -> LAGAN) the Entered mark is cleared,
+      // so accounts re-check it in Tally rather than it riding along onto
+      // what may be a different function. Only a date / session change
+      // (same function) keeps it.
+      var typeChanged = sig(p.o).code !== sig(p.n).code
+      var patch: any = { lms_event_id: p.n.lms_event_id, lms_stale_exempt: false }
+      if (typeChanged) { patch.tally_entered_by = null; patch.tally_entered_at = null }
+      var up = await supa.from("events").update(patch)
+        .eq("id", p.o.id).eq("lms_event_id", p.o.lms_event_id)
+      if (up.error) { console.log(depName + " rekey " + p.o.lms_event_id + ": " + up.error.message); continue }
+      console.log(depName + ": function edited in LMS, row " + p.o.id + " " + p.o.lms_event_id + " -> " + p.n.lms_event_id + (typeChanged ? " (function type changed: Entered mark cleared)" : ""))
+      moved++
+    }
+  }
+  return moved
+}
+
 function safePaise(val: any): number {
   const n = Number(val)
   return isNaN(n) ? 0 : Math.round(n * 100)
@@ -595,6 +679,16 @@ serve(async (req) => {
       result.fetched = uniqueRows.length
 
       console.log(dep.name + ": " + allRows.length + " raw, " + uniqueRows.length + " unique (" + page + " pages)")
+
+      // only on a clean, complete fetch -- see rekeyEditedFunctions
+      if (result.errors.length === 0) {
+        try {
+          var rekeyed = await rekeyEditedFunctions(supabase, dep.name, uniqueRows)
+          if (rekeyed) console.log(dep.name + ": " + rekeyed + " edited functions updated in place")
+        } catch (rekeyErr) {
+          console.log(dep.name + " rekey skipped: " + ((rekeyErr as Error).message || String(rekeyErr)))
+        }
+      }
 
       // Batch upsert — a pre-upsert existence check per chunk is what lets us
       // tell a genuinely new contract apart from an update to one we already
