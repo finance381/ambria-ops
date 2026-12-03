@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo } from 'react'
 import { supabase } from '../../lib/supabase'
 import { fetchPickableDepartments } from '../../lib/departments'
 import { Badge } from '../../components/ui/Badge'
-import { formatDate, formatPaise, titleCase } from '../../lib/format'
+import { formatDate, formatDateTime, formatPaise, titleCase } from '../../lib/format'
 import Modal from '../../components/ui/Modal'
 import EventLedger from '../expenses/EventLedger'
 import { hasPerm } from '../../lib/permissions'
@@ -12,6 +12,7 @@ import SubscriberCard from '../../components/ui/SubscriberCard'
 import Icon from '../../components/ui/Icon'
 import { appConfirm } from '../../components/ui/AppDialog'
 import EventDatePicker from '../../components/ui/EventDatePicker'
+import VoiceInput from '../../components/ui/VoiceInput'
 import GroupPnL from './GroupPnL'
 
 var lastSyncTime = 0
@@ -952,6 +953,14 @@ function Events({ profile }) {
                     </button>
                   )}
                 </div>
+                {functionAddons.length > 0 && (
+                  <div className="flex items-center justify-between text-xs font-bold text-indigo-700 border-b border-indigo-100 pb-1.5">
+                    <span>Total</span>
+                    <span data-notranslate>
+                      {formatPaise(functionAddons.reduce(function (s, a) { return s + (a.amount_paise || 0) }, 0))}
+                    </span>
+                  </div>
+                )}
                 {functionAddons.length === 0 ? (
                   <p className="text-xs text-gray-400">None added yet.</p>
                 ) : (
@@ -965,6 +974,7 @@ function Events({ profile }) {
                               {a.qty} × {formatPaise(a.rate_paise)} = {formatPaise(a.amount_paise)}
                             </p>
                             {a.description && <p className="text-[11px] text-gray-400 mt-0.5">{a.description}</p>}
+                            {a.created_at && <p className="text-[10px] text-gray-400 mt-0.5">Added {formatDateTime(a.created_at)}</p>}
                           </div>
                           {canAddFunctionAddon && (
                             <div className="flex items-center gap-1 shrink-0">
@@ -1157,10 +1167,9 @@ function Events({ profile }) {
           <p className="text-[11px] text-gray-400">Enter qty + rate to auto-fill amount, or qty + amount to auto-fill rate.</p>
           <div>
             <label className="block text-xs font-medium text-gray-600 mb-1">Description <span className="text-red-500">*</span></label>
-            <textarea value={addonDesc} onChange={function (e) { setAddonDesc(e.target.value) }} rows={2}
+            <VoiceInput as="textarea" value={addonDesc} onChange={function (e) { setAddonDesc(e.target.value) }} rows={2}
               placeholder="e.g. as per tally" required
-              className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm resize-none focus:outline-none focus:ring-2 focus:ring-indigo-500"
-              style={{ fontSize: '16px' }} />
+              className="px-3 py-2 border border-gray-300 rounded-lg text-sm resize-none focus:outline-none focus:ring-2 focus:ring-indigo-500" />
           </div>
 
           {!editingAddon && (

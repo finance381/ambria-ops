@@ -1425,10 +1425,35 @@ function ContractList({ profile, deepLinkContractId }) {
               // above about a print being authoritative). Face value, no
               // masking convention -- these aren't LMS data.
               var functionAddonsRes = await supabase.from('event_addons')
-                .select('name, qty, rate_paise, amount_paise, description, event_id, events(event_name)')
+                .select('name, qty, rate_paise, amount_paise, description, event_id, created_at, events(event_name)')
                 .in('event_id', poolIds).is('deleted_at', null).order('created_at')
               var functionAddonsRows = functionAddonsRes.data || []
               var functionAddonsTotalPaise = functionAddonsRows.reduce(function (s, a) { return s + Number(a.amount_paise || 0) }, 0)
+
+              // Extra Plate activity across the same pool of function rows
+              // the add-ons/collections above already use (siblings + any
+              // linked Venue) -- same issued/charged/returned/waste shape
+              // Events.jsx's own on-screen "Extra Plates" card computes,
+              // folded here into the print's simpler 4-box summary (Total
+              // plates / Extras / Returned / Actual used) instead of that
+              // card's full 5-metric breakdown.
+              var extraPlateRes = await Promise.all([
+                supabase.from('extra_plate_issues').select('plates_count, status').in('event_id', poolIds),
+                supabase.from('extra_plate_collections').select('extras_charged, plates_returned, status').in('event_id', poolIds),
+              ])
+              var epIssuedActive = (extraPlateRes[0].data || []).reduce(function (s, r) {
+                return r.status === 'active' ? s + Number(r.plates_count || 0) : s
+              }, 0)
+              var epReturnedActive = 0, epWasteActive = 0
+              ;(extraPlateRes[1].data || []).forEach(function (r) {
+                if (r.status !== 'active' && r.status != null && r.status !== '') return
+                var charged = Number(r.extras_charged || 0)
+                var returned = Number(r.plates_returned || 0)
+                if (charged === 0) epWasteActive += returned
+                else epReturnedActive += returned
+              })
+              var plateReturnedTotal = epReturnedActive + epWasteActive
+              var plateActualUsed = epIssuedActive - plateReturnedTotal
 
               function addonPkgTax(dept) {
                 var list = (selectedAddons && selectedAddons[dept]) || []
@@ -1553,9 +1578,14 @@ function ContractList({ profile, deepLinkContractId }) {
 
               // LMS's own itemized Addons list on this Venue contract (e.g.
               // "L.L. ₹25,000") -- the same addons_json the on-screen detail
-              // list already shows, not yet carried into the print.
+              // list already shows. This is a residual (total_amt minus
+              // venue_menu/venue_rental/decor/entertainment -- see sync-events'
+              // addonsTotalP), every term of which carries LMS's own ÷2 entry
+              // habit (same as menu_rate_paise/venue_rental_paise/etc. above),
+              // so the residual itself is at that same half scale -- doubled
+              // here same as those, for the print's real-scale-only promise.
               var addonItemsList = Array.isArray(selected.addons_json) ? selected.addons_json : []
-              var addonItems = addonItemsList.map(function (it) { return { label: it.label, amountPaise: Number(it.amount_paise) || 0 } })
+              var addonItems = addonItemsList.map(function (it) { return { label: it.label, amountPaise: (Number(it.amount_paise) || 0) * 2 } })
               var addonItemsTotalPaise = addonItems.reduce(function (s, it) { return s + it.amountPaise }, 0)
 
               var addonContracts = []
@@ -1774,8 +1804,9 @@ function ContractList({ profile, deepLinkContractId }) {
                 location: selected.location || '—',
                 address: selected.address || '—',
                 totalPlates: (selected.department === 'Venue' || selected.department === 'Catering') ? mergedTotalPlates : null,
-                pax: mergedPax,
-                extra: mergedComplementary,
+                plateExtras: epIssuedActive,
+                plateReturned: plateReturnedTotal,
+                plateActualUsed: plateActualUsed,
                 functions: functions,
                 packageBreakdown: packageBreakdown,
                 addonItems: addonItems,
@@ -1788,6 +1819,7 @@ function ContractList({ profile, deepLinkContractId }) {
                     amountPaise: a.amount_paise,
                     description: a.description,
                     eventLabel: a.events && a.events.event_name ? a.events.event_name : null,
+                    addedDate: a.created_at ? formatDate(a.created_at) : null,
                   }
                 }),
                 functionAddonsTotalPaise: functionAddonsTotalPaise,

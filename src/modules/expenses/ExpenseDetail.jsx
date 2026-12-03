@@ -381,32 +381,11 @@ function ExpenseDetail({ exp, profile, isAdmin, isDeptApprover, inAdmin, onBack,
   async function acknowledge() {
     if (saving) return
     setSaving(true)
-    var { data: rows, error } = await supabase.from('expenses').update({
-      status: 'acknowledged',
-      acknowledged_by: profile.id,
-      acknowledged_at: new Date().toISOString(),
-    }).eq('id', exp.id).eq('status', exp.status).is('deleted_at', null).select('id')
-    // the status check makes the wallet step below match what is really in the
-    // DB: a second Accept (another reviewer, another tab) changes no row and
-    // stops here instead of re-debiting the wallet again
-    if (error) { alert('Acknowledge failed: ' + error.message); setSaving(false); return }
-    if (!rows || rows.length === 0) { alert('This expense was already changed (by someone else, or in another tab) — nothing was done. The screen will refresh.'); setSaving(false); onUpdated(); return }
-    // If acknowledging a flagged expense, re-debit wallet (was refunded on flag) --
-    // only the amount that was actually refunded, not the full gross amount, so a
-    // credit-split expense doesn't get double what was ever really debited.
-    if (exp.status === 'flagged') {
-      var { error: wErr } = await supabase.rpc('wallet_admin_debit', {
-        p_user_id: exp.user_id,
-        p_amount_paise: walletExposure(exp),
-        p_description: 'Accepted: expense #' + exp.id + ' after flag',
-        p_ref_type: 'expense',
-        p_ref_id: String(exp.id),
-      })
-      if (wErr) {
-        alert('Expense acknowledged, but the wallet re-debit failed: ' + wErr.message + ' — balance may be out of sync. Flag for admin correction.')
-        setSaving(false); onUpdated(); return
-      }
-    }
+    // One atomic call (status change + any re-debit, if accepting after a
+    // flag) -- a failed re-debit now rolls back the status change too,
+    // instead of leaving it acknowledged with no matching wallet movement.
+    var { error } = await supabase.rpc('fn_acknowledge_expense', { p_expense_id: exp.id })
+    if (error) { alert('Acknowledge failed: ' + error.message); setSaving(false); onUpdated(); return }
     try { await logActivity('EXPENSE_ACKNOWLEDGE', (exp.description || 'Expense') + ' | ' + formatPoints(exp.amount_paise)) } catch (_) {}
     setSaving(false)
     onUpdated()
@@ -416,31 +395,8 @@ function ExpenseDetail({ exp, profile, isAdmin, isDeptApprover, inAdmin, onBack,
     if (!rejectReason.trim()) return
     if (saving) return
     setSaving(true)
-    var { data: rows, error } = await supabase.from('expenses').update({
-      status: 'flagged',
-      flag_reason: rejectReason.trim(),
-      reviewed_by: profile.id,
-      reviewed_at: new Date().toISOString(),
-    }).eq('id', exp.id).eq('status', exp.status).is('deleted_at', null).select('id')
-    // a second Send back (or one after the expense was deleted) changes no row
-    // and stops here, before the wallet is refunded a second time
-    if (error) { alert('Flag failed: ' + error.message); setSaving(false); return }
-    if (!rows || rows.length === 0) { alert('This expense was already changed (by someone else, or in another tab) — nothing was done. The screen will refresh.'); setSaving(false); onUpdated(); return }
-    if (exp.status === 'recorded') {
-      // walletExposure(exp), not the full amount_paise -- for a credit-split
-      // expense only the cash portion was ever actually debited.
-      var { error: wErr } = await supabase.rpc('wallet_admin_credit', {
-        p_user_id: exp.user_id,
-        p_amount_paise: walletExposure(exp),
-        p_description: 'Refund: flagged expense #' + exp.id,
-        p_ref_type: 'expense_refund',
-        p_ref_id: String(exp.id),
-      })
-      if (wErr) {
-        alert('Expense flagged, but the wallet refund failed: ' + wErr.message + ' — balance may be out of sync. Flag for admin correction.')
-        setSaving(false); onUpdated(); return
-      }
-    }
+    var { error } = await supabase.rpc('fn_flag_expense', { p_expense_id: exp.id, p_reason: rejectReason.trim() })
+    if (error) { alert('Flag failed: ' + error.message); setSaving(false); onUpdated(); return }
     try { await logActivity('EXPENSE_FLAG', (exp.description || 'Expense') + ' | Refund ' + formatPoints(walletExposure(exp)) + ' | ' + rejectReason.trim()) } catch (_) {}
     setSaving(false)
     onUpdated()
@@ -451,58 +407,13 @@ function ExpenseDetail({ exp, profile, isAdmin, isDeptApprover, inAdmin, onBack,
     if (saving) return
     setSaving(true)
     var deductionPaise = Math.round(Number(deductionAmount) * 100)
-    var { data: rows, error } = await supabase.from('expenses').update({
-      status: 'deducted',
-      flag_reason: rejectReason.trim(),
-      deduction_type: deductionType.trim() || null,
-      penalty_paise: deductionPaise,
-      penalized_by: profile.id,
-      penalized_at: new Date().toISOString(),
-    }).eq('id', exp.id).eq('status', exp.status).is('deleted_at', null).select('id')
-    if (error) { alert('Deduction failed: ' + error.message); setSaving(false); return }
-    if (!rows || rows.length === 0) { alert('This expense was already changed (by someone else, or in another tab) — nothing was done. The screen will refresh.'); setSaving(false); onUpdated(); return }
-    if (exp.status === 'flagged') {
-      // Send back already gave the whole amount back, so crediting the
-      // deduction again paid it twice. Here only the allowed part (amount
-      // minus deduction) is taken out again, which ends at the same balance
-      // as deducting a recorded expense.
-      var keepPaise = walletExposure(exp) - deductionPaise
-      if (keepPaise > 0) {
-        var { error: dErr } = await supabase.rpc('wallet_admin_debit', {
-          p_user_id: exp.user_id,
-          p_amount_paise: keepPaise,
-          p_description: 'Accepted with deduction: expense #' + exp.id + ' — ' + rejectReason.trim(),
-          p_ref_type: 'expense',
-          p_ref_id: String(exp.id),
-        })
-        if (dErr) {
-          alert('Deduction recorded, but the wallet debit failed: ' + dErr.message + ' — balance may be out of sync. Flag for admin correction.')
-          setSaving(false); onUpdated(); return
-        }
-      }
-      try { await logActivity('EXPENSE_DEDUCT', (exp.description || 'Expense') + ' | Deduction ' + formatPoints(deductionPaise) + ' | ' + rejectReason.trim()) } catch (_) {}
-      setSaving(false)
-      onUpdated()
-      return
-    }
-    // Used to also post a salary ledger debit via trg_expense_deduction_to_
-    // salary_ledger (dropped in migration 00123) — the deduction now only
-    // ever moves money in the wallet, the same way a full "flag" already
-    // refunds the whole amount in flag() above. Only part of what they
-    // spent is being disallowed, so only that part comes back. deductionPaise
-    // is a distinct admin-entered amount (not amount_paise), so it's already
-    // correct for a credit-split expense the same way flag()/acknowledge() now are.
-    var { error: wErr } = await supabase.rpc('wallet_admin_credit', {
-      p_user_id: exp.user_id,
-      p_amount_paise: deductionPaise,
-      p_description: 'Deduction credited back: expense #' + exp.id + ' — ' + rejectReason.trim(),
-      p_ref_type: 'expense_refund',
-      p_ref_id: String(exp.id),
+    var { error } = await supabase.rpc('fn_deduct_expense', {
+      p_expense_id: exp.id,
+      p_reason: rejectReason.trim(),
+      p_deduction_type: deductionType.trim() || null,
+      p_deduction_paise: deductionPaise,
     })
-    if (wErr) {
-      alert('Deduction recorded, but the wallet credit failed: ' + wErr.message + ' — balance may be out of sync. Flag for admin correction.')
-      setSaving(false); onUpdated(); return
-    }
+    if (error) { alert('Deduction failed: ' + error.message); setSaving(false); onUpdated(); return }
     try { await logActivity('EXPENSE_DEDUCT', (exp.description || 'Expense') + ' | Deduction ' + formatPoints(deductionPaise) + ' | ' + rejectReason.trim()) } catch (_) {}
     setSaving(false)
     onUpdated()
@@ -512,27 +423,8 @@ function ExpenseDetail({ exp, profile, isAdmin, isDeptApprover, inAdmin, onBack,
     if (saving) return
     if (!(await appConfirm('Resubmit this expense for review? ' + formatPoints(walletExposure(exp)) + ' will be deducted from your wallet again.'))) return
     setSaving(true)
-    var { data: rows, error } = await supabase.from('expenses').update({
-      status: 'recorded',
-      flag_reason: null,
-      reviewed_by: null,
-      reviewed_at: null,
-    }).eq('id', exp.id).eq('status', 'flagged').select('id')
-    // only a flagged expense flips, so a second resubmit (double tap, another
-    // tab) changes no row and stops here, before the wallet is debited again
-    if (error) { alert('Resubmit failed: ' + error.message); setSaving(false); return }
-    if (!rows || rows.length === 0) { alert('Resubmit not done — it is already resubmitted, or you are not permitted to resubmit it right now.'); setSaving(false); onUpdated(); return }
-    // walletExposure(exp), not the full amount_paise -- same reasoning as flag()/acknowledge().
-    var { error: wErr } = await supabase.rpc('wallet_self_debit', {
-      p_amount_paise: walletExposure(exp),
-      p_description: 'Resubmit: expense #' + exp.id,
-      p_ref_type: 'expense',
-      p_ref_id: String(exp.id),
-    })
-    if (wErr) {
-      alert('Expense resubmitted, but the wallet debit failed: ' + wErr.message + ' — balance may be out of sync. Flag for admin correction.')
-      setSaving(false); onUpdated(); return
-    }
+    var { error } = await supabase.rpc('fn_resubmit_expense', { p_expense_id: exp.id })
+    if (error) { alert('Resubmit failed: ' + error.message); setSaving(false); onUpdated(); return }
     try { await logActivity('EXPENSE_RESUBMIT', (exp.description || 'Expense') + ' | ' + formatPoints(walletExposure(exp))) } catch (_) {}
     onUpdated()
     setSaving(false)
