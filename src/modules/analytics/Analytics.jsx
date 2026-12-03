@@ -1368,7 +1368,6 @@ function LeadLevel({ active }) {
               <>
                 <Tile icon="checkCircle" label="Converted" value={num(won)} sub="leads that became a contract" accent={S[5]} tone="text-emerald-700" delta={{ cur: won, prev: prev.won }} spark={wonB} />
                 <Tile icon="percent" label="Lead → conversion" value={total ? pct(won, total) + '%' : '—'} sub={num(won) + ' of ' + num(total) + ' leads'} accent={S[1]} delta={{ cur: pct(won, total), prev: prev.conv, kind: 'pts' }} spark={convB} />
-                <Tile icon="fileText" label="Contracts signed" value={num(done)} sub="in this period, from any lead" accent={S[5]} delta={{ cur: done, prev: prev.done }} spark={doneB} />
               </>
             )}
             <Tile icon="clock" label="Follow-ups today" value={num(dueToday)} sub={num(overdue) + ' overdue'} accent={S[3]} tone={overdue > 0 ? 'text-red-600' : null} />
