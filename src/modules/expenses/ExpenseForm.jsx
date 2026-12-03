@@ -2295,8 +2295,50 @@ function ExpenseForm({ profile, walletBalance, editExp, onDone, inAdmin, onCance
             item_receipt_status: e.isItemPurchase ? 'pending' : null,
           }
 
-          var { data: exp, error: insErr } = await supabase.from('expenses').insert(payload).select('id').single()
-          if (insErr || !exp) { console.error('EXPENSE_INSERT_FAIL', insErr, payload); throw new Error('Expense insert failed: ' + (insErr && insErr.message || 'no row returned')) }
+          // entryExpType/entryDeptId/entryDeptName were already resolved (and validated)
+          // above -- used as the fallback for a split row with no department and for
+          // the whole-remainder auto-default row, same as before.
+          var allocRowsForRpc = e.allocations
+            .filter(function (a) { return a.venueId || a.departmentId || a.eventId })
+            .map(function (a) {
+              // Fallback allocation type to entry's top-level if user left it blank
+              var aTypeId = a.expenseTypeId ? Number(a.expenseTypeId) : (e.expenseTypeId ? Number(e.expenseTypeId) : null)
+              var aSubTypeId = a.expenseSubTypeId ? Number(a.expenseSubTypeId) : (e.expenseSubTypeId ? Number(e.expenseSubTypeId) : null)
+              // A split row can set just a venue with no department (the filter above lets
+              // it through on venueId alone) -- department is NOT NULL, so that used to
+              // insert a bare null and fail this exact constraint. Falls back to the
+              // entry's own department rather than leaving it unset.
+              var aDeptId = a.departmentId ? Number(a.departmentId) : entryDeptId
+              var aDeptName = a.departmentId
+                ? ((departments.find(function (d) { return String(d.id) === a.departmentId }) || {}).name || null)
+                : entryDeptName
+              return {
+                department: aDeptName,
+                department_id: aDeptId,
+                venue_id: a.venueId ? Number(a.venueId) : null,
+                expense_type_id: aTypeId,
+                expense_sub_type_id: aSubTypeId,
+                amount_paise: a.amountRupees ? Math.round(Number(a.amountRupees) * 100) : 0,
+                remarks: (a.remarks || '').trim() || null,
+                // Period mode's per-row function pick (null in every other mode --
+                // see fn_event_group_balance, which falls back to the whole
+                // expense's own event_id when no allocation carries its own).
+                event_id: a.eventId ? Number(a.eventId) : null,
+              }
+            })
+
+          // One atomic call for the expense row + its allocations (including the
+          // auto-default remainder, computed server-side now) + the wallet debit --
+          // any failure anywhere in it rolls back the whole thing, so there's no way
+          // for this to leave a "recorded" expense with no allocation or wallet debit
+          // behind it the way #2785/#4401/#6190 and others did when these were three
+          // separate round trips.
+          var { data: newExpId, error: rpcErr } = await supabase.rpc('fn_submit_expense', {
+            p_expense: payload,
+            p_allocations: allocRowsForRpc,
+          })
+          if (rpcErr || newExpId == null) { console.error('EXPENSE_SUBMIT_RPC_FAIL', rpcErr, payload); throw new Error('Expense submit failed: ' + (rpcErr && rpcErr.message || 'no id returned')) }
+          var exp = { id: newExpId }
 
           if (e.receiptFiles && e.receiptFiles.length > 0) {
             var uploadedPaths = []
@@ -2320,13 +2362,13 @@ function ExpenseForm({ profile, walletBalance, editExp, onDone, inAdmin, onCance
               if (updErr) uploadErrors.push('Save paths failed: ' + updErr.message)
             }
             if (uploadErrors.length > 0) {
-              // The expense row is already committed at this point — don't abort the whole
-              // submission here. Doing so used to leave this entry's data sitting untouched
-              // in state, which the draft autosave effect then silently re-persisted as an
-              // "unsaved draft" (since it only skips saving while `saving` is true), inviting
-              // a genuine duplicate expense on the next Restore + Submit. Keep going instead —
-              // allocations/wallet debit still need to run for this real expense — and surface
-              // the caveat in the end-of-batch summary.
+              // The expense (with its allocations and wallet debit) is already fully
+              // committed at this point — don't abort the whole submission here. Doing so
+              // used to leave this entry's data sitting untouched in state, which the draft
+              // autosave effect then silently re-persisted as an "unsaved draft" (since it
+              // only skips saving while `saving` is true), inviting a genuine duplicate
+              // expense on the next Restore + Submit. Keep going instead and surface the
+              // caveat in the end-of-batch summary.
               entryWarnings.push('#' + (i + 1) + ' (exp #' + exp.id + '): ' + uploadErrors.join('; '))
             }
           }
@@ -2345,91 +2387,8 @@ function ExpenseForm({ profile, walletBalance, editExp, onDone, inAdmin, onCance
             }
           }
 
-          // entryExpType/entryDeptId/entryDeptName were already resolved (and validated)
-          // before the expense row was inserted, above.
-          var allocRows = e.allocations
-            .filter(function (a) { return a.venueId || a.departmentId || a.eventId })
-            .map(function (a) {
-              // Fallback allocation type to entry's top-level if user left it blank
-              var aTypeId = a.expenseTypeId ? Number(a.expenseTypeId) : (e.expenseTypeId ? Number(e.expenseTypeId) : null)
-              var aSubTypeId = a.expenseSubTypeId ? Number(a.expenseSubTypeId) : (e.expenseSubTypeId ? Number(e.expenseSubTypeId) : null)
-              // A split row can set just a venue with no department (the filter above lets
-              // it through on venueId alone) -- department is NOT NULL, so that used to
-              // insert a bare null and fail this exact constraint. Falls back to the
-              // entry's own department rather than leaving it unset.
-              var aDeptId = a.departmentId ? Number(a.departmentId) : entryDeptId
-              var aDeptName = a.departmentId
-                ? ((departments.find(function (d) { return String(d.id) === a.departmentId }) || {}).name || null)
-                : entryDeptName
-              return {
-                expense_id: exp.id,
-                department: aDeptName,
-                department_id: aDeptId,
-                venue_id: a.venueId ? Number(a.venueId) : null,
-                expense_type_id: aTypeId,
-                expense_sub_type_id: aSubTypeId,
-                amount_paise: a.amountRupees ? Math.round(Number(a.amountRupees) * 100) : 0,
-                remarks: (a.remarks || '').trim() || null,
-                // Period mode's per-row function pick (null in every other mode --
-                // see fn_event_group_balance, which falls back to the whole
-                // expense's own event_id when no allocation carries its own).
-                event_id: a.eventId ? Number(a.eventId) : null,
-                // expense_allocations.source is NOT NULL (allocation | auto_default). Omitting
-                // it here works fine when every row in the batch omits it (the column default
-                // applies), but as soon as the auto-default remainder row below is also present
-                // — which sets source explicitly — PostgREST sends a literal NULL for every row
-                // missing the key instead of deferring to the column default, and the whole
-                // multi-row insert fails the NOT NULL constraint (losing every row in the batch,
-                // not just the unlabeled ones).
-                source: 'allocation',
-              }
-            })
-          // Auto-create a default allocation from the entry-level type for whatever portion of
-          // the total wasn't explicitly allocated, so the whole amount appears in the ledgers
-          // (previously only ran when allocations were empty, silently dropping the remainder
-          // whenever a partial allocation was entered).
-          var allocSum = allocRows.reduce(function (s, a) { return s + (a.amount_paise || 0) }, 0)
-          var remainderPaise = paise - allocSum
-          if (remainderPaise > 0) {
-            allocRows.push({
-              expense_id: exp.id,
-              department: entryDeptName,
-              department_id: entryDeptId,
-              venue_id: null,
-              expense_type_id: e.expenseTypeId ? Number(e.expenseTypeId) : null,
-              expense_sub_type_id: e.expenseSubTypeId ? Number(e.expenseSubTypeId) : null,
-              amount_paise: remainderPaise,
-              remarks: null,
-              source: 'auto_default',
-            })
-          }
-          if (allocRows.length > 0) {
-            var { error: aErrIns } = await supabase.from('expense_allocations').insert(allocRows)
-            if (aErrIns) {
-              console.error('ALLOC_INSERT_FAIL', aErrIns, allocRows)
-              // Dumped into the error itself (not just the console) so the existing
-              // Copy-error button on a failed submission captures enough to diagnose
-              // without needing access to the device's own devtools.
-              var allocDump = allocRows.map(function (r) { return 'dept=' + r.department + '/' + r.department_id + ' venue=' + r.venue_id + ' src=' + r.source }).join('; ')
-              throw new Error('Allocations failed: ' + aErrIns.message + ' [' + allocDump + ']')
-            }
-          }
-
-          // Wallet only debits the immediate cash portion the user set as "Cash from Wallet".
-          // Credit portion (base + tax owed to vendor) leaves the wallet later via pay_vendor.
-          // All-cash mode falls back to gross so tax also debits now (no credit obligation).
-          var walletDebitPaise = _split.creditPaise > 0
-            ? _split.cashPaise
-            : paise
-          if (walletDebitPaise > 0) {
-            var { error: wErr } = await supabase.rpc('wallet_self_debit', {
-              p_amount_paise: walletDebitPaise,
-              p_description: 'Expense: ' + e.description.trim().slice(0, 50),
-              p_ref_type: 'expense',
-              p_ref_id: String(exp.id),
-            })
-            if (wErr) { console.error('WALLET_DEBIT_FAIL', wErr); throw new Error('Wallet debit failed: ' + wErr.message) }
-          }
+          // Allocations (including the auto-default remainder) and the wallet debit
+          // already happened atomically inside fn_submit_expense, above.
 
           try { await logActivity('EXPENSE_SUBMIT', (paise / 100) + ' pts | ' + e.description.trim().slice(0, 50)) } catch (_) {}
           submitted++
