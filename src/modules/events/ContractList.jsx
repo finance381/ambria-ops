@@ -1553,9 +1553,14 @@ function ContractList({ profile, deepLinkContractId }) {
 
               // LMS's own itemized Addons list on this Venue contract (e.g.
               // "L.L. ₹25,000") -- the same addons_json the on-screen detail
-              // list already shows, not yet carried into the print.
+              // list already shows. This is a residual (total_amt minus
+              // venue_menu/venue_rental/decor/entertainment -- see sync-events'
+              // addonsTotalP), every term of which carries LMS's own ÷2 entry
+              // habit (same as menu_rate_paise/venue_rental_paise/etc. above),
+              // so the residual itself is at that same half scale -- doubled
+              // here same as those, for the print's real-scale-only promise.
               var addonItemsList = Array.isArray(selected.addons_json) ? selected.addons_json : []
-              var addonItems = addonItemsList.map(function (it) { return { label: it.label, amountPaise: Number(it.amount_paise) || 0 } })
+              var addonItems = addonItemsList.map(function (it) { return { label: it.label, amountPaise: (Number(it.amount_paise) || 0) * 2 } })
               var addonItemsTotalPaise = addonItems.reduce(function (s, it) { return s + it.amountPaise }, 0)
 
               var addonContracts = []
