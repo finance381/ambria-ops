@@ -8,6 +8,7 @@ import { plainParticularsLines, plainDateLines, makeStatementCellHooks } from '.
 import { hasPerm, isPrivilegedRole } from '../../lib/permissions'
 import { useReferenceData } from '../../lib/referenceData.jsx'
 import { useExpenseDetailModal } from '../../hooks/useExpenseDetailModal.jsx'
+import { getReceiptUrl } from '../../lib/uploadHelper'
 import SearchField from '../../components/ui/SearchField'
 import Icon, { glyphForLabel } from '../../components/ui/Icon'
 import ledgerBg from '../../assets/ledger-bg.webp'
@@ -417,6 +418,7 @@ function Ledgers({ profile, onNavigateToExpenses, inAdmin }) {
   var [drillUserFilter, setDrillUserFilter] = useState('')
   var [drillStatusFilter, setDrillStatusFilter] = useState('')
   var [drillVenueFilter, setDrillVenueFilter] = useState('')
+  var [enlargedReceipt, setEnlargedReceipt] = useState(null)
 
   var reloadTimer = useRef(null)
 
@@ -716,7 +718,7 @@ function Ledgers({ profile, onNavigateToExpenses, inAdmin }) {
     // fetching all four.
     var drillStatusIn = statusFilter ? [statusFilter] : ['recorded', 'flagged', 'acknowledged', 'deducted']
     var q = supabase.from('v_ledger')
-      .select('allocation_id, expense_id, user_id, venue_id, amount_paise, remarks, expense_date, description, status, created_at, source')
+      .select('allocation_id, expense_id, user_id, venue_id, amount_paise, remarks, expense_date, description, status, created_at, source, receipt_path')
       .in('status', drillStatusIn)
       .gte('expense_date', dateFrom)
       .lte('expense_date', dateTo)
@@ -1501,6 +1503,14 @@ function Ledgers({ profile, onNavigateToExpenses, inAdmin }) {
                       </div>
                       <DescriptionNote text={r.remarks} label="Remarks" truncate={false} />
                       {r.venue_id && <p className="mt-1 text-[11.5px] text-slate-500">Venue: <span className="font-semibold text-slate-700">{venueMap[r.venue_id] || '—'}</span></p>}
+                      {r.receipt_path && (
+                        <button type="button"
+                          onClick={function (ev) { ev.stopPropagation(); setEnlargedReceipt(getReceiptUrl(r.receipt_path)) }}
+                          className="mt-1 inline-flex items-center gap-1 text-[11.5px] font-semibold text-indigo-600 hover:text-indigo-700">
+                          <Icon name="receipt" size={13} className="shrink-0" />
+                          View receipt
+                        </button>
+                      )}
                       {/* A line each, not a box each. The label over the value
                           in a bordered pill cost two lines and about 34px of
                           height to say one short thing — and a card that is
@@ -1638,6 +1648,12 @@ function Ledgers({ profile, onNavigateToExpenses, inAdmin }) {
           </div>
         )}
         {expenseDetailModal}
+        {enlargedReceipt && (
+          <div className="fixed inset-0 z-[9999] bg-black/80 flex items-center justify-center p-4"
+            onClick={function () { setEnlargedReceipt(null) }}>
+            <img src={enlargedReceipt} alt="Receipt" className="max-w-full max-h-full rounded-lg" />
+          </div>
+        )}
       </div>
     )
   }
