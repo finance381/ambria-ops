@@ -1149,11 +1149,15 @@ function LeadLevel({ active }) {
   var opts = useMemo(function () {
     return {
       venue: uniq(allLeads, function (r) { return r.venue_name }),
-      sales: uniq(allLeads.map(function (r) { return { s: salespersonOf(r) } }).concat(contracts.map(function (c) { return { s: c.salesperson || 'Unassigned' } })), function (x) { return x.s }),
+      // only the people of the picked department (the picked name kept, so
+      // it never vanishes from its own dropdown)
+      sales: uniq(allLeads.filter(function (r) { return !f.dept || r.department === f.dept }).map(function (r) { return { s: salespersonOf(r) } })
+        .concat(contracts.filter(function (c) { return !f.dept || c.department === f.dept }).map(function (c) { return { s: c.salesperson || 'Unassigned' } }))
+        .concat(f.sales ? [{ s: f.sales }] : []), function (x) { return x.s }),
       priority: uniq(allLeads, function (r) { return r.priority }),
       source: uniq(allLeads, function (r) { return r.enquiry_mode }),
     }
-  }, [allLeads, contracts])
+  }, [allLeads, contracts, f.dept, f.sales])
 
   function matchDims(r) {
     if (f.dept && r.department !== f.dept) return false
@@ -1320,7 +1324,7 @@ function LeadLevel({ active }) {
         bases={[{ value: 'entry', label: 'Enquiry date' }]}
         dims={[
           { key: 'venue', label: 'Venue', options: opts.venue, allLabel: 'All venues' },
-          { key: 'sales', label: 'Salesperson', options: opts.sales, allLabel: 'Everyone' },
+          { key: 'sales', label: 'Salesperson', options: opts.sales, allLabel: f.dept ? 'Everyone in ' + f.dept : 'Everyone' },
           { key: 'source', label: 'Source', options: opts.source, allLabel: 'All sources' },
           { key: 'priority', label: 'Priority', options: opts.priority },
           { key: 'status', label: 'Status', options: STATUS_ORDER },
@@ -1692,11 +1696,12 @@ function ContractLevel({ active }) {
   var opts = useMemo(function () {
     return {
       venue: uniq(rows, function (r) { return r.venue_name }),
-      sales: uniq(rows, function (r) { return r.salesperson || 'Unassigned' }),
+      sales: uniq(rows.filter(function (r) { return !f.dept || r.department === f.dept })
+        .concat(f.sales ? [{ salesperson: f.sales }] : []), function (r) { return r.salesperson || 'Unassigned' }),
       priority: uniq(rows, function (r) { return r.priority }),
       source: uniq(rows, function (r) { return r.enquiry_mode }),
     }
-  }, [rows])
+  }, [rows, f.dept, f.sales])
 
   function match(r, salesFn, typeKey) {
     if (f.dept && r.department !== f.dept) return false
@@ -1710,8 +1715,21 @@ function ContractLevel({ active }) {
   var salesOfC = function (x) { return x.salesperson || 'Unassigned' }
   var pr = prevRange(f.from, f.to)
   var cDate = function (r) { return f.basis === 'function' ? r.first_function_date : r.contract_date }
-  var list = rows.filter(function (r) { return match(r, salesOfC, 'contract_type') && inRange(cDate(r), f.from, f.to) })
-  var listPrev = rows.filter(function (r) { return match(r, salesOfC, 'contract_type') && inRange(cDate(r), pr.from, pr.to) })
+  // LMS stores these amounts halved; the x2 switch shows the full value.
+  // Doubling the rows once makes every tile, chart and table follow.
+  var [double, setDouble] = useState(function () { try { return localStorage.getItem('analytics.x2') === '1' } catch (e) { return false } })
+  function toggleDouble() {
+    setDouble(function (v) { try { localStorage.setItem('analytics.x2', v ? '0' : '1') } catch (e) {} return !v })
+  }
+  var rowsX = useMemo(function () {
+    if (!double) return rows
+    var x2 = function (v) { return v == null ? v : Number(v) * 2 }
+    return rows.map(function (r) {
+      return Object.assign({}, r, { package_paise: x2(r.package_paise), advance_paise: x2(r.advance_paise), venue_rental_paise: x2(r.venue_rental_paise), venue_revenue_paise: x2(r.venue_revenue_paise) })
+    })
+  }, [rows, double])
+  var list = rowsX.filter(function (r) { return match(r, salesOfC, 'contract_type') && inRange(cDate(r), f.from, f.to) })
+  var listPrev = rowsX.filter(function (r) { return match(r, salesOfC, 'contract_type') && inRange(cDate(r), pr.from, pr.to) })
   var prevN = listPrev.length, prevPkg = sum(listPrev, 'package_paise')
 
   var n = list.length
@@ -1757,7 +1775,7 @@ function ContractLevel({ active }) {
         bases={[{ value: 'contract', label: 'Contract date' }]}
         dims={[
           { key: 'venue', label: 'Venue', options: opts.venue, allLabel: 'All venues' },
-          { key: 'sales', label: 'Salesperson', options: opts.sales, allLabel: 'Everyone' },
+          { key: 'sales', label: 'Salesperson', options: opts.sales, allLabel: f.dept ? 'Everyone in ' + f.dept : 'Everyone' },
           { key: 'source', label: 'Source', options: opts.source, allLabel: 'All sources' },
           { key: 'priority', label: 'Priority', options: opts.priority },
           { key: 'leadType', label: 'Contract type', options: [{ value: 'I', label: 'In-house' }, { value: 'O', label: 'Outdoor' }] },
@@ -1791,7 +1809,16 @@ function ContractLevel({ active }) {
           key={shownRange ? shownRange.from + shownRange.to + shownRange.basis : 'first'}
           style={busy ? { visibility: 'hidden' } : null}>
           {busy && active && <UpdatingPill />}
-          <SectionTitle icon="chart" title="Overview" sub="This period, and the change against the previous period of the same length" />
+          <SectionTitle icon="chart" title="Overview" sub="This period, and the change against the previous period of the same length"
+            right={(
+              <button type="button" role="switch" aria-checked={double} onClick={toggleDouble} title="LMS stores amounts halved: show them x2"
+                className="inline-flex items-center gap-2 h-8 pl-2 pr-3 rounded-full bg-slate-100 hover:bg-slate-200 text-[12px] font-semibold text-slate-600 transition-colors">
+                <span className={'relative w-7 h-4 rounded-full transition-colors ' + (double ? 'bg-slate-600' : 'bg-slate-300')}>
+                  <span className={'absolute top-0.5 w-3 h-3 rounded-full bg-white shadow transition-[left] ' + (double ? 'left-3.5' : 'left-0.5')} />
+                </span>
+                Values x2
+              </button>
+            )} />
           <div style={tilesGrid}>
             <Tile icon="fileText" label="Contracts" value={num(n)} sub={num(fns) + ' functions'} accent={S[0]} delta={{ cur: n, prev: prevN }} spark={cntB} />
             <Tile icon="rupee" label="Package value" value={money(pkg)} sub="LMS total package" accent={S[5]} delta={{ cur: pkg, prev: prevPkg }} spark={valB} />
