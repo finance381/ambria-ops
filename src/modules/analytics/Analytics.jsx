@@ -847,7 +847,12 @@ function MiniSelect({ label, value, onChange, options, allLabel, multi }) {
     return typeof o === 'string' ? { value: o, label: o } : o
   }))
   var cur = opts.filter(function (o) { return o.value === (value || '') })[0]
-  var shown = q ? opts.filter(function (o) { return o.label.toLowerCase().indexOf(q.toLowerCase()) !== -1 }) : opts
+  // multi: ticked names float to the top (under the 'all' row); unticked,
+  // a name drops back to its own place in the list
+  var ordered = multi
+    ? opts.slice(0, 1).concat(opts.slice(1).filter(function (o) { return picked.indexOf(o.value) !== -1 }), opts.slice(1).filter(function (o) { return picked.indexOf(o.value) === -1 }))
+    : opts
+  var shown = q ? ordered.filter(function (o) { return o.label.toLowerCase().indexOf(q.toLowerCase()) !== -1 }) : ordered
 
   useEffect(function () {
     if (!open) return
@@ -869,7 +874,7 @@ function MiniSelect({ label, value, onChange, options, allLabel, multi }) {
     onChange(v); setOpen(false); setQ('')
   }
   var buttonText = multi
-    ? (picked.length === 0 ? allLabel : picked.length === 1 ? picked[0] : picked[0] + ' +' + (picked.length - 1))
+    ? (picked.length === 0 ? allLabel : picked.join(', '))   // as many names as fit; the rest truncate
     : (cur ? cur.label : allLabel)
 
   return (
@@ -877,10 +882,17 @@ function MiniSelect({ label, value, onChange, options, allLabel, multi }) {
       {label && <span className="text-[12.5px] font-semibold text-slate-700">{label}</span>}
       <div className="relative">
         <button type="button" aria-label={label ? undefined : allLabel} aria-haspopup="listbox" aria-expanded={open} onClick={function () { setOpen(!open); setQ('') }}
-          className={'w-full h-10 pl-3 pr-8 rounded-xl text-[13px] font-semibold border text-left truncate focus:outline-none focus:ring-2 focus:ring-amber-400/30 ' +
+          title={multi && picked.length ? picked.join(', ') : undefined}
+          className={'w-full h-10 pl-3 ' + (multi && picked.length ? 'pr-14' : 'pr-8') + ' rounded-xl text-[13px] font-semibold border text-left truncate focus:outline-none focus:ring-2 focus:ring-amber-400/30 ' +
             (active ? 'bg-amber-50 border-amber-300 text-amber-900' : 'bg-white border-slate-200 text-slate-800 hover:border-slate-300')}>
           {buttonText}
         </button>
+        {multi && picked.length > 0 && (
+          <button type="button" aria-label="Clear" title="Clear" onClick={function () { onChange([]); setQ('') }}
+            className="absolute right-7 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full inline-flex items-center justify-center text-amber-800 hover:bg-amber-200/70">
+            <Icon name="close" size={12} />
+          </button>
+        )}
         <span className={'absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none transition-transform ' + (open ? 'rotate-180 text-slate-600' : 'text-slate-400')}><Icon name="chevronDown" size={13} /></span>
         {open && (
           <div role="listbox" className="absolute left-0 top-full mt-1.5 z-[1000] w-full min-w-[220px] bg-white border border-slate-200 rounded-xl shadow-[0_12px_32px_rgba(15,23,42,0.16)] overflow-hidden">
@@ -930,7 +942,7 @@ function withBasis(f, basis) {
 
 // dims: [{ key, label, options, allLabel }] -- the finer filters
 // Where the compact bar parks: just under the admin header (h-14, sticky).
-var STICKY_TOP = 64
+var STICKY_TOP = 56   // = the admin header's height (h-14)
 
 function FilterPanel({ f, setF, bases, dims, onReset, right, footer, active }) {
   function set(k, v) { var o = {}; o[k] = v; setF(Object.assign({}, f, o)) }
@@ -958,7 +970,10 @@ function FilterPanel({ f, setF, bases, dims, onReset, right, footer, active }) {
   }, [active])
 
   var compact = box && createPortal(
-    <div className="fixed z-[900] an-drop" style={{ top: STICKY_TOP, left: box.left, width: box.width }}>
+    // a frosted strip flush under the header (same glass as the header), so
+    // no gap shows the page sliding past between header and bar
+    <div className="fixed z-[900] an-drop bg-white/55 backdrop-blur-2xl backdrop-saturate-150 shadow-[0_8px_16px_-12px_rgba(15,23,42,0.18)]"
+      style={{ top: STICKY_TOP, left: box.left - 32, width: box.width + 64, padding: '8px 32px 10px' }}>
       <div className="bg-white/95 backdrop-blur border border-slate-200 rounded-2xl shadow-[0_10px_30px_rgba(15,23,42,0.14)] px-4 py-2.5">
         <div className="flex flex-wrap items-center gap-2">
           <Segmented ariaLabel="Period" value={f.preset} options={quickFor(f.basis)}
@@ -1184,10 +1199,10 @@ function LeadLevel({ active }) {
 
   function matchDims(r) {
     if (f.dept && r.department !== f.dept) return false
-    if (f.venue && r.venue_name !== f.venue) return false
+    if (!inSel(f.venue, r.venue_name)) return false
     if (!inSel(f.sales, salespersonOf(r))) return false
     if (f.priority && r.priority !== f.priority) return false
-    if (f.source && r.enquiry_mode !== f.source) return false
+    if (!inSel(f.source, r.enquiry_mode)) return false
     if (f.leadType && r.lead_type !== f.leadType) return false
     return true
   }
@@ -1210,10 +1225,10 @@ function LeadLevel({ active }) {
   // contracts under the same filters (status has no meaning for a contract)
   function keptContract(c) {
     if (f.dept && c.department !== f.dept) return false
-    if (f.venue && c.venue_name !== f.venue) return false
+    if (!inSel(f.venue, c.venue_name)) return false
     if (!inSel(f.sales, c.salesperson || 'Unassigned')) return false
     if (f.priority && c.priority !== f.priority) return false
-    if (f.source && c.enquiry_mode !== f.source) return false
+    if (!inSel(f.source, c.enquiry_mode)) return false
     if (f.leadType && c.contract_type !== f.leadType) return false
     return true
   }
@@ -1346,9 +1361,9 @@ function LeadLevel({ active }) {
         // live on the Contract tab)
         bases={[{ value: 'entry', label: 'Enquiry date' }]}
         dims={[
-          { key: 'venue', label: 'Venue', options: opts.venue, allLabel: 'All venues' },
+          { key: 'venue', label: 'Venue', options: opts.venue, allLabel: 'All venues', multi: true },
           { key: 'sales', label: 'Salesperson', options: opts.sales, allLabel: f.dept ? 'Everyone in ' + f.dept : 'Everyone', multi: true },
-          { key: 'source', label: 'Source', options: opts.source, allLabel: 'All sources' },
+          { key: 'source', label: 'Source', options: opts.source, allLabel: 'All sources', multi: true },
           { key: 'priority', label: 'Priority', options: opts.priority },
           { key: 'status', label: 'Status', options: STATUS_ORDER },
           { key: 'leadType', label: 'Lead type', options: [{ value: 'I', label: 'In-house' }, { value: 'O', label: 'Outdoor' }] },
@@ -1728,10 +1743,10 @@ function ContractLevel({ active }) {
 
   function match(r, salesFn, typeKey) {
     if (f.dept && r.department !== f.dept) return false
-    if (f.venue && r.venue_name !== f.venue) return false
+    if (!inSel(f.venue, r.venue_name)) return false
     if (!inSel(f.sales, salesFn(r))) return false
     if (f.priority && r.priority !== f.priority) return false
-    if (f.source && r.enquiry_mode !== f.source) return false
+    if (!inSel(f.source, r.enquiry_mode)) return false
     if (f.leadType && r[typeKey] !== f.leadType) return false
     return true
   }
@@ -1797,9 +1812,9 @@ function ContractLevel({ active }) {
         // Lead tab's single enquiry date, so there is nothing to choose
         bases={[{ value: 'contract', label: 'Contract date' }]}
         dims={[
-          { key: 'venue', label: 'Venue', options: opts.venue, allLabel: 'All venues' },
+          { key: 'venue', label: 'Venue', options: opts.venue, allLabel: 'All venues', multi: true },
           { key: 'sales', label: 'Salesperson', options: opts.sales, allLabel: f.dept ? 'Everyone in ' + f.dept : 'Everyone', multi: true },
-          { key: 'source', label: 'Source', options: opts.source, allLabel: 'All sources' },
+          { key: 'source', label: 'Source', options: opts.source, allLabel: 'All sources', multi: true },
           { key: 'priority', label: 'Priority', options: opts.priority },
           { key: 'leadType', label: 'Contract type', options: [{ value: 'I', label: 'In-house' }, { value: 'O', label: 'Outdoor' }] },
         ]}
