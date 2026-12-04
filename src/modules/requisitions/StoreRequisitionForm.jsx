@@ -10,6 +10,7 @@ import ExpenseTypeFields from '../expenses/ExpenseTypeFields'
 import SearchDropdown from '../../components/ui/SearchDropdown'
 
 var KITCHEN_SECTIONS = ['Indian', 'Chinese', 'Chaat', 'Tandoor', 'Conti', 'Halwai', 'Staff Food', 'KST']
+var VENUE_LOCATIONS = ['Pantry', 'Kitchen']
 
 function emptyDeptRow(id) {
   return {
@@ -461,6 +462,19 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
     var sub = subDepartments.find(function (sd) { return String(sd.id) === String(row.subDepartmentId) })
     return !!(dept && dept.name === 'Catering' && sub && sub.name === 'Kitchen')
   }
+  // Venue's own section field — which place in that venue (Pantry/Kitchen)
+  // the row's items are headed to. Any Venue sub-department qualifies, not
+  // just one of them (unlike Catering's Kitchen-only gating above), since
+  // every Venue outlet has its own pantry and kitchen.
+  function isVenueRow(row) {
+    var dept = departments.find(function (d) { return String(d.id) === String(row.departmentId) })
+    return !!(dept && dept.name === 'Venue' && row.subDepartmentId)
+  }
+  function sectionOptionsFor(row) {
+    if (isKitchenRow(row)) return KITCHEN_SECTIONS
+    if (isVenueRow(row)) return VENUE_LOCATIONS
+    return null
+  }
   // A roster row with no sub_department_id is a department-wide role (e.g.
   // the legacy "Painter" row predates this column entirely) and still
   // applies regardless of which sub-department is picked; one that has it
@@ -756,7 +770,7 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
         return {
           department_id: Number(r.departmentId),
           sub_department_id: Number(r.subDepartmentId),
-          section: isKitchenRow(r) ? r.section : null,
+          section: sectionOptionsFor(r) ? r.section : null,
           remarks: r.remarks ? r.remarks.trim() : null,
           req_no: r.reqNo ? r.reqNo.trim() : null,
           req_image_paths: deptRowImagePaths[r.id] || [],
@@ -907,6 +921,8 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
 
       {deptRows.map(function (row, idx) {
         var isKitchen = isKitchenRow(row)
+        var sectionOptions = sectionOptionsFor(row)
+        var sectionLabel = isKitchen ? 'Section' : 'Location'
         var deptName = (departments.find(function (d) { return String(d.id) === String(row.departmentId) }) || {}).name || ''
         var subDeptName = (subDepartments.find(function (sd) { return String(sd.id) === String(row.subDepartmentId) }) || {}).name || ''
         var isOpen = expandedRowId === row.id
@@ -961,7 +977,7 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
             </div>
 
             <div className="p-3.5 @lg:p-4 space-y-4">
-              <div className={'grid grid-cols-1 sm:grid-cols-2 gap-3 ' + (isKitchen ? '@3xl:grid-cols-4' : '@3xl:grid-cols-3')}>
+              <div className={'grid grid-cols-1 sm:grid-cols-2 gap-3 ' + (sectionOptions ? '@3xl:grid-cols-4' : '@3xl:grid-cols-3')}>
                 <div>
                   <label className={LABEL}>Department{REQ}</label>
                   <select value={row.departmentId} onChange={function (e) { onChangeDepartment(row.id, e) }} className={CTRL}>
@@ -976,12 +992,12 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
                     {subDeptsFor(row.departmentId).map(function (sd) { return <option key={sd.id} value={sd.id}>{sd.name}</option> })}
                   </select>
                 </div>
-                {isKitchen && (
+                {sectionOptions && (
                   <div>
-                    <label className={LABEL}>Section</label>
+                    <label className={LABEL}>{sectionLabel}</label>
                     <select value={row.section} onChange={function (e) { onChangeSection(row.id, e) }} className={CTRL + ' bg-amber-50 border-amber-300'}>
                       <option value="">Select…</option>
-                      {KITCHEN_SECTIONS.map(function (s) { return <option key={s} value={s}>{s}</option> })}
+                      {sectionOptions.map(function (s) { return <option key={s} value={s}>{s}</option> })}
                     </select>
                   </div>
                 )}
