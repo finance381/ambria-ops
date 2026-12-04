@@ -292,6 +292,8 @@ var REF_TYPE_LABELS = {
   collection_cancel: 'Cancel',
   other_income: 'Other Income',
   other_income_cancel: 'Cancel',
+  restro_collection: 'Restro Collection',
+  restro_collection_cancel: 'Cancel',
   transfer_cancel: 'Transfer Cancel',
   opening: 'Opening',
   vendor_payment: 'Vendor Payment',
@@ -316,6 +318,8 @@ var REF_TYPE_TONES = {
   collection_cancel: 'text-rose-700 border-rose-300',
   other_income: 'text-emerald-700 border-emerald-300',
   other_income_cancel: 'text-rose-700 border-rose-300',
+  restro_collection: 'text-teal-700 border-teal-300',
+  restro_collection_cancel: 'text-rose-700 border-rose-300',
   transfer_cancel: 'text-rose-700 border-rose-300',
   opening: 'text-gray-700 border-gray-300',
   vendor_payment: 'text-red-700 border-red-300',
@@ -337,6 +341,8 @@ var REF_TYPE_MARKS = {
   collection_cancel: { icon: 'close',      tone: 'bg-rose-50 text-rose-600' },
   other_income:      { icon: 'banknote',   tone: 'bg-emerald-50 text-emerald-600' },
   other_income_cancel: { icon: 'close',    tone: 'bg-rose-50 text-rose-600' },
+  restro_collection: { icon: 'banknote',   tone: 'bg-teal-50 text-teal-600' },
+  restro_collection_cancel: { icon: 'close', tone: 'bg-rose-50 text-rose-600' },
   transfer_cancel:   { icon: 'close',      tone: 'bg-rose-50 text-rose-600' },
   opening:           { icon: 'wallet',     tone: 'bg-slate-100 text-slate-500' },
   vendor_payment:    { icon: 'creditCard', tone: 'bg-red-50 text-red-600' },
@@ -565,8 +571,9 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
   var [collectModal, setCollectModal] = useState(false)
   // Which kind of collection the sheet is logging — 'event' is the original
   // flow (pick a function, collect against its balance). 'other_income' is
-  // money with no event behind it at all (interest, scrap sale, etc.) — a
-  // Restaurant Collection kind is coming once its own form is defined.
+  // money with no event behind it at all (interest, scrap sale, etc.).
+  // 'restro' is the Restro outlets' own daily till reconciliation — see its
+  // own state block below.
   var [collectKind, setCollectKind] = useState('event')
   var [incomeTypes, setIncomeTypes] = useState([])
   var [otherIncomeDate, setOtherIncomeDate] = useState(new Date().toISOString().split('T')[0])
@@ -587,6 +594,30 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
   var [oiDepartments, setOiDepartments] = useState([])
   var [oiSubDepartments, setOiSubDepartments] = useState([])
   var [oiExpenseTypes, setOiExpenseTypes] = useState([])
+  // Restro Collection — a Restro outlet's one daily till reconciliation
+  // across every channel it actually takes money through. Only the Cash leg
+  // ever touches the collector's wallet (same rule as every other collection
+  // kind); Card/UPI/Zomato (Online+District)/Swiggy (Online+Dineout) post
+  // straight to the location's own expense-type ledger via fn_wallet_collect_restro
+  // (cost_transfers, same mechanism Other Income's bank mode already uses) —
+  // no wallet step for those, there's nothing of the collector's to credit.
+  var [restroLocation, setRestroLocation] = useState('')
+  var [restroDate, setRestroDate] = useState(new Date().toISOString().split('T')[0])
+  var [restroCash, setRestroCash] = useState('')
+  var [restroCard, setRestroCard] = useState('')
+  var [restroUpi, setRestroUpi] = useState('')
+  var [restroZomatoOnline, setRestroZomatoOnline] = useState('')
+  var [restroZomatoDistrict, setRestroZomatoDistrict] = useState('')
+  var [restroSwiggyOnline, setRestroSwiggyOnline] = useState('')
+  var [restroSwiggyDineout, setRestroSwiggyDineout] = useState('')
+  var [restroDesc, setRestroDesc] = useState('')
+  var [restroImage, setRestroImage] = useState(null)
+  var [restroSaving, setRestroSaving] = useState(false)
+  var [restroError, setRestroError] = useState('')
+  var RESTRO_LOCATIONS = [
+    { v: 'cafe_palam', label: 'Restro Cafe Palam' },
+    { v: 'cafe_janakpuri', label: 'Cafe Janakpuri' },
+  ]
   var [collectDate, setCollectDate] = useState('')
   var [collectEvents, setCollectEvents] = useState([])
   var [collectAllEventRows, setCollectAllEventRows] = useState([])
@@ -1522,6 +1553,8 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     setOtherIncomeError('')
     setOtherIncomeDeptId('')
     setOtherIncomeExpTypeId('')
+    setRestroDate(toYMD(new Date()))
+    resetRestroForm()
     if (incomeTypes.length === 0) {
       supabase.from('income_types').select('id, name').eq('active', true).order('sort_order').order('name')
         .then(function (res) { setIncomeTypes(res.data || []) })
@@ -1795,6 +1828,17 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     setCancelReason('')
   }
 
+  // A Restro Collection entry can produce up to two wallet_transactions rows
+  // (cash leg + non-cash ledger leg) sharing one reference_id -- cancelling
+  // from either row reverses both, so anywhere the amount "being cancelled"
+  // is shown needs the entry's real combined total, not just whichever row
+  // happened to be clicked (that row's own amount_paise under-reports it).
+  function restroEntryTotalPaise(entryId) {
+    return walletTxns
+      .filter(function (x) { return x.reference_type === 'restro_collection' && String(x.reference_id) === String(entryId) })
+      .reduce(function (s, x) { return s + Number(x.amount_paise || 0) }, 0)
+  }
+
   async function confirmCancel() {
     if (cancelSaving || !cancelTarget) return
     var reason = cancelReason.trim()
@@ -1822,6 +1866,21 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
       params = { p_txn_id: t.id, p_reason: reason }
       actName = 'WALLET_OTHER_INCOME_CANCEL'
       lbl = (t.receipt_no ? '#' + t.receipt_no + ' · ' : '') + formatPoints(t.amount_paise)
+    } else if (kind === 'restro') {
+      // Both the cash-leg and the ledger-leg wallet_transactions rows a
+      // Restro Collection entry can produce share the same reference_id (the
+      // restro_collections.id) -- whichever row was actually clicked, this
+      // reaches the same entry and the RPC reverses everything (cash,
+      // ledger log row, cost_transfer) together as one action. The log
+      // reflects the WHOLE entry's total, not just the row that happened to
+      // be clicked (restroEntryTotalPaise sums every live sibling row), so
+      // cancelling from the ledger leg doesn't under-report the cash leg
+      // that's also quietly being reversed.
+      if (!t.reference_id) { alert('Restro collection id not found'); setCancelSaving(false); return }
+      rpc = 'fn_wallet_collect_restro_cancel'
+      params = { p_entry_id: Number(t.reference_id), p_reason: reason }
+      actName = 'WALLET_RESTRO_COLLECTION_CANCEL'
+      lbl = (t.receipt_no ? '#' + t.receipt_no + ' · ' : '') + formatPoints(restroEntryTotalPaise(t.reference_id))
     } else {
       rpc = 'fn_wallet_collect_cancel'
       params = { p_txn_id: t.id, p_reason: reason }
@@ -1851,20 +1910,27 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     var isTransfer = kind === 'transfer'
     var epcRow = isEpc ? (epcRefs[t.id] || {}).epc : null
     var transferCpName = isTransfer ? (t._cpName || null) : null
+    var isRestro = kind === 'restro'
+    // The clicked row's own amount_paise is only ONE leg of the entry (see
+    // restroEntryTotalPaise's own note) — the dialog shows the real combined
+    // total actually being reversed, not just whichever leg was clicked.
+    var restroTotal = isRestro ? restroEntryTotalPaise(t.reference_id) : 0
     return createPortal((
       <div className="fixed inset-0 z-[9998] bg-black/60 flex items-end sm:items-center justify-center p-0 sm:p-4"
         onClick={function () { if (!cancelSaving) { setCancelTarget(null); setCancelReason('') } }}>
         <div className="bg-white rounded-t-2xl sm:rounded-2xl w-full sm:max-w-md p-5 space-y-3 max-h-[90vh] overflow-y-auto"
           onClick={function (ev) { ev.stopPropagation() }}>
           <h3 className="text-base font-bold text-gray-900">
-            Cancel {isTransfer ? 'Transfer' : (isEpc ? 'Extra Plate Collection' : (kind === 'other_income' ? 'Other Income' : 'Event Collection'))}
+            Cancel {isTransfer ? 'Transfer' : (isEpc ? 'Extra Plate Collection' : (kind === 'other_income' ? 'Other Income' : (isRestro ? 'Restro Collection' : 'Event Collection')))}
           </h3>
           <div className="text-sm text-gray-600">
             {isTransfer
               ? formatPoints(t.amount_paise) + (transferCpName ? ' → ' + transferCpName : '')
               : isEpc && epcRow
                 ? epcRow.extras_charged + ' extras · ' + formatPoints(t.amount_paise) + (t.payment_mode ? ' · ' + t.payment_mode.toUpperCase() : '')
-                : (t.receipt_no ? '#' + t.receipt_no + ' · ' : '') + formatPoints(t.amount_paise) + (t.payment_mode ? ' · ' + t.payment_mode.toUpperCase() : '')}
+                : isRestro
+                  ? (t.receipt_no ? '#' + t.receipt_no + ' · ' : '') + formatPoints(restroTotal) + ' total across both legs'
+                  : (t.receipt_no ? '#' + t.receipt_no + ' · ' : '') + formatPoints(t.amount_paise) + (t.payment_mode ? ' · ' + t.payment_mode.toUpperCase() : '')}
             {t.description ? ' — ' + t.description : ''}
           </div>
           <div className="text-xs text-red-700 bg-red-50 border border-red-200 rounded p-2">
@@ -1874,7 +1940,9 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                   : 'The sender is refunded ' + formatPoints(t.amount_paise) + ', and it is clawed back out of the recipient’s wallet too. This cannot be undone.')
               : kind === 'other_income'
                 ? 'Wallet will be debited ' + formatPoints(t.amount_paise) + ' (cash only), and any linked expense-type ledger credit reversed. This cannot be undone.'
-                : 'Wallet will be debited ' + formatPoints(t.amount_paise) + ' and the event ledger reversed. This cannot be undone.'}
+                : isRestro
+                  ? 'This cancels the whole Restro Collection entry (' + formatPoints(restroTotal) + ' total) — the cash leg is debited back out of the wallet and the ledger credit against its expense type is reversed. This cannot be undone.'
+                  : 'Wallet will be debited ' + formatPoints(t.amount_paise) + ' and the event ledger reversed. This cannot be undone.'}
           </div>
           <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide">Reason</label>
           <VoiceInput type="text" value={cancelReason} onChange={function (e) { setCancelReason(e.target.value) }}
@@ -2511,6 +2579,79 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     openWalletTxns(null)
   }
 
+  function resetRestroForm() {
+    setRestroLocation('')
+    setRestroCash(''); setRestroCard(''); setRestroUpi('')
+    setRestroZomatoOnline(''); setRestroZomatoDistrict('')
+    setRestroSwiggyOnline(''); setRestroSwiggyDineout('')
+    setRestroDesc(''); setRestroImage(null); setRestroError('')
+  }
+
+  function restroToPaise(v) { var n = Number(v); return (!v || isNaN(n) || n <= 0) ? 0 : Math.round(n * 100) }
+
+  // One paise-rounded total, shared by the in-form "Total Collection" chip,
+  // the footer Collect button, and the actual submit below — previously each
+  // of the first two summed the raw rupee strings independently (one
+  // paise-rounded, one not), which could show two different numbers for
+  // what's supposed to be the same total.
+  function restroFormTotalPaise() {
+    return restroToPaise(restroCash) + restroToPaise(restroCard) + restroToPaise(restroUpi) +
+      restroToPaise(restroZomatoOnline) + restroToPaise(restroZomatoDistrict) +
+      restroToPaise(restroSwiggyOnline) + restroToPaise(restroSwiggyDineout)
+  }
+
+  async function submitRestroCollection() {
+    if (restroSaving) return
+    if (!restroLocation) { setRestroError('Select a location'); return }
+    if (!restroDate) { setRestroError('Select the collection date'); return }
+    var cashPaise = restroToPaise(restroCash)
+    var cardPaise = restroToPaise(restroCard)
+    var upiPaise = restroToPaise(restroUpi)
+    var zomatoOnlinePaise = restroToPaise(restroZomatoOnline)
+    var zomatoDistrictPaise = restroToPaise(restroZomatoDistrict)
+    var swiggyOnlinePaise = restroToPaise(restroSwiggyOnline)
+    var swiggyDineoutPaise = restroToPaise(restroSwiggyDineout)
+    var totalPaise = restroFormTotalPaise()
+    if (totalPaise <= 0) { setRestroError('Enter at least one collection amount'); return }
+    stopAllVoice()
+    setRestroSaving(true)
+    setRestroError('')
+
+    var imagePath = null
+    if (restroImage) {
+      var cF = await prepUpload(restroImage, 100)
+      var ext = (cF.name && cF.name.indexOf('.') !== -1) ? cF.name.split('.').pop() : 'jpg'
+      imagePath = 'wallet/restro/' + profile.id + '_' + Date.now() + '.' + ext
+      var { error: upErr } = await supabase.storage.from('receipts').upload(imagePath, cF, { upsert: true })
+      if (upErr) { setRestroError('Receipt upload failed: ' + upErr.message); setRestroSaving(false); return }
+    }
+
+    var locLabel = (RESTRO_LOCATIONS.find(function (l) { return l.v === restroLocation }) || {}).label || restroLocation
+    var desc = restroDesc.trim() ? restroDesc.trim() + ' — ' + locLabel : locLabel
+    var { data, error } = await supabase.rpc('fn_wallet_collect_restro', {
+      p_location: restroLocation,
+      p_collection_date: restroDate,
+      p_cash_paise: cashPaise,
+      p_card_paise: cardPaise,
+      p_upi_paise: upiPaise,
+      p_zomato_online_paise: zomatoOnlinePaise,
+      p_zomato_district_paise: zomatoDistrictPaise,
+      p_swiggy_online_paise: swiggyOnlinePaise,
+      p_swiggy_dineout_paise: swiggyDineoutPaise,
+      p_description: desc,
+      p_receipt_path: imagePath,
+    })
+    if (error) { setRestroError('Collection failed: ' + error.message); setRestroSaving(false); return }
+    try { await logActivity('WALLET_RESTRO_COLLECTION', locLabel + ' | ' + formatPoints(totalPaise)) } catch (_) {}
+
+    alert('Logged ' + formatPoints(totalPaise) + ' — ' + locLabel + (data && data.receipt_no ? ' (#' + data.receipt_no + ')' : ''))
+    resetRestroForm()
+    setRestroSaving(false)
+    setCollectModal(false)
+    refreshBalance()
+    openWalletTxns(null)
+  }
+
   async function runBulkIssue() {
     var userIds = Object.keys(bulkSelected).filter(function (k) { return bulkSelected[k] })
     if (bulkSaving || !userIds.length || !bulkAmount || Number(bulkAmount) <= 0) return
@@ -3123,13 +3264,13 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     return (
       <BottomSheet open={true} onClose={function () { setCollectModal(false) }} title="Collect Payment">
         <div className="space-y-4">
-          <div className="grid grid-cols-2 gap-2">
-            {[{ v: 'event', label: 'Event Collection' }, { v: 'other_income', label: 'Other Income' }].map(function (opt) {
+          <div className="grid grid-cols-3 gap-2">
+            {[{ v: 'event', label: 'Event Collection' }, { v: 'other_income', label: 'Other Income' }, { v: 'restro', label: 'Restro Collection' }].map(function (opt) {
               var active = collectKind === opt.v
               return (
                 <button key={opt.v} type="button" aria-pressed={active}
                   onClick={function () { setCollectKind(opt.v) }}
-                  className={"h-11 rounded-xl border text-[13px] font-bold transition-colors " +
+                  className={"h-11 rounded-xl border text-[11.5px] font-bold leading-tight px-1 transition-colors " +
                     (active ? "bg-indigo-600 border-indigo-600 text-white" : "bg-white border-slate-300 text-slate-700")}>
                   {opt.label}
                 </button>
@@ -3658,6 +3799,137 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
           </>
           )}
 
+          {collectKind === 'restro' && (function () {
+            var restroTotalPaise = restroFormTotalPaise()
+            function amtField(label, dest, value, onChange) {
+              return (
+                <div className="flex items-center gap-3">
+                  <div className="flex-1 min-w-0">
+                    <div className="text-[13px] font-bold text-slate-900">{label}</div>
+                    <div className={"text-[10.5px] font-bold " + (dest === 'wallet' ? "text-indigo-700" : "text-emerald-700")}>
+                      {dest === 'wallet' ? '→ credited to your wallet' : '→ ledger income'}
+                    </div>
+                  </div>
+                  <div className="relative w-32 shrink-0">
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[13px] text-slate-400 font-semibold">₹</span>
+                    <input type="number" inputMode="decimal" value={value} onChange={function (e) { onChange(e.target.value) }}
+                      placeholder="0" min="0" step="any"
+                      className="w-full h-11 pl-6 pr-3 bg-white border border-slate-300 rounded-xl text-[13.5px] text-right text-slate-900 tabular-nums focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
+                      style={{ fontSize: '16px' }} />
+                  </div>
+                </div>
+              )
+            }
+            return (
+            <>
+            <div>
+              <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">1. Collection Date</label>
+              <EventDatePicker value={restroDate} collapsible includePast
+                onChange={function (v) { setRestroDate(v) }} />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">2. Location</label>
+              <div className="grid grid-cols-2 gap-2">
+                {RESTRO_LOCATIONS.map(function (loc) {
+                  var active = restroLocation === loc.v
+                  return (
+                    <button key={loc.v} type="button" aria-pressed={active} onClick={function () { setRestroLocation(loc.v) }}
+                      className={"h-[46px] rounded-xl border text-[12.5px] font-bold leading-tight px-2 transition-colors " +
+                        (active ? "bg-indigo-600 border-indigo-600 text-white" : "bg-white border-slate-300 text-slate-700")}>
+                      {loc.label}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">3. Collection Breakdown</label>
+              <div className="space-y-2.5">
+                {amtField('Cash Collection', 'wallet', restroCash, setRestroCash)}
+                {amtField('Card Collection', 'ledger', restroCard, setRestroCard)}
+                {amtField('UPI Collection', 'ledger', restroUpi, setRestroUpi)}
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 bg-white p-3">
+              <div className="flex items-center justify-between mb-2.5">
+                <div className="flex items-center gap-2 text-[13px] font-bold text-slate-900">
+                  <span className="w-5 h-5 rounded-md bg-[#cb202d] text-white text-[10px] font-extrabold flex items-center justify-center">Z</span>
+                  Zomato
+                </div>
+                <span className="text-[9.5px] font-extrabold uppercase tracking-wide text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded-full">Ledger income</span>
+              </div>
+              <div className="space-y-2.5">
+                {amtField('Zomato Online', 'ledger', restroZomatoOnline, setRestroZomatoOnline)}
+                {amtField('Zomato District', 'ledger', restroZomatoDistrict, setRestroZomatoDistrict)}
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 bg-white p-3">
+              <div className="flex items-center justify-between mb-2.5">
+                <div className="flex items-center gap-2 text-[13px] font-bold text-slate-900">
+                  <span className="w-5 h-5 rounded-md bg-[#fc8019] text-white text-[10px] font-extrabold flex items-center justify-center">S</span>
+                  Swiggy
+                </div>
+                <span className="text-[9.5px] font-extrabold uppercase tracking-wide text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded-full">Ledger income</span>
+              </div>
+              <div className="space-y-2.5">
+                {amtField('Swiggy Online', 'ledger', restroSwiggyOnline, setRestroSwiggyOnline)}
+                {amtField('Swiggy Dineout', 'ledger', restroSwiggyDineout, setRestroSwiggyDineout)}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between rounded-xl px-3.5 py-3 bg-indigo-50 border border-indigo-100">
+              <span className="text-xs font-extrabold uppercase tracking-wide text-indigo-900">Total Collection</span>
+              <span className="text-lg font-extrabold text-indigo-900 tabular-nums" data-notranslate>{formatPaise(restroTotalPaise)}</span>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">4. Description</label>
+              <VoiceInput as="textarea" rows={2} value={restroDesc} onChange={function (e) { setRestroDesc(e.target.value) }}
+                placeholder="Details (optional)"
+                className="w-full px-3 py-2.5 bg-white border border-slate-300 rounded-xl text-[13px] text-slate-900 resize-none focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20" />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">5. Receipt Photo <span className="text-gray-400 normal-case">(optional)</span></label>
+              {restroImage ? (
+                <div className="flex items-center gap-2 px-3 py-2.5 border border-green-300 bg-green-50 rounded-lg">
+                  <Icon name="checkCircle" size={16} className="shrink-0 text-emerald-600" />
+                  <span className="flex-1 min-w-0 text-[13px] font-medium text-emerald-800 truncate">{restroImage.name}</span>
+                  <button type="button" onClick={function () { setRestroImage(null) }} aria-label="Remove photo"
+                    className="shrink-0 w-7 h-7 inline-flex items-center justify-center rounded-lg text-red-600 hover:bg-red-100 transition-colors">
+                    <Icon name="close" size={14} />
+                  </button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-2">
+                  <button type="button" onClick={function () { setCameraFor('restro') }}
+                    className="h-12 inline-flex items-center justify-center gap-2 text-[13px] font-bold text-slate-700 border border-slate-200 bg-white rounded-xl hover:border-indigo-400 hover:text-indigo-600 transition-colors">
+                    <Icon name="camera" size={16} />
+                    Camera
+                  </button>
+                  <label className="h-12 inline-flex items-center justify-center gap-2 text-[13px] font-bold text-slate-700 border border-slate-200 bg-white rounded-xl cursor-pointer hover:border-indigo-400 hover:text-indigo-600 transition-colors">
+                    <Icon name="gallery" size={16} />
+                    Gallery
+                    <input type="file" accept="image/*" className="sr-only"
+                      onChange={function (e) { if (e.target.files?.[0]) setRestroImage(e.target.files[0]); e.target.value = '' }} />
+                  </label>
+                </div>
+              )}
+            </div>
+
+            {restroError && (
+              <p className="flex items-start gap-2 px-3 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-[12.5px] font-semibold text-rose-700">
+                {restroError}
+              </p>
+            )}
+            </>
+            )
+          })()}
+
           <div className="flex gap-3 pt-1">
             <button type="button" onClick={function () { setCollectModal(false) }}
               className="flex-1 h-12 rounded-xl text-[14px] font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 active:scale-[0.98] transition-all">
@@ -3680,7 +3952,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                     </>
                   )}
               </button>
-            ) : (
+            ) : collectKind === 'other_income' ? (
               (function () {
                 var canSubmitOI = otherIncomeTypeId && otherIncomeAmount && Number(otherIncomeAmount) > 0 && otherIncomeDate &&
                   otherIncomeMode && (otherIncomeMode === 'cash' || otherIncomeBankPaymentType) &&
@@ -3705,6 +3977,29 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                   </button>
                 )
               })()
+            ) : (
+              (function () {
+                var restroTotalPaise2 = restroFormTotalPaise()
+                var canSubmitRestro = restroLocation && restroDate && restroTotalPaise2 > 0 && !restroSaving
+                return (
+                  <button type="button" onClick={submitRestroCollection} disabled={!canSubmitRestro}
+                    className={"flex-1 h-12 inline-flex items-center justify-center gap-1.5 rounded-xl text-[14px] font-bold text-white transition-all " +
+                      (canSubmitRestro
+                        ? "bg-gradient-to-b from-indigo-500 to-indigo-600 shadow-[0_2px_8px_rgba(79,70,229,0.30)] hover:from-indigo-600 hover:to-indigo-700 active:scale-[0.98]"
+                        : "bg-slate-300 cursor-not-allowed")}>
+                    {restroSaving
+                      ? 'Saving…'
+                      : (
+                        <>
+                          Collect
+                          {restroTotalPaise2 > 0 && (
+                            <span className="tabular-nums" data-notranslate>{formatPoints(restroTotalPaise2)}</span>
+                          )}
+                        </>
+                      )}
+                  </button>
+                )
+              })()
             )}
           </div>
         </div>
@@ -3713,6 +4008,9 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
         )}
         {cameraFor === 'other_income' && (
           <CameraCapture onCapture={function (file) { setOtherIncomeImage(file); setCameraFor(null) }} onClose={function () { setCameraFor(null) }} />
+        )}
+        {cameraFor === 'restro' && (
+          <CameraCapture onCapture={function (file) { setRestroImage(file); setCameraFor(null) }} onClose={function () { setCameraFor(null) }} />
         )}
       </BottomSheet>
     )
@@ -4192,6 +4490,10 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                   enrichLine = <p className="text-[11px] text-emerald-600 truncate">💰 Other Income{t.payment_mode ? ' · ' + t.payment_mode : ''}</p>
                 } else if (t.reference_type === 'other_income_cancel') {
                   enrichLine = <p className="text-[11px] text-rose-600 truncate">🔁 Cancellation reversal</p>
+                } else if (t.reference_type === 'restro_collection') {
+                  enrichLine = <p className="text-[11px] text-teal-600 truncate">🍽 Restro Collection{t.payment_mode ? ' · ' + t.payment_mode : ''}</p>
+                } else if (t.reference_type === 'restro_collection_cancel') {
+                  enrichLine = <p className="text-[11px] text-rose-600 truncate">🔁 Cancellation reversal</p>
                 } else if (isEpc) {
                   enrichLine = <p className="text-[11px] text-emerald-600 truncate">🍽 Extra Plates · {epcHit.epc.extras_charged}{epcHit.epc.payment_mode ? ' · ' + epcHit.epc.payment_mode : ''}</p>
                 } else if (isEpcCancel) {
@@ -4206,6 +4508,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                 var epcCancellable = isEpc && epcHit.epc.status !== 'cancelled' && (isAdmin || epcHit.epc.collected_by === profile.id)
                 var collCancellable = t.reference_type === 'collection' && !isCancelled && (isAdmin || t.performed_by === profile.id)
                 var oiCancellable = t.reference_type === 'other_income' && !isCancelled && (isAdmin || t.performed_by === profile.id)
+                var restroCancellable = t.reference_type === 'restro_collection' && !isCancelled && (isAdmin || t.performed_by === profile.id)
                 var transferCancellable = t.reference_type === 'transfer' && !isCancelled && canCancelTransfer
                 var isExpRow = (t.reference_type === 'expense' || t.reference_type === 'expense_refund') && t.reference_id
                 var isPayRow = PAYMENT_REF_TYPES.indexOf(t.reference_type) !== -1
@@ -4265,6 +4568,12 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                         )}
                         {oiCancellable && (
                           <button onClick={function (ev) { ev.stopPropagation(); openCancel(t, 'other_income') }}
+                            className="px-2 py-1 text-[10px] font-bold text-red-700 bg-red-50 border border-red-200 rounded hover:bg-red-100 transition-colors">
+                            🚫 Cancel
+                          </button>
+                        )}
+                        {restroCancellable && (
+                          <button onClick={function (ev) { ev.stopPropagation(); openCancel(t, 'restro') }}
                             className="px-2 py-1 text-[10px] font-bold text-red-700 bg-red-50 border border-red-200 rounded hover:bg-red-100 transition-colors">
                             🚫 Cancel
                           </button>
@@ -4980,6 +5289,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     var epcCancellable = isEpc && epcHit.epc.status !== 'cancelled' && (isAdmin || epcHit.epc.collected_by === profile.id)
     var collCancellable = t.reference_type === 'collection' && !isCancelled && (isAdmin || t.performed_by === profile.id)
     var oiCancellable = t.reference_type === 'other_income' && !isCancelled && (isAdmin || t.performed_by === profile.id)
+    var restroCancellable = t.reference_type === 'restro_collection' && !isCancelled && (isAdmin || t.performed_by === profile.id)
     var fullListTr = t.reference_type === 'transfer' && t.reference_id ? transferParties[t.reference_id] : null
     var fullListCpName = fullListTr ? walletProfiles[t.type === 'debit' ? fullListTr.to_user_id : fullListTr.from_user_id]?.name : null
     var transferCancellable = t.reference_type === 'transfer' && !isCancelled && canCancelTransfer
@@ -5526,6 +5836,12 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
             )}
             {oiCancellable && (
               <button onClick={function (ev) { ev.stopPropagation(); openCancel(t, 'other_income') }}
+                className="mt-1.5 ml-1 px-2 py-1 text-[10px] font-bold text-red-700 bg-red-50 border border-red-200 rounded hover:bg-red-100 transition-colors">
+                🚫 Cancel
+              </button>
+            )}
+            {restroCancellable && (
+              <button onClick={function (ev) { ev.stopPropagation(); openCancel(t, 'restro') }}
                 className="mt-1.5 ml-1 px-2 py-1 text-[10px] font-bold text-red-700 bg-red-50 border border-red-200 rounded hover:bg-red-100 transition-colors">
                 🚫 Cancel
               </button>
