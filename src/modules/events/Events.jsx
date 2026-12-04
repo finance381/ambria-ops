@@ -13,6 +13,7 @@ import Icon from '../../components/ui/Icon'
 import { appConfirm } from '../../components/ui/AppDialog'
 import EventDatePicker from '../../components/ui/EventDatePicker'
 import VoiceInput from '../../components/ui/VoiceInput'
+import SearchDropdown from '../../components/ui/SearchDropdown'
 import GroupPnL from './GroupPnL'
 
 var lastSyncTime = 0
@@ -641,17 +642,12 @@ function Events({ profile }) {
               </select>
               <Icon name="chevronDown" size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
             </div>
-            <div className="relative">
-              <Icon name="user" size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
-              <select value={salesFilter}
-                onChange={function (e) { setSalesFilter(e.target.value); setPage(1) }}
-                aria-label="Sales person"
-                className={CTL + ' w-full pl-8 pr-8 appearance-none bg-white ' + (salesFilter ? '' : 'text-slate-500')}>
-                <option value="">All users</option>
-                {salesNames.map(function (s) { return <option key={s} value={s}>{s}</option> })}
-              </select>
-              <Icon name="chevronDown" size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
-            </div>
+            <SearchDropdown
+              items={salesNames.map(function (s) { return { value: s, label: s } })}
+              value={salesFilter}
+              onChange={function (v) { setSalesFilter(v); setPage(1) }}
+              placeholder="All users"
+              noVoice />
             <div className="flex items-stretch bg-white border border-slate-200 rounded-xl overflow-hidden">
               <div className="flex-1 min-w-0">
                 <EventDatePicker value={dateFrom} placeholder="From" collapsible includePast plain
