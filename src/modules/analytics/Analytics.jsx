@@ -185,6 +185,26 @@ function prevRange(from, to) {
   return { from: iso(pf), to: iso(pt) }
 }
 function inRange(d, from, to) { return !!d && d >= from && d <= to }
+// One wide fetch covers every preset -- This FY plus an equal period before
+// it (for the tiles' deltas), up to today. Switching This month / Last
+// month / 90 days / FY then only re-filters what is already loaded, with no
+// new request; only a custom range outside it fetches again.
+// First load reads just the picked range (fast first paint); once that is
+// on screen `wide` flips and the full window loads quietly behind it.
+function loadWindowFor(f, cur, wide) {
+  var needFrom = prevRange(f.from, f.to).from
+  var covers = cur && cur.basis === f.basis && cur.from <= needFrom && cur.to >= f.to
+  if (covers && (cur.wide || !wide)) return cur
+  if (!wide) return { from: needFrom, to: f.to, basis: f.basis, wide: false }
+  var t = iso(new Date())
+  var fy = presetRange('fy')
+  var wf = prevRange(fy.from, fy.to).from
+  return { from: needFrom < wf ? needFrom : wf, to: f.to > t ? f.to : t, basis: f.basis, wide: true }
+}
+// is the selection inside the data already on screen?
+function windowCovers(w, f) {
+  return !!(w && w.basis === f.basis && w.from <= prevRange(f.from, f.to).from && w.to >= f.to)
+}
 
 function bucketOf(buckets, date) {
   if (!date) return -1
@@ -889,7 +909,7 @@ function withBasis(f, basis) {
 // Where the compact bar parks: just under the admin header (h-14, sticky).
 var STICKY_TOP = 64
 
-function FilterPanel({ f, setF, bases, dims, onReset, right, footer }) {
+function FilterPanel({ f, setF, bases, dims, onReset, right, footer, active }) {
   function set(k, v) { var o = {}; o[k] = v; setF(Object.assign({}, f, o)) }
   var applied = dims.filter(function (d) { return f[d.key] }).length + (f.dept ? 1 : 0)
   // Once the full panel has scrolled up out of sight, a compact copy of the
@@ -902,6 +922,8 @@ function FilterPanel({ f, setF, bases, dims, onReset, right, footer }) {
     function check() {
       var el = panelRef.current
       if (!el) return
+      // inside a hidden tab: never pin
+      if (el.offsetParent === null) { setBox(null); setMore(false); return }
       var r = el.getBoundingClientRect()
       if (r.bottom < STICKY_TOP + 8) setBox({ left: r.left, width: r.width })
       else { setBox(null); setMore(false) }
@@ -910,7 +932,7 @@ function FilterPanel({ f, setF, bases, dims, onReset, right, footer }) {
     window.addEventListener('scroll', check, { passive: true })
     window.addEventListener('resize', check)
     return function () { window.removeEventListener('scroll', check); window.removeEventListener('resize', check) }
-  }, [])
+  }, [active])
 
   var compact = box && createPortal(
     <div className="fixed z-[900] an-drop" style={{ top: STICKY_TOP, left: box.left, width: box.width }}>
@@ -1003,12 +1025,11 @@ var W2 = 'lg:col-span-2'
 //   in here; leads closed after that are kept and marked closed.
 // - Contracts done: contracts signed in the period (fn_analytics_contracts),
 //   exactly LMS's "Contract Done" -- matched 34 = 34 for Venue, Nov 2026.
-// - Lead → contract = contracts done ÷ leads, same as LMS's conversion.
 // - Attempted = a real follow-up entry exists (LMS "Attempted").
 
 var LEAD_FILTER_DEFAULT = function () { return Object.assign({ preset: 'month', basis: 'entry', dept: '', venue: '', sales: '', priority: '', source: '', status: '', leadType: '' }, presetRange('month')) }
 
-function LeadLevel() {
+function LeadLevel({ active }) {
   var [fSel, setF] = useState(LEAD_FILTER_DEFAULT)
   var [rows, setRows] = useState([])
   var [contracts, setContracts] = useState([])
@@ -1028,33 +1049,43 @@ function LeadLevel() {
   // loads, the old data is still on screen -- count it with its OWN dates,
   // not the new ones, or it flashes a wrong in-between number first
   var [shownRange, setShownRange] = useState(null)
-  var f = loading && shownRange ? Object.assign({}, fSel, shownRange) : fSel
+  var [wide, setWide] = useState(false)
+  var [shownWin, setShownWin] = useState(null)
+  // the data on screen already covers the selection: a background load (the
+  // wide window, a sync) must not hide it or show "Updating"
+  var covered = windowCovers(shownWin, fSel)
+  var busy = loading && !covered
+  var f = busy && shownRange ? Object.assign({}, fSel, shownRange) : fSel
+  var winRef = useRef(null)
+  winRef.current = loadWindowFor(fSel, winRef.current, wide)
+  var win = winRef.current
 
   useEffect(function () {
     var cancelled = false
     setLoading(true); setError('')
     var range = { from: fSel.from, to: fSel.to, basis: fSel.basis }
+    var w = win
     var col = fSel.basis === 'function' ? 'first_function_date' : 'entry_date'
     // read the previous equal-length period too, for the tiles' deltas
-    var from = prevRange(fSel.from, fSel.to).from
+    var from = win.from
     Promise.all([
       loadLmsNames().then(function () { return fetchAll(function () {
-        return supabase.from('lms_leads').select(LEAD_COLS).gte(col, from).lte(col, fSel.to).order(col, { ascending: true })
+        return supabase.from('lms_leads').select(LEAD_COLS).gte(col, from).lte(col, win.to).order(col, { ascending: true })
       }) }),
-      fetchAll(function () { return supabase.rpc('fn_analytics_contracts', { p_from: from, p_to: fSel.to, p_basis: fSel.basis === 'function' ? 'function' : 'contract' }) })
+      fetchAll(function () { return supabase.rpc('fn_analytics_contracts', { p_from: from, p_to: win.to, p_basis: fSel.basis === 'function' ? 'function' : 'contract' }) })
         .catch(function () { return [] }),
       // contracts whose LEAD came in this period (or whose function falls in
       // it) -- the converted leads, which LMS's lead list no longer shows
-      fetchAll(function () { return supabase.rpc('fn_analytics_contracts', { p_from: from, p_to: fSel.to, p_basis: fSel.basis === 'function' ? 'function' : 'lead' }) })
+      fetchAll(function () { return supabase.rpc('fn_analytics_contracts', { p_from: from, p_to: win.to, p_basis: fSel.basis === 'function' ? 'function' : 'lead' }) })
         .catch(function () { return [] }),
     ]).then(function (res) {
-      if (!cancelled) { setRows(res[0]); setContracts(nameContracts(res[1])); setConvContracts(nameContracts(res[2])); setLoading(false); setReady(true); setShownRange(range) }
+      if (!cancelled) { setRows(res[0]); setContracts(nameContracts(res[1])); setConvContracts(nameContracts(res[2])); setLoading(false); setReady(true); setShownRange(range); setShownWin(w); setWide(true) }
     }).catch(function (e) {
       if (!cancelled) { setError(e.message || 'Could not load leads'); setLoading(false) }
     })
     supabase.from('lms_leads_sync_state').select('*').then(function (r) { if (!cancelled) setSyncState(r.data || []) })
     return function () { cancelled = true }
-  }, [fSel.from, fSel.to, fSel.basis, reload])
+  }, [win.from, win.to, win.basis, reload])
 
   // The button does a quick sync: just the first LMS pages of each
   // department (the newest / most recently touched leads). Reading the whole
@@ -1118,11 +1149,15 @@ function LeadLevel() {
   var opts = useMemo(function () {
     return {
       venue: uniq(allLeads, function (r) { return r.venue_name }),
-      sales: uniq(allLeads.map(function (r) { return { s: salespersonOf(r) } }).concat(contracts.map(function (c) { return { s: c.salesperson || 'Unassigned' } })), function (x) { return x.s }),
+      // only the people of the picked department (the picked name kept, so
+      // it never vanishes from its own dropdown)
+      sales: uniq(allLeads.filter(function (r) { return !f.dept || r.department === f.dept }).map(function (r) { return { s: salespersonOf(r) } })
+        .concat(contracts.filter(function (c) { return !f.dept || c.department === f.dept }).map(function (c) { return { s: c.salesperson || 'Unassigned' } }))
+        .concat(f.sales ? [{ s: f.sales }] : []), function (x) { return x.s }),
       priority: uniq(allLeads, function (r) { return r.priority }),
       source: uniq(allLeads, function (r) { return r.enquiry_mode }),
     }
-  }, [allLeads, contracts])
+  }, [allLeads, contracts, f.dept, f.sales])
 
   function matchDims(r) {
     if (f.dept && r.department !== f.dept) return false
@@ -1209,9 +1244,15 @@ function LeadLevel() {
   })
   var convB = buckets.list.map(function (b, i) { return leadsB[i] ? pct(wonB[i] || 0, leadsB[i]) : 0 })
   var visitRateB = buckets.list.map(function (b, i) { return realB[i] ? pct(visitB[i] || 0, realB[i]) : 0 })
+  // contracts signed, split by where their lead came from: a lead of this
+  // period, or an older one (incl. Decor, where LMS keeps no lead date)
+  var newLeadB = [], oldLeadB = []
   cList.forEach(function (c) {
     var i = bucketOf(buckets.list, f.basis === 'function' ? c.first_function_date : c.contract_date)
-    if (i >= 0) doneB[i] = (doneB[i] || 0) + 1
+    if (i < 0) return
+    doneB[i] = (doneB[i] || 0) + 1
+    if (inRange(c.lead_entry_date, f.from, f.to)) newLeadB[i] = (newLeadB[i] || 0) + 1
+    else oldLeadB[i] = (oldLeadB[i] || 0) + 1
   })
 
   // leads (a) vs contracts done (b) per name, e.g. per source or salesperson
@@ -1276,11 +1317,14 @@ function LeadLevel() {
 
   return (
     <div className="space-y-4">
-      <FilterPanel f={fSel} setF={setF} onReset={function () { setF(LEAD_FILTER_DEFAULT()) }}
-        bases={[{ value: 'entry', label: 'Lead date' }, { value: 'function', label: 'Function date' }]}
+      <FilterPanel active={active} f={fSel} setF={setF} onReset={function () { setF(LEAD_FILTER_DEFAULT()) }}
+        // one date only -- the enquiry date -- so a new user isn't left
+        // choosing between lead / function dates here (by-event-date views
+        // live on the Contract tab)
+        bases={[{ value: 'entry', label: 'Enquiry date' }]}
         dims={[
           { key: 'venue', label: 'Venue', options: opts.venue, allLabel: 'All venues' },
-          { key: 'sales', label: 'Salesperson', options: opts.sales, allLabel: 'Everyone' },
+          { key: 'sales', label: 'Salesperson', options: opts.sales, allLabel: f.dept ? 'Everyone in ' + f.dept : 'Everyone' },
           { key: 'source', label: 'Source', options: opts.source, allLabel: 'All sources' },
           { key: 'priority', label: 'Priority', options: opts.priority },
           { key: 'status', label: 'Status', options: STATUS_ORDER },
@@ -1302,7 +1346,7 @@ function LeadLevel() {
           <div className="space-y-1">
             <p className="inline-flex items-start gap-1.5 text-[11.5px] text-slate-500">
               <Icon name="info" size={13} className="shrink-0 mt-px text-slate-400" />
-              <span>Leads = open leads + leads that converted to a contract. Dead / Waste leads are not counted.</span>
+              <span>Dates = when the enquiry came in. Leads = open leads + leads that converted to a contract. Dead / Waste leads are not counted.</span>
             </p>
             {syncMsg && <p className="text-[12px] text-slate-600">{syncMsg}</p>}
             {syncErrors.length > 0 && !syncMsg && (
@@ -1316,10 +1360,10 @@ function LeadLevel() {
       {error ? <p className="text-[13px] text-red-600">{error}</p> : loading && !ready ? (
         <p className="py-16 text-center text-[13px] text-slate-400">Loading leads…</p>
       ) : (
-        <div className="space-y-4" aria-busy={loading}
+        <div className="space-y-4" aria-busy={busy}
           key={shownRange ? shownRange.from + shownRange.to + shownRange.basis : 'first'}
-          style={loading ? { visibility: 'hidden' } : null}>
-          {loading && <UpdatingPill />}
+          style={busy ? { visibility: 'hidden' } : null}>
+          {busy && active && <UpdatingPill />}
           <SectionTitle icon="chart" title="Overview" sub="This period, and the change against the previous period of the same length" />
           <div style={tilesGrid}>
             <Tile icon="users" label={isFn ? 'Leads for these dates' : 'Total leads'} value={num(total)} sub={num(openCount) + ' still open'} accent={S[0]} delta={{ cur: total, prev: prev.total }} spark={leadsB} />
@@ -1334,15 +1378,16 @@ function LeadLevel() {
               <>
                 <Tile icon="checkCircle" label="Converted" value={num(won)} sub="leads that became a contract" accent={S[5]} tone="text-emerald-700" delta={{ cur: won, prev: prev.won }} spark={wonB} />
                 <Tile icon="percent" label="Lead → conversion" value={total ? pct(won, total) + '%' : '—'} sub={num(won) + ' of ' + num(total) + ' leads'} accent={S[1]} delta={{ cur: pct(won, total), prev: prev.conv, kind: 'pts' }} spark={convB} />
-                <Tile icon="fileText" label="Contracts signed" value={num(done)} sub="in this period, from any lead" accent={S[5]} delta={{ cur: done, prev: prev.done }} spark={doneB} />
               </>
             )}
             <Tile icon="clock" label="Follow-ups today" value={num(dueToday)} sub={num(overdue) + ' overdue'} accent={S[3]} tone={overdue > 0 ? 'text-red-600' : null} />
           </div>
 
           <div className={G3}>
-            <Card className={W2} title={'Leads and contracts, ' + unit} sub={'Leads by ' + (f.basis === 'function' ? 'function date' : 'lead date') + ' · contracts by ' + (f.basis === 'function' ? 'function date' : 'contract date')}>
-              <LineChart area buckets={buckets.list} series={[{ name: 'Leads', color: S[0], values: leadsB }, { name: isFn ? 'Contracts booked' : 'Contracts signed', color: S[1], values: doneB }]} />
+            <Card className={W2} title={'Leads and contracts, ' + unit} sub={isFn ? 'Leads and contracts by function date' : 'Leads by enquiry date · contracts by signing date, split by when their lead came in'}>
+              <LineChart area buckets={buckets.list} series={isFn
+                ? [{ name: 'Leads', color: S[0], values: leadsB }, { name: 'Contracts booked', color: S[1], values: doneB }]
+                : [{ name: 'Leads', color: S[0], values: leadsB }, { name: "Contracts from this period's leads", color: S[2], values: newLeadB }, { name: 'Contracts from older leads', color: S[1], values: oldLeadB }]} />
             </Card>
             <Card title="Lead status" sub="Where every lead in this period stands">
               <Donut parts={statusParts} centerLabel="leads" />
@@ -1564,12 +1609,11 @@ function LostLeads({ lostList, list }) {
 
 // ═════════════════════ Contract level ═════════════════════
 
-var CONTRACT_FILTER_DEFAULT = function () { return Object.assign({ preset: 'month', basis: 'function', dept: '', venue: '', sales: '', priority: '', source: '', leadType: '' }, presetRange('month', 'function')) }
+var CONTRACT_FILTER_DEFAULT = function () { return Object.assign({ preset: 'month', basis: 'contract', dept: '', venue: '', sales: '', priority: '', source: '', leadType: '' }, presetRange('month', 'contract')) }
 
-function ContractLevel() {
+function ContractLevel({ active }) {
   var [fSel, setF] = useState(CONTRACT_FILTER_DEFAULT)
   var [rows, setRows] = useState([])
-  var [leads, setLeads] = useState([])
   var [loading, setLoading] = useState(true)
   // after the first load, a filter change keeps the old charts on screen
   // (dimmed) instead of swapping them for 'Loading…' -- that shrank the page
@@ -1587,26 +1631,33 @@ function ContractLevel() {
   // loads, the old data is still on screen -- count it with its OWN dates,
   // not the new ones, or it flashes a wrong in-between number first
   var [shownRange, setShownRange] = useState(null)
-  var f = loading && shownRange ? Object.assign({}, fSel, shownRange) : fSel
+  var [wide, setWide] = useState(false)
+  var [shownWin, setShownWin] = useState(null)
+  // the data on screen already covers the selection: a background load (the
+  // wide window, a sync) must not hide it or show "Updating"
+  var covered = windowCovers(shownWin, fSel)
+  var busy = loading && !covered
+  var f = busy && shownRange ? Object.assign({}, fSel, shownRange) : fSel
+  var winRef = useRef(null)
+  winRef.current = loadWindowFor(fSel, winRef.current, wide)
+  var win = winRef.current
 
   useEffect(function () {
     var cancelled = false
     setLoading(true); setError('')
     var range = { from: fSel.from, to: fSel.to, basis: fSel.basis }
-    var from = prevRange(fSel.from, fSel.to).from
+    var w = win
+    var from = win.from
     Promise.all([
-      loadLmsNames().then(function () { return fetchAll(function () { return supabase.rpc('fn_analytics_contracts', { p_from: from, p_to: fSel.to, p_basis: fSel.basis }) }) }),
-      loadLmsNames().then(function () { return fetchAll(function () {
-        return supabase.from('lms_leads').select('department, venue_name, assigned_lms_id, assigned_name, entry_by_lms_id, entry_by_name, priority, enquiry_mode, lead_type, cancelled, closed, contract_no, entry_date')
-          .gte('entry_date', from).lte('entry_date', fSel.to).eq('cancelled', false)
-      }) }).catch(function () { return [] }),
+      // contracts only -- leads live on the Lead tab
+      loadLmsNames().then(function () { return fetchAll(function () { return supabase.rpc('fn_analytics_contracts', { p_from: from, p_to: win.to, p_basis: fSel.basis }) }) }),
     ]).then(function (res) {
-      if (!cancelled) { setRows(nameContracts(res[0])); setLeads(res[1].filter(function (r) { return !(r.closed && !r.contract_no) })); setLoading(false); setReady(true); setShownRange(range) }
+      if (!cancelled) { setRows(nameContracts(res[0])); setLoading(false); setReady(true); setShownRange(range); setShownWin(w); setWide(true) }
     }).catch(function (e) {
       if (!cancelled) { setError(e.message || 'Could not load contracts'); setLoading(false) }
     })
     return function () { cancelled = true }
-  }, [fSel.from, fSel.to, fSel.basis, reload])
+  }, [win.from, win.to, win.basis, reload])
 
   useEffect(function () {
     supabase.from('events').select('synced_at').not('synced_at', 'is', null).order('synced_at', { ascending: false }).limit(1)
@@ -1645,11 +1696,12 @@ function ContractLevel() {
   var opts = useMemo(function () {
     return {
       venue: uniq(rows, function (r) { return r.venue_name }),
-      sales: uniq(rows, function (r) { return r.salesperson || 'Unassigned' }),
+      sales: uniq(rows.filter(function (r) { return !f.dept || r.department === f.dept })
+        .concat(f.sales ? [{ salesperson: f.sales }] : []), function (r) { return r.salesperson || 'Unassigned' }),
       priority: uniq(rows, function (r) { return r.priority }),
       source: uniq(rows, function (r) { return r.enquiry_mode }),
     }
-  }, [rows])
+  }, [rows, f.dept, f.sales])
 
   function match(r, salesFn, typeKey) {
     if (f.dept && r.department !== f.dept) return false
@@ -1663,16 +1715,26 @@ function ContractLevel() {
   var salesOfC = function (x) { return x.salesperson || 'Unassigned' }
   var pr = prevRange(f.from, f.to)
   var cDate = function (r) { return f.basis === 'function' ? r.first_function_date : r.contract_date }
-  var list = rows.filter(function (r) { return match(r, salesOfC, 'contract_type') && inRange(cDate(r), f.from, f.to) })
-  var listPrev = rows.filter(function (r) { return match(r, salesOfC, 'contract_type') && inRange(cDate(r), pr.from, pr.to) })
-  var leadList = leads.filter(function (r) { return match(r, salespersonOf, 'lead_type') && inRange(r.entry_date, f.from, f.to) })
-  var leadPrev = leads.filter(function (r) { return match(r, salespersonOf, 'lead_type') && inRange(r.entry_date, pr.from, pr.to) })
+  // LMS stores these amounts halved; the x2 switch shows the full value.
+  // Doubling the rows once makes every tile, chart and table follow.
+  var [double, setDouble] = useState(function () { try { return localStorage.getItem('analytics.x2') === '1' } catch (e) { return false } })
+  function toggleDouble() {
+    setDouble(function (v) { try { localStorage.setItem('analytics.x2', v ? '0' : '1') } catch (e) {} return !v })
+  }
+  var rowsX = useMemo(function () {
+    if (!double) return rows
+    var x2 = function (v) { return v == null ? v : Number(v) * 2 }
+    return rows.map(function (r) {
+      return Object.assign({}, r, { package_paise: x2(r.package_paise), advance_paise: x2(r.advance_paise), venue_rental_paise: x2(r.venue_rental_paise), venue_revenue_paise: x2(r.venue_revenue_paise) })
+    })
+  }, [rows, double])
+  var list = rowsX.filter(function (r) { return match(r, salesOfC, 'contract_type') && inRange(cDate(r), f.from, f.to) })
+  var listPrev = rowsX.filter(function (r) { return match(r, salesOfC, 'contract_type') && inRange(cDate(r), pr.from, pr.to) })
   var prevN = listPrev.length, prevPkg = sum(listPrev, 'package_paise')
 
   var n = list.length
   var pkg = sum(list, 'package_paise')
   var fns = sum(list, 'function_count')
-  var leadCount = leadList.length
 
   var buckets = bucketsFor(f.from, f.to)
   var cntB = [], valB = []
@@ -1696,22 +1758,24 @@ function ContractLevel() {
   var byDept = DEPTS.filter(function (d) { return !f.dept || d === f.dept }).map(function (d) {
     var rs = list.filter(function (r) { return r.department === d })
     var p = sum(rs, 'package_paise')
-    return { label: d, rows: rs, a: rs.length, v: p, avg: rs.length ? p / rs.length : 0, leads: leadList.filter(function (r) { return r.department === d }).length, note: rs.length + ' contracts' }
+    return { label: d, rows: rs, a: rs.length, v: p, avg: rs.length ? p / rs.length : 0, note: rs.length + ' contracts' }
   })
   var valueSeries = [{ key: 'v', name: 'Package value', color: S[0] }]
   var countSeries = [{ key: 'a', name: 'Contracts', color: S[0] }]
 
   function deptRow(g) {
-    return [g.label, num(g.a), money(g.v), g.a ? money(g.v / g.a) : '—', num(g.leads), g.leads ? pct(g.a, g.leads) + '%' : '—']
+    return [g.label, num(g.a), money(g.v), g.a ? money(g.v / g.a) : '—']
   }
 
   return (
     <div className="space-y-4">
-      <FilterPanel f={fSel} setF={setF} onReset={function () { setF(CONTRACT_FILTER_DEFAULT()) }}
-        bases={[{ value: 'function', label: 'Function date' }, { value: 'contract', label: 'Contract date' }]}
+      <FilterPanel active={active} f={fSel} setF={setF} onReset={function () { setF(CONTRACT_FILTER_DEFAULT()) }}
+        // one date only -- the date the contract was signed -- same as the
+        // Lead tab's single enquiry date, so there is nothing to choose
+        bases={[{ value: 'contract', label: 'Contract date' }]}
         dims={[
           { key: 'venue', label: 'Venue', options: opts.venue, allLabel: 'All venues' },
-          { key: 'sales', label: 'Salesperson', options: opts.sales, allLabel: 'Everyone' },
+          { key: 'sales', label: 'Salesperson', options: opts.sales, allLabel: f.dept ? 'Everyone in ' + f.dept : 'Everyone' },
           { key: 'source', label: 'Source', options: opts.source, allLabel: 'All sources' },
           { key: 'priority', label: 'Priority', options: opts.priority },
           { key: 'leadType', label: 'Contract type', options: [{ value: 'I', label: 'In-house' }, { value: 'O', label: 'Outdoor' }] },
@@ -1728,22 +1792,37 @@ function ContractLevel() {
             </button>
           </div>
         )}
-        footer={syncMsg ? <p className="text-[12px] text-slate-600">{syncMsg}</p> : null} />
+        footer={(
+          <div className="space-y-1">
+            <p className="inline-flex items-start gap-1.5 text-[11.5px] text-slate-500">
+              <Icon name="info" size={13} className="shrink-0 mt-px text-slate-400" />
+              <span>Dates = when the contract was signed: what was sold in this period, whenever the function is.</span>
+            </p>
+            {syncMsg && <p className="text-[12px] text-slate-600">{syncMsg}</p>}
+          </div>
+        )} />
 
       {error ? <p className="text-[13px] text-red-600">{error}</p> : loading && !ready ? (
         <p className="py-16 text-center text-[13px] text-slate-400">Loading contracts…</p>
       ) : (
-        <div className="space-y-4" aria-busy={loading}
+        <div className="space-y-4" aria-busy={busy}
           key={shownRange ? shownRange.from + shownRange.to + shownRange.basis : 'first'}
-          style={loading ? { visibility: 'hidden' } : null}>
-          {loading && <UpdatingPill />}
-          <SectionTitle icon="chart" title="Overview" sub="This period, and the change against the previous period of the same length" />
+          style={busy ? { visibility: 'hidden' } : null}>
+          {busy && active && <UpdatingPill />}
+          <SectionTitle icon="chart" title="Overview" sub="This period, and the change against the previous period of the same length"
+            right={(
+              <button type="button" role="switch" aria-checked={double} onClick={toggleDouble} title="LMS stores amounts halved: show them x2"
+                className="inline-flex items-center gap-2 h-8 pl-2 pr-3 rounded-full bg-slate-100 hover:bg-slate-200 text-[12px] font-semibold text-slate-600 transition-colors">
+                <span className={'relative w-7 h-4 rounded-full transition-colors ' + (double ? 'bg-slate-600' : 'bg-slate-300')}>
+                  <span className={'absolute top-0.5 w-3 h-3 rounded-full bg-white shadow transition-[left] ' + (double ? 'left-3.5' : 'left-0.5')} />
+                </span>
+                Values x2
+              </button>
+            )} />
           <div style={tilesGrid}>
             <Tile icon="fileText" label="Contracts" value={num(n)} sub={num(fns) + ' functions'} accent={S[0]} delta={{ cur: n, prev: prevN }} spark={cntB} />
             <Tile icon="rupee" label="Package value" value={money(pkg)} sub="LMS total package" accent={S[5]} delta={{ cur: pkg, prev: prevPkg }} spark={valB} />
             <Tile icon="chart" label="Average deal" value={n ? money(pkg / n) : '—'} accent={S[0]} delta={{ cur: n ? pkg / n : 0, prev: prevN ? prevPkg / prevN : null }} />
-            <Tile icon="users" label="Leads received" value={num(leadCount)} sub="in the same period" accent={S[3]} delta={{ cur: leadCount, prev: leadPrev.length }} />
-            <Tile icon="percent" label="Lead → contract" value={leadCount ? pct(n, leadCount) + '%' : '—'} sub={num(n) + ' ÷ ' + num(leadCount)} accent={S[1]} delta={{ cur: pct(n, leadCount), prev: pct(prevN, leadPrev.length), kind: 'pts' }} />
           </div>
 
           <div className={G3}>
@@ -1768,9 +1847,6 @@ function ContractLevel() {
           <div className={G3}>
             <SalesByDept list={list} kind="revenue" />
             <SalesByDept list={list} kind="count" />
-            <Card title="Lead → contract by department" sub="Contracts in this period ÷ leads received in it (can pass 100%: contracts also come from older leads)">
-              <Meters items={byDept.map(function (g) { return { label: g.label, part: g.a, whole: g.leads, color: DEPT_COLOR[g.label] } })} />
-            </Card>
 
             <Card title="Revenue by venue"><HBars items={perGroup(function (r) { return r.venue_name })} series={valueSeries} fmt={money} limit={8} /></Card>
             <Card title="Source" sub="Enquiry mode, by package value"><HBars items={perGroup(function (r) { return r.enquiry_mode })} series={valueSeries} fmt={money} limit={8} /></Card>
@@ -1780,9 +1856,9 @@ function ContractLevel() {
           <DataIssues list={list} />
 
           <Card title="By department" sub="Full figures">
-            <Table head={['Department', 'Contracts', 'Package value', 'Avg deal', 'Leads', 'Lead → contract']}
+            <Table head={['Department', 'Contracts', 'Package value', 'Avg deal']}
               rows={byDept.map(deptRow)}
-              foot={f.dept ? null : deptRow({ label: 'Total', a: n, v: pkg, leads: leadCount })} />
+              foot={f.dept ? null : deptRow({ label: 'Total', a: n, v: pkg })} />
           </Card>
 
           <Card title="Top contracts" sub={'By package value' + (n > 50 ? ' · top 50 of ' + num(n) : '')}>
@@ -1866,7 +1942,7 @@ function SalesByDept({ list, kind }) {
   var tabs = [{ value: '', label: 'All' }].concat(present.map(function (d) { return { value: d, label: d } }))
   var sub = kind === 'revenue'
     ? (dept === 'Venue' ? 'Venue rental, or menu value less the kitchen share on Venue + Menu' : dept ? 'Package value signed' : 'Venue: venue revenue · other departments: package value')
-    : 'Contracts signed'
+    : 'Contracts signed in this period'
   return (
     <Card title={kind === 'revenue' ? 'Revenue by salesperson' : 'Contracts by salesperson'} sub={sub}>
       {tabs.length > 2 && (
@@ -1914,6 +1990,11 @@ var MOTION_CSS = [
 
 function Analytics({ initialTab }) {
   var [tab, setTab] = useState(initialTab === 'contracts' ? 'contracts' : 'leads')
+  // a tab, once opened, stays mounted (just hidden) so switching back is
+  // instant -- no refetch, filters and scroll kept
+  // both mount up front: the other tab loads in the background, ready when
+  // opened
+  var opened = { leads: true, contracts: true }
   return (
     <div className="space-y-4">
       <style>{MOTION_CSS}</style>
@@ -1928,7 +2009,8 @@ function Analytics({ initialTab }) {
           )
         })}
       </div>
-      {tab === 'leads' ? <LeadLevel /> : <ContractLevel />}
+      {opened.leads && <div hidden={tab !== 'leads'}><LeadLevel active={tab === 'leads'} /></div>}
+      {opened.contracts && <div hidden={tab !== 'contracts'}><ContractLevel active={tab === 'contracts'} /></div>}
     </div>
   )
 }
