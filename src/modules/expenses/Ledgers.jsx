@@ -19,6 +19,29 @@ import BottomSheet from '../../components/ui/BottomSheet'
 
 var STATUS_LABELS = { recorded: 'Recorded', flagged: 'Resubmit', acknowledged: 'Acknowledged', deducted: 'Deducted' }
 
+// A small, tap-to-enlarge thumbnail for a cost-transfer row's receipt —
+// there's no single expense to click into for these rows (see
+// useExpenseDetailModal's own comment), so the image has to surface here
+// directly rather than behind the usual ExpenseDetail overlay.
+function ReceiptThumb({ path, onOpen }) {
+  var [failed, setFailed] = useState(false)
+  var url = getReceiptUrl(path)
+  if (!url) return null
+  return failed ? (
+    <span title="Image unavailable" className="mt-1 w-10 h-10 rounded-lg border border-slate-200 bg-slate-50 inline-flex items-center justify-center text-slate-300">
+      <Icon name="receipt" size={16} />
+    </span>
+  ) : (
+    <button type="button"
+      onClick={function (ev) { ev.stopPropagation(); onOpen(url) }}
+      aria-label="Receipt, tap to enlarge"
+      className="mt-1 block">
+      <img src={url} alt="Receipt" loading="lazy" onError={function () { setFailed(true) }}
+        className="w-10 h-10 rounded-lg border border-slate-200 bg-slate-50 object-cover" />
+    </button>
+  )
+}
+
 // One template for the header and all three levels of row. It was written out
 // four times, which is four chances for a column to stop lining up with its own
 // heading.
@@ -1503,14 +1526,7 @@ function Ledgers({ profile, onNavigateToExpenses, inAdmin }) {
                       </div>
                       <DescriptionNote text={r.remarks} label="Remarks" truncate={false} />
                       {r.venue_id && <p className="mt-1 text-[11.5px] text-slate-500">Venue: <span className="font-semibold text-slate-700">{venueMap[r.venue_id] || '—'}</span></p>}
-                      {r.receipt_path && (
-                        <button type="button"
-                          onClick={function (ev) { ev.stopPropagation(); setEnlargedReceipt(getReceiptUrl(r.receipt_path)) }}
-                          className="mt-1 inline-flex items-center gap-1 text-[11.5px] font-semibold text-indigo-600 hover:text-indigo-700">
-                          <Icon name="receipt" size={13} className="shrink-0" />
-                          View receipt
-                        </button>
-                      )}
+                      {r.receipt_path && <ReceiptThumb path={r.receipt_path} onOpen={setEnlargedReceipt} />}
                       {/* A line each, not a box each. The label over the value
                           in a bordered pill cost two lines and about 34px of
                           height to say one short thing — and a card that is
