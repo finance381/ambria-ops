@@ -185,6 +185,9 @@ function prevRange(from, to) {
   return { from: iso(pf), to: iso(pt) }
 }
 function inRange(d, from, to) { return !!d && d >= from && d <= to }
+// a filter value: '' (all), one name, or a list of names (multi-pick)
+function selList(v) { return Array.isArray(v) ? v : (v ? [v] : []) }
+function inSel(v, x) { var l = selList(v); return !l.length || l.indexOf(x) !== -1 }
 // One wide fetch covers every preset -- This FY plus an equal period before
 // it (for the tiles' deltas), up to today. Switching This month / Last
 // month / 90 days / FY then only re-filters what is already loaded, with no
@@ -834,11 +837,12 @@ function DeptChips({ value, onChange }) {
 // whenever the space below looks short, which it did right under the filter
 // row. This one always drops down, gets a search box for long lists, and
 // closes on Esc or a click outside.
-function MiniSelect({ label, value, onChange, options, allLabel }) {
+function MiniSelect({ label, value, onChange, options, allLabel, multi }) {
   var [open, setOpen] = useState(false)
   var [q, setQ] = useState('')
   var wrapRef = useRef(null)
-  var active = value !== '' && value != null
+  var picked = multi ? selList(value) : null
+  var active = multi ? picked.length > 0 : (value !== '' && value != null)
   var opts = [{ value: '', label: allLabel }].concat(options.map(function (o) {
     return typeof o === 'string' ? { value: o, label: o } : o
   }))
@@ -854,7 +858,19 @@ function MiniSelect({ label, value, onChange, options, allLabel }) {
     return function () { document.removeEventListener('pointerdown', onDoc); document.removeEventListener('keydown', onKey) }
   }, [open])
 
-  function pick(v) { onChange(v); setOpen(false); setQ('') }
+  function pick(v) {
+    // multi: ticking a name adds / removes it and keeps the list open;
+    // the 'all' row clears every tick
+    if (multi) {
+      if (v === '') { onChange([]); setOpen(false); setQ(''); return }
+      onChange(picked.indexOf(v) !== -1 ? picked.filter(function (x) { return x !== v }) : picked.concat([v]))
+      return
+    }
+    onChange(v); setOpen(false); setQ('')
+  }
+  var buttonText = multi
+    ? (picked.length === 0 ? allLabel : picked.length === 1 ? picked[0] : picked[0] + ' +' + (picked.length - 1))
+    : (cur ? cur.label : allLabel)
 
   return (
     <div className="flex flex-col gap-1 min-w-0" ref={wrapRef}>
@@ -863,7 +879,7 @@ function MiniSelect({ label, value, onChange, options, allLabel }) {
         <button type="button" aria-label={label ? undefined : allLabel} aria-haspopup="listbox" aria-expanded={open} onClick={function () { setOpen(!open); setQ('') }}
           className={'w-full h-10 pl-3 pr-8 rounded-xl text-[13px] font-semibold border text-left truncate focus:outline-none focus:ring-2 focus:ring-amber-400/30 ' +
             (active ? 'bg-amber-50 border-amber-300 text-amber-900' : 'bg-white border-slate-200 text-slate-800 hover:border-slate-300')}>
-          {cur ? cur.label : allLabel}
+          {buttonText}
         </button>
         <span className={'absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none transition-transform ' + (open ? 'rotate-180 text-slate-600' : 'text-slate-400')}><Icon name="chevronDown" size={13} /></span>
         {open && (
@@ -877,12 +893,19 @@ function MiniSelect({ label, value, onChange, options, allLabel }) {
             <div className="max-h-64 overflow-y-auto py-1">
               {shown.length === 0 && <p className="px-3 py-3 text-[12.5px] text-slate-400">No match</p>}
               {shown.map(function (o) {
-                var on = o.value === (value || '')
+                var on = multi ? (o.value === '' ? picked.length === 0 : picked.indexOf(o.value) !== -1) : o.value === (value || '')
                 return (
                   <button key={o.value || '__all'} type="button" role="option" aria-selected={on} onClick={function () { pick(o.value) }}
                     className={'w-full flex items-center justify-between gap-2 px-3 py-2 text-left text-[13px] ' + (on ? 'bg-amber-50 text-amber-900 font-semibold' : 'text-slate-700 hover:bg-slate-50')}>
-                    <span className="truncate">{o.label}</span>
-                    {on && <Icon name="check" size={13} className="shrink-0 text-amber-700" />}
+                    {multi && o.value !== '' ? (
+                      <span className="flex items-center gap-2 min-w-0">
+                        <span className={'shrink-0 w-4 h-4 rounded border inline-flex items-center justify-center ' + (on ? 'bg-amber-500 border-amber-500 text-white' : 'border-slate-300 bg-white')}>
+                          {on && <Icon name="check" size={11} />}
+                        </span>
+                        <span className="truncate">{o.label}</span>
+                      </span>
+                    ) : <span className="truncate">{o.label}</span>}
+                    {on && (!multi || o.value === '') && <Icon name="check" size={13} className="shrink-0 text-amber-700" />}
                   </button>
                 )
               })}
@@ -911,7 +934,7 @@ var STICKY_TOP = 64
 
 function FilterPanel({ f, setF, bases, dims, onReset, right, footer, active }) {
   function set(k, v) { var o = {}; o[k] = v; setF(Object.assign({}, f, o)) }
-  var applied = dims.filter(function (d) { return f[d.key] }).length + (f.dept ? 1 : 0)
+  var applied = dims.filter(function (d) { return selList(f[d.key]).length > 0 }).length + (f.dept ? 1 : 0)
   // Once the full panel has scrolled up out of sight, a compact copy of the
   // main controls pins under the header (same left edge and width as the
   // panel), so filters change from anywhere down the page.
@@ -961,7 +984,7 @@ function FilterPanel({ f, setF, bases, dims, onReset, right, footer, active }) {
           <div className="mt-3 pt-3 border-t border-slate-100">
             <div className="grid gap-3 items-end" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(150px, 100%), 1fr))' }}>
               {dims.map(function (d) {
-                return <MiniSelect key={d.key} label={d.label} value={f[d.key]} onChange={function (v) { set(d.key, v) }} options={d.options} allLabel={d.allLabel || 'All'} />
+                return <MiniSelect key={d.key} label={d.label} value={f[d.key]} onChange={function (v) { set(d.key, v) }} options={d.options} allLabel={d.allLabel || 'All'} multi={d.multi} />
               })}
             </div>
             {applied > 0 && (
@@ -994,7 +1017,7 @@ function FilterPanel({ f, setF, bases, dims, onReset, right, footer, active }) {
       <DeptChips value={f.dept} onChange={function (v) { set('dept', v) }} />
       <div className="grid gap-3 items-end" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(150px, 100%), 1fr))' }}>
         {dims.map(function (d) {
-          return <MiniSelect key={d.key} label={d.label} value={f[d.key]} onChange={function (v) { set(d.key, v) }} options={d.options} allLabel={d.allLabel || 'All'} />
+          return <MiniSelect key={d.key} label={d.label} value={f[d.key]} onChange={function (v) { set(d.key, v) }} options={d.options} allLabel={d.allLabel || 'All'} multi={d.multi} />
         })}
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
@@ -1153,7 +1176,7 @@ function LeadLevel({ active }) {
       // it never vanishes from its own dropdown)
       sales: uniq(allLeads.filter(function (r) { return !f.dept || r.department === f.dept }).map(function (r) { return { s: salespersonOf(r) } })
         .concat(contracts.filter(function (c) { return !f.dept || c.department === f.dept }).map(function (c) { return { s: c.salesperson || 'Unassigned' } }))
-        .concat(f.sales ? [{ s: f.sales }] : []), function (x) { return x.s }),
+        .concat(selList(f.sales).map(function (x) { return { s: x } })), function (x) { return x.s }),
       priority: uniq(allLeads, function (r) { return r.priority }),
       source: uniq(allLeads, function (r) { return r.enquiry_mode }),
     }
@@ -1162,7 +1185,7 @@ function LeadLevel({ active }) {
   function matchDims(r) {
     if (f.dept && r.department !== f.dept) return false
     if (f.venue && r.venue_name !== f.venue) return false
-    if (f.sales && salespersonOf(r) !== f.sales) return false
+    if (!inSel(f.sales, salespersonOf(r))) return false
     if (f.priority && r.priority !== f.priority) return false
     if (f.source && r.enquiry_mode !== f.source) return false
     if (f.leadType && r.lead_type !== f.leadType) return false
@@ -1188,7 +1211,7 @@ function LeadLevel({ active }) {
   function keptContract(c) {
     if (f.dept && c.department !== f.dept) return false
     if (f.venue && c.venue_name !== f.venue) return false
-    if (f.sales && (c.salesperson || 'Unassigned') !== f.sales) return false
+    if (!inSel(f.sales, c.salesperson || 'Unassigned')) return false
     if (f.priority && c.priority !== f.priority) return false
     if (f.source && c.enquiry_mode !== f.source) return false
     if (f.leadType && c.contract_type !== f.leadType) return false
@@ -1324,7 +1347,7 @@ function LeadLevel({ active }) {
         bases={[{ value: 'entry', label: 'Enquiry date' }]}
         dims={[
           { key: 'venue', label: 'Venue', options: opts.venue, allLabel: 'All venues' },
-          { key: 'sales', label: 'Salesperson', options: opts.sales, allLabel: f.dept ? 'Everyone in ' + f.dept : 'Everyone' },
+          { key: 'sales', label: 'Salesperson', options: opts.sales, allLabel: f.dept ? 'Everyone in ' + f.dept : 'Everyone', multi: true },
           { key: 'source', label: 'Source', options: opts.source, allLabel: 'All sources' },
           { key: 'priority', label: 'Priority', options: opts.priority },
           { key: 'status', label: 'Status', options: STATUS_ORDER },
@@ -1697,7 +1720,7 @@ function ContractLevel({ active }) {
     return {
       venue: uniq(rows, function (r) { return r.venue_name }),
       sales: uniq(rows.filter(function (r) { return !f.dept || r.department === f.dept })
-        .concat(f.sales ? [{ salesperson: f.sales }] : []), function (r) { return r.salesperson || 'Unassigned' }),
+        .concat(selList(f.sales).map(function (x) { return { salesperson: x } })), function (r) { return r.salesperson || 'Unassigned' }),
       priority: uniq(rows, function (r) { return r.priority }),
       source: uniq(rows, function (r) { return r.enquiry_mode }),
     }
@@ -1706,7 +1729,7 @@ function ContractLevel({ active }) {
   function match(r, salesFn, typeKey) {
     if (f.dept && r.department !== f.dept) return false
     if (f.venue && r.venue_name !== f.venue) return false
-    if (f.sales && salesFn(r) !== f.sales) return false
+    if (!inSel(f.sales, salesFn(r))) return false
     if (f.priority && r.priority !== f.priority) return false
     if (f.source && r.enquiry_mode !== f.source) return false
     if (f.leadType && r[typeKey] !== f.leadType) return false
@@ -1775,7 +1798,7 @@ function ContractLevel({ active }) {
         bases={[{ value: 'contract', label: 'Contract date' }]}
         dims={[
           { key: 'venue', label: 'Venue', options: opts.venue, allLabel: 'All venues' },
-          { key: 'sales', label: 'Salesperson', options: opts.sales, allLabel: f.dept ? 'Everyone in ' + f.dept : 'Everyone' },
+          { key: 'sales', label: 'Salesperson', options: opts.sales, allLabel: f.dept ? 'Everyone in ' + f.dept : 'Everyone', multi: true },
           { key: 'source', label: 'Source', options: opts.source, allLabel: 'All sources' },
           { key: 'priority', label: 'Priority', options: opts.priority },
           { key: 'leadType', label: 'Contract type', options: [{ value: 'I', label: 'In-house' }, { value: 'O', label: 'Outdoor' }] },
@@ -1811,12 +1834,11 @@ function ContractLevel({ active }) {
           {busy && active && <UpdatingPill />}
           <SectionTitle icon="chart" title="Overview" sub="This period, and the change against the previous period of the same length"
             right={(
-              <button type="button" role="switch" aria-checked={double} onClick={toggleDouble} title="LMS stores amounts halved: show them x2"
-                className="inline-flex items-center gap-2 h-8 pl-2 pr-3 rounded-full bg-slate-100 hover:bg-slate-200 text-[12px] font-semibold text-slate-600 transition-colors">
-                <span className={'relative w-7 h-4 rounded-full transition-colors ' + (double ? 'bg-slate-600' : 'bg-slate-300')}>
-                  <span className={'absolute top-0.5 w-3 h-3 rounded-full bg-white shadow transition-[left] ' + (double ? 'left-3.5' : 'left-0.5')} />
-                </span>
-                Values x2
+              // a discreet grey dot: filled = values shown x2
+              <button type="button" role="switch" aria-checked={double} aria-label="Values x2" onClick={toggleDouble}
+                title={double ? 'Values x2 on' : 'Values x2 off'}
+                className="p-2 -m-2 rounded-full">
+                <span className={'block w-2.5 h-2.5 rounded-full border border-slate-400 transition-colors ' + (double ? 'bg-slate-500' : 'bg-transparent hover:bg-slate-200')} />
               </button>
             )} />
           <div style={tilesGrid}>
