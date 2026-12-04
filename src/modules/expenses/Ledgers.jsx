@@ -393,6 +393,13 @@ function Ledgers({ profile, onNavigateToExpenses, inAdmin }) {
   var [deptDelta, setDeptDelta] = useState({})
   var allocSnapshot = useRef({})
   var isFirstLoad = useRef(true)
+  // rows already read, per exact filter set -- switching back to a period
+  // seen this session is instant. Cleared whenever the live channel reports
+  // a change, so it never shows stale money.
+  var ledgerCache = useRef({})
+  // only the newest load may paint: a slow older one finishing later used to
+  // overwrite the period just picked
+  var loadSeq = useRef(0)
 
   // Drill state
   var [drillGroup, setDrillGroup] = useState(null)
@@ -467,7 +474,7 @@ function Ledgers({ profile, onNavigateToExpenses, inAdmin }) {
   // A ref cannot go stale: it is reassigned every render, so the callback runs
   // whatever the newest one is.
   var liveRef = useRef(null)
-  liveRef.current = { ledger: loadLedger, drill: loadDrill, group: drillGroup }
+  liveRef.current = { ledger: function () { ledgerCache.current = {}; loadLedger() }, drill: loadDrill, group: drillGroup }
 
   // No dependencies. The channel had been torn down and resubscribed on every
   // date, user, venue, status and drill change — a websocket rebuilt each time
@@ -506,28 +513,48 @@ function Ledgers({ profile, onNavigateToExpenses, inAdmin }) {
   }
 
   async function loadLedger() {
-    setLoading(true)
+    var seq = ++loadSeq.current
     var statusIn = statusFilter ? [statusFilter] : ['recorded', 'flagged', 'acknowledged', 'deducted']
-    var rows = []; var from = 0; var pageSize = 1000
-    while (true) {
-      var q = supabase.from('v_ledger')
-        .select('department_id, expense_type_id, expense_sub_type_id, amount_paise, pending_paise, committed_paise')
-        .in('status', statusIn)
-        .gte('expense_date', dateFrom)
-        .lte('expense_date', dateTo)
-        .range(from, from + pageSize - 1)
-      q = applyLedgerScope(q)
-      if (filterDateFrom) q = q.gte('expense_date', filterDateFrom)
-      if (userFilter) q = q.eq('user_id', userFilter)
-      if (venueFilter) q = q.eq('venue_id', Number(venueFilter))
-      var page = await q
-      if (page.error) { alert('Load failed: ' + page.error.message); setLoading(false); return }
-      var chunk = page.data || []
-      rows = rows.concat(chunk)
-      if (chunk.length < pageSize) break
-      from += pageSize
-      if (from > 50000) break
+    var cacheKey = JSON.stringify([statusIn, dateFrom, dateTo, filterDateFrom || '', userFilter || '', venueFilter || '', scopeKey])
+    var rows = ledgerCache.current[cacheKey]
+    if (!rows) {
+      setLoading(true)
+      var pageSize = 1000, BATCH = 4
+      function pageAt(from) {
+        var q = supabase.from('v_ledger')
+          .select('department_id, expense_type_id, expense_sub_type_id, amount_paise, pending_paise, committed_paise')
+          .in('status', statusIn)
+          .gte('expense_date', dateFrom)
+          .lte('expense_date', dateTo)
+          // a fixed order, or pages can repeat / skip rows between requests
+          .order('allocation_id', { ascending: true })
+          .range(from, from + pageSize - 1)
+        q = applyLedgerScope(q)
+        if (filterDateFrom) q = q.gte('expense_date', filterDateFrom)
+        if (userFilter) q = q.eq('user_id', userFilter)
+        if (venueFilter) q = q.eq('venue_id', Number(venueFilter))
+        return q
+      }
+      // pages in batches of 4 at once instead of one after another
+      rows = []
+      for (var from = 0; from <= 50000; from += pageSize * BATCH) {
+        var batch = []
+        for (var b = 0; b < BATCH; b++) batch.push(pageAt(from + b * pageSize))
+        var pages = await Promise.all(batch)
+        if (seq !== loadSeq.current) return
+        var failed = pages.filter(function (pg) { return pg.error })[0]
+        if (failed) { alert('Load failed: ' + failed.error.message); setLoading(false); return }
+        var done = false
+        for (var pi = 0; pi < pages.length && !done; pi++) {
+          var chunk = pages[pi].data || []
+          rows = rows.concat(chunk)
+          if (chunk.length < pageSize) done = true
+        }
+        if (done) break
+      }
+      ledgerCache.current[cacheKey] = rows
     }
+    if (seq !== loadSeq.current) return
 
     var byDept = {}
     var total = 0, pending = 0, committed = 0, credit = 0
