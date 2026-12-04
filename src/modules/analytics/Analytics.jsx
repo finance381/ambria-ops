@@ -407,8 +407,20 @@ function Donut({ parts, centerLabel, fmt }) {
           return <path key={p.name} d={arc(start, end)} fill={p.color} stroke="#fff" strokeWidth="2"
             {...bind([p.name, f(p.value) + ' · ' + pct(p.value, total) + '%'])} />
         })}
-        <text x="80" y="80" textAnchor="middle" className="fill-slate-900" style={{ fontSize: 24, fontWeight: 800 }}>{f(total)}</text>
-        <text x="80" y="99" textAnchor="middle" className="fill-slate-500" style={{ fontSize: 11, fontWeight: 600 }}>{centerLabel}</text>
+        {(function () {
+          // the total must sit inside the hole (inner radius 50, so ~84 wide
+          // across the text line): a bold digit is ~0.62em, so a long figure
+          // like '₹23.28 Cr' steps the size down instead of spilling over the
+          // ring; a short one stays at 24 (never blown up past it)
+          var txt = String(f(total))
+          var fs = Math.max(11, Math.min(24, Math.floor(84 / (txt.length * 0.62))))
+          return (
+            <>
+              <text x="80" y={84 - fs * 0.15} textAnchor="middle" className="fill-slate-900" style={{ fontSize: fs, fontWeight: 800 }}>{txt}</text>
+              <text x="80" y={84 - fs * 0.15 + 17} textAnchor="middle" className="fill-slate-500" style={{ fontSize: 11, fontWeight: 600 }}>{centerLabel}</text>
+            </>
+          )
+        })()}
       </svg>
       <div className="flex-1 min-w-[160px] space-y-1.5">
         {parts.map(function (p) {
