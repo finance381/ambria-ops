@@ -8,6 +8,7 @@ import { plainParticularsLines, plainDateLines, makeStatementCellHooks } from '.
 import { hasPerm, isPrivilegedRole } from '../../lib/permissions'
 import { useReferenceData } from '../../lib/referenceData.jsx'
 import { useExpenseDetailModal } from '../../hooks/useExpenseDetailModal.jsx'
+import { getReceiptUrl } from '../../lib/uploadHelper'
 import SearchField from '../../components/ui/SearchField'
 import Icon, { glyphForLabel } from '../../components/ui/Icon'
 import ledgerBg from '../../assets/ledger-bg.webp'
@@ -17,6 +18,29 @@ import EnteredMark from '../../components/ui/EnteredMark'
 import BottomSheet from '../../components/ui/BottomSheet'
 
 var STATUS_LABELS = { recorded: 'Recorded', flagged: 'Resubmit', acknowledged: 'Acknowledged', deducted: 'Deducted' }
+
+// A small, tap-to-enlarge thumbnail for a cost-transfer row's receipt —
+// there's no single expense to click into for these rows (see
+// useExpenseDetailModal's own comment), so the image has to surface here
+// directly rather than behind the usual ExpenseDetail overlay.
+function ReceiptThumb({ path, onOpen }) {
+  var [failed, setFailed] = useState(false)
+  var url = getReceiptUrl(path)
+  if (!url) return null
+  return failed ? (
+    <span title="Image unavailable" className="mt-1 w-10 h-10 rounded-lg border border-slate-200 bg-slate-50 inline-flex items-center justify-center text-slate-300">
+      <Icon name="receipt" size={16} />
+    </span>
+  ) : (
+    <button type="button"
+      onClick={function (ev) { ev.stopPropagation(); onOpen(url) }}
+      aria-label="Receipt, tap to enlarge"
+      className="mt-1 block">
+      <img src={url} alt="Receipt" loading="lazy" onError={function () { setFailed(true) }}
+        className="w-10 h-10 rounded-lg border border-slate-200 bg-slate-50 object-cover" />
+    </button>
+  )
+}
 
 // One template for the header and all three levels of row. It was written out
 // four times, which is four chances for a column to stop lining up with its own
@@ -417,6 +441,7 @@ function Ledgers({ profile, onNavigateToExpenses, inAdmin }) {
   var [drillUserFilter, setDrillUserFilter] = useState('')
   var [drillStatusFilter, setDrillStatusFilter] = useState('')
   var [drillVenueFilter, setDrillVenueFilter] = useState('')
+  var [enlargedReceipt, setEnlargedReceipt] = useState(null)
 
   var reloadTimer = useRef(null)
 
@@ -716,7 +741,7 @@ function Ledgers({ profile, onNavigateToExpenses, inAdmin }) {
     // fetching all four.
     var drillStatusIn = statusFilter ? [statusFilter] : ['recorded', 'flagged', 'acknowledged', 'deducted']
     var q = supabase.from('v_ledger')
-      .select('allocation_id, expense_id, user_id, venue_id, amount_paise, remarks, expense_date, description, status, created_at, source')
+      .select('allocation_id, expense_id, user_id, venue_id, amount_paise, remarks, expense_date, description, status, created_at, source, receipt_path')
       .in('status', drillStatusIn)
       .gte('expense_date', dateFrom)
       .lte('expense_date', dateTo)
@@ -1501,6 +1526,7 @@ function Ledgers({ profile, onNavigateToExpenses, inAdmin }) {
                       </div>
                       <DescriptionNote text={r.remarks} label="Remarks" truncate={false} />
                       {r.venue_id && <p className="mt-1 text-[11.5px] text-slate-500">Venue: <span className="font-semibold text-slate-700">{venueMap[r.venue_id] || '—'}</span></p>}
+                      {r.receipt_path && <ReceiptThumb path={r.receipt_path} onOpen={setEnlargedReceipt} />}
                       {/* A line each, not a box each. The label over the value
                           in a bordered pill cost two lines and about 34px of
                           height to say one short thing — and a card that is
@@ -1638,6 +1664,12 @@ function Ledgers({ profile, onNavigateToExpenses, inAdmin }) {
           </div>
         )}
         {expenseDetailModal}
+        {enlargedReceipt && (
+          <div className="fixed inset-0 z-[9999] bg-black/80 flex items-center justify-center p-4"
+            onClick={function () { setEnlargedReceipt(null) }}>
+            <img src={enlargedReceipt} alt="Receipt" className="max-w-full max-h-full rounded-lg" />
+          </div>
+        )}
       </div>
     )
   }
