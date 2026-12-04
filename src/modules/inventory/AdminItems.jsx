@@ -331,8 +331,15 @@ function AdminItems({ profile, invSubDept, navNonce, onInvSubDeptChange }) {
     } catch (_) {}
   }
 
-  // Last purchase rate: the newest rate across PO / expense receipts and
-  // "Add new stock" batches — the same rule as fn_item_latest_rate (00073).
+  // Last purchase rate: an actual purchase (PO/expense receipt), if one
+  // exists at all, always wins over a stock_batches row (opening/audit
+  // stock that carries a cost-basis rate but was never a real purchase) —
+  // same precedence as fn_item_latest_rate (00073, fixed in 00191). Only
+  // consult stock_batches as a fallback for an item with no purchase
+  // history at all. A plain "whichever is dated later" comparison (the old
+  // rule here) let a stock_batches row dated after the item's real last
+  // purchase silently win, disagreeing with Store Requisition's auto-fill
+  // and Inventory Ledger's own "Last purchase rate" for that item.
   async function loadLastRates(batches) {
     var history = []
     try {
@@ -340,15 +347,22 @@ function AdminItems({ profile, invSubDept, navNonce, onInvSubDeptChange }) {
         return supabase.from('v_item_purchase_history').select('item_id, item_source, rate_paise, txn_date', opts)
       })
     } catch (_) {}
-    var newest = {}
-    function consider(k, rate, day) {
-      if (rate == null || !day) return
-      if (!newest[k] || day >= newest[k].day) newest[k] = { rate: Number(rate), day: day }
+    function newestByDay(rows, dateField) {
+      var newest = {}
+      rows.forEach(function (r) {
+        if (r.rate_paise == null) return
+        var k = r.item_source + '|' + r.item_id
+        var day = String(r[dateField] || '').slice(0, 10)
+        if (!day) return
+        if (!newest[k] || day >= newest[k].day) newest[k] = { rate: Number(r.rate_paise), day: day }
+      })
+      return newest
     }
-    history.forEach(function (h) { consider(h.item_source + '|' + h.item_id, h.rate_paise, String(h.txn_date || '').slice(0, 10)) })
-    batches.forEach(function (b) { consider(b.item_source + '|' + b.item_id, b.rate_paise, String(b.created_at || '').slice(0, 10)) })
+    var newestHistory = newestByDay(history, 'txn_date')
+    var newestBatch = newestByDay(batches, 'created_at')
     var map = {}
-    Object.keys(newest).forEach(function (k) { map[k] = newest[k].rate })
+    Object.keys(newestHistory).forEach(function (k) { map[k] = newestHistory[k].rate })
+    Object.keys(newestBatch).forEach(function (k) { if (!(k in map)) map[k] = newestBatch[k].rate })
     setLastRateByItem(map)
   }
 
