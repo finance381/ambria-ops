@@ -267,7 +267,11 @@ function Delta({ cur, prev, kind, downIsGood }) {
 // Tiny trend line for a tile; no axes, just the shape.
 function Spark({ values, color }) {
   var v = (values || []).map(function (x) { return x || 0 })
-  if (v.length < 2) return null
+  // a trend needs a few points: with 4 days into a month it drew a flat
+  // slab or a corner sliver that said nothing. Also nothing to draw when
+  // every point is the same.
+  if (v.length < 5) return null
+  if (Math.max.apply(null, v) === Math.min.apply(null, v)) return null
   var max = Math.max.apply(null, v) || 1
   var pts = v.map(function (x, i) { return ((i / (v.length - 1)) * 100).toFixed(1) + ',' + (28 - (x / max) * 24).toFixed(1) }).join(' ')
   var c = color || S[0]
