@@ -417,6 +417,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
   // fn_toggle_wallet_check2, so this client-side check only needs to decide
   // whether to show the control at all.
   var canMarkMatched = hasPerm(permsNew, 'finance.wallet.mark_matched')
+  var canRestroCollection = isAdmin || isAuditor || hasPerm(permsNew, 'finance.wallet.restro_collection')
   var [checkingTxnId, setCheckingTxnId] = useState(null)
   var [checking2TxnId, setChecking2TxnId] = useState(null)
   var [checkingExpId, setCheckingExpId] = useState(null)
@@ -3264,8 +3265,10 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     return (
       <BottomSheet open={true} onClose={function () { setCollectModal(false) }} title="Collect Payment">
         <div className="space-y-4">
-          <div className="grid grid-cols-3 gap-2">
-            {[{ v: 'event', label: 'Event Collection' }, { v: 'other_income', label: 'Other Income' }, { v: 'restro', label: 'Restro Collection' }].map(function (opt) {
+          <div className={"grid gap-2 " + (canRestroCollection ? "grid-cols-3" : "grid-cols-2")}>
+            {[{ v: 'event', label: 'Event Collection' }, { v: 'other_income', label: 'Other Income' }, { v: 'restro', label: 'Restro Collection' }].filter(function (opt) {
+              return opt.v !== 'restro' || canRestroCollection
+            }).map(function (opt) {
               var active = collectKind === opt.v
               return (
                 <button key={opt.v} type="button" aria-pressed={active}

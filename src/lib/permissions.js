@@ -137,6 +137,8 @@ export var PERM_GROUPS = [
           note: 'Admins can always do this regardless of this toggle; this grants it to a non-admin without full wallet admin access' },
         { key: 'finance.wallet.mark_matched', label: 'Mark wallet as reconciled',
           note: 'Adds a "Wallet Matched" checkpoint row into a wallet\'s transaction history — a visual marker only, no money moves. Can also remove a marker they added themselves.' },
+        { key: 'finance.wallet.restro_collection', label: 'Restro Collection',
+          note: 'Collect cash/card/UPI/Zomato/Swiggy payments for Restro Cafe Palam or Cafe Janakpuri. Admins/auditors always have this regardless of this toggle.' },
       ] },
     { key: 'finance.view_costs',     label: 'View Item Costs', scope: 'both',
       note: 'See ₹ rates on inventory items across the app' },
