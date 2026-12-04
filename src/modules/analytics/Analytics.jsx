@@ -187,6 +187,14 @@ function prevRange(from, to) {
 function inRange(d, from, to) { return !!d && d >= from && d <= to }
 // a filter value: '' (all), one name, or a list of names (multi-pick)
 function selList(v) { return Array.isArray(v) ? v : (v ? [v] : []) }
+// Not salespeople (admin / test logins): kept out of Analytics entirely --
+// their name in the dropdowns and their leads / contracts in every count.
+// Matched on the first word, so 'Vikash Anthwal' goes too.
+var EXCLUDED_SALES = ['admin', 'kanishk', 'vikash']
+function isExcludedSales(name) {
+  var first = String(name || '').trim().split(/\s+/)[0].toLowerCase()
+  return EXCLUDED_SALES.indexOf(first) !== -1
+}
 function inSel(v, x) { var l = selList(v); return !l.length || l.indexOf(x) !== -1 }
 // One wide fetch covers every preset -- This FY plus an equal period before
 // it (for the tiles' deltas), up to today. Switching This month / Last
@@ -949,7 +957,13 @@ function withBasis(f, basis) {
 var STICKY_TOP = 56   // = the admin header's height (h-14)
 
 function FilterPanel({ f, setF, bases, dims, onReset, right, footer, active }) {
-  function set(k, v) { var o = {}; o[k] = v; setF(Object.assign({}, f, o)) }
+  function set(k, v) {
+    var o = {}; o[k] = v
+    // a salesperson belongs to a department: switching department clears
+    // the picked name(s) instead of leaving a filter that matches nothing
+    if (k === 'dept' && v !== f.dept) o.sales = ''
+    setF(Object.assign({}, f, o))
+  }
   var applied = dims.filter(function (d) { return selList(f[d.key]).length > 0 }).length + (f.dept ? 1 : 0)
   // Once the full panel has scrolled up out of sight, a compact copy of the
   // main controls pins under the header (same left edge and width as the
@@ -1195,13 +1209,15 @@ function LeadLevel({ active }) {
       // it never vanishes from its own dropdown)
       sales: uniq(allLeads.filter(function (r) { return !f.dept || r.department === f.dept }).map(function (r) { return { s: salespersonOf(r) } })
         .concat(contracts.filter(function (c) { return !f.dept || c.department === f.dept }).map(function (c) { return { s: c.salesperson || 'Unassigned' } }))
-        .concat(selList(f.sales).map(function (x) { return { s: x } })), function (x) { return x.s }),
+        .concat(selList(f.sales).map(function (x) { return { s: x } })), function (x) { return x.s })
+        .filter(function (n) { return !isExcludedSales(n) }),
       priority: uniq(allLeads, function (r) { return r.priority }),
       source: uniq(allLeads, function (r) { return r.enquiry_mode }),
     }
   }, [allLeads, contracts, f.dept, f.sales])
 
   function matchDims(r) {
+    if (isExcludedSales(salespersonOf(r))) return false
     if (f.dept && r.department !== f.dept) return false
     if (!inSel(f.venue, r.venue_name)) return false
     if (!inSel(f.sales, salespersonOf(r))) return false
@@ -1228,6 +1244,7 @@ function LeadLevel({ active }) {
   var lostList = allLeads.filter(function (r) { return isLost(r) && matchDims(r) && inRange(leadDate(r), f.from, f.to) })
   // contracts under the same filters (status has no meaning for a contract)
   function keptContract(c) {
+    if (isExcludedSales(c.salesperson)) return false
     if (f.dept && c.department !== f.dept) return false
     if (!inSel(f.venue, c.venue_name)) return false
     if (!inSel(f.sales, c.salesperson || 'Unassigned')) return false
@@ -1739,13 +1756,15 @@ function ContractLevel({ active }) {
     return {
       venue: uniq(rows, function (r) { return r.venue_name }),
       sales: uniq(rows.filter(function (r) { return !f.dept || r.department === f.dept })
-        .concat(selList(f.sales).map(function (x) { return { salesperson: x } })), function (r) { return r.salesperson || 'Unassigned' }),
+        .concat(selList(f.sales).map(function (x) { return { salesperson: x } })), function (r) { return r.salesperson || 'Unassigned' })
+        .filter(function (n) { return !isExcludedSales(n) }),
       priority: uniq(rows, function (r) { return r.priority }),
       source: uniq(rows, function (r) { return r.enquiry_mode }),
     }
   }, [rows, f.dept, f.sales])
 
   function match(r, salesFn, typeKey) {
+    if (isExcludedSales(salesFn(r))) return false
     if (f.dept && r.department !== f.dept) return false
     if (!inSel(f.venue, r.venue_name)) return false
     if (!inSel(f.sales, salesFn(r))) return false
