@@ -27,18 +27,29 @@ function ReceiptThumb({ path, onOpen }) {
   var [failed, setFailed] = useState(false)
   var url = getReceiptUrl(path)
   if (!url) return null
-  return failed ? (
-    <span title="Image unavailable" className="mt-1 w-10 h-10 rounded-lg border border-slate-200 bg-slate-50 inline-flex items-center justify-center text-slate-300">
-      <Icon name="receipt" size={16} />
+  if (failed) {
+    return (
+      <span title="Image unavailable" className="mt-1 w-10 h-10 rounded-lg border border-slate-200 bg-slate-50 inline-flex items-center justify-center text-slate-300">
+        <Icon name="receipt" size={16} />
+      </span>
+    )
+  }
+  return (
+    // group + a hidden-until-hover sibling rather than a JS hover state —
+    // a mouse that's already there is the enlarge trigger, no click needed.
+    // Touch has no hover, so the thumbnail there still opens the full-size
+    // lightbox on tap (onOpen), same as every other proof image in the app.
+    <span className="relative mt-1 inline-block group">
+      <button type="button"
+        onClick={function (ev) { ev.stopPropagation(); onOpen(url) }}
+        aria-label="Receipt — hover to enlarge, tap for full size"
+        className="block">
+        <img src={url} alt="Receipt" loading="lazy" onError={function () { setFailed(true) }}
+          className="w-10 h-10 rounded-lg border border-slate-200 bg-slate-50 object-cover" />
+      </button>
+      <img src={url} alt="" aria-hidden="true"
+        className="hidden sm:block absolute z-20 left-0 bottom-full mb-1.5 w-48 h-48 object-cover rounded-xl border border-slate-200 shadow-2xl opacity-0 scale-90 origin-bottom-left pointer-events-none transition-all duration-150 group-hover:opacity-100 group-hover:scale-100" />
     </span>
-  ) : (
-    <button type="button"
-      onClick={function (ev) { ev.stopPropagation(); onOpen(url) }}
-      aria-label="Receipt, tap to enlarge"
-      className="mt-1 block">
-      <img src={url} alt="Receipt" loading="lazy" onError={function () { setFailed(true) }}
-        className="w-10 h-10 rounded-lg border border-slate-200 bg-slate-50 object-cover" />
-    </button>
   )
 }
 
