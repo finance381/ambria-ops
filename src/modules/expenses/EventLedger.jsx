@@ -9,7 +9,7 @@ import ImageLightbox from '../../components/ui/ImageLightbox'
 import Icon from '../../components/ui/Icon'
 import DescriptionNote from '../../components/ui/DescriptionNote'
 import { hasPerm } from '../../lib/permissions'
-import { isLmsRowCancelled } from '../../lib/contractBalance'
+import { isLmsRowCancelled, peekLmsCollected, rememberLmsCollected } from '../../lib/contractBalance'
 import { scrollToTopOf } from '../../lib/scrollToTop'
 import eventBg from '../../assets/event-bg.webp'
 import { useExpenseDetailModal } from '../../hooks/useExpenseDetailModal.jsx'
@@ -578,7 +578,10 @@ function EventLedger(props) {
         resetTxnView()
         setEventId(String(group.event_ids[0]))
         setEventDetail(group.contracts[0])
-        var lmsRows = await fetchLmsPayments(primary.contract_no, primary.department)
+        // LMS (a slow live call) is only started here, not waited on: the
+        // tab counts come from our own tables, which used to sit idle until
+        // LMS answered.
+        var lmsP = fetchLmsPayments(primary.contract_no, primary.department)
 
         // extraEventIds: the matched Decor/Entertainment contracts folded
         // into a consolidated card (see ContractList.jsx). Each is its own
@@ -597,22 +600,19 @@ function EventLedger(props) {
                 .eq('contract_no', ep.contract_no).eq('department', ep.department).is('merged_into_id', null)
               if (epSame.data && epSame.data.length > 0) epPool = epSame.data
             }
-            var epLms = await fetchLmsPayments(ep.contract_no, ep.department)
-            return { pool: epPool, lmsRows: epLms }
+            return { pool: epPool, lmsP: fetchLmsPayments(ep.contract_no, ep.department) }
           }))
         }
 
         var allEntryIds = group.event_ids.slice()
         var allContracts = group.all_contracts.slice()
         var allCanonical = group.contracts.slice()
-        var allLmsRows = lmsRows.slice()
         extraPools.forEach(function (ep) {
           var epCanonicalByKey = _pickCanonical(ep.pool)
           Object.keys(epCanonicalByKey).forEach(function (k) { allCanonical.push(epCanonicalByKey[k]) })
           ep.pool.forEach(function (e) {
             if (allEntryIds.indexOf(e.id) === -1) { allEntryIds.push(e.id); allContracts.push(e) }
           })
-          allLmsRows = allLmsRows.concat(ep.lmsRows)
         })
         // contractByEventId (department chips in Transactions, the contract
         // printReceipt resolves) reads group.all_contracts -- extend it with
@@ -631,19 +631,41 @@ function EventLedger(props) {
         setCurrentEventIds(allEntryIds)
         setContractGroup(group)
 
-        if (extraPools.length > 0) {
-          loadConsolidatedBalance([{ pool: pool, lmsRows: lmsRows }].concat(extraPools))
-        } else {
-          // Not loadBalance(group.event_ids) — see loadContractBalance for why
-          // a plain per-id sum over resync duplicates would triple-count the
-          // Agreed targets instead of just recovering their collected money.
-          loadContractBalance(pool, lmsRows)
-        }
-        loadEntries(allEntryIds).then(function () {
-          if (allLmsRows.length > 0) setEntries(function (prev) { return prev.concat(allLmsRows) })
-        })
+        // Our own rows first -- counts and lists show as soon as they land.
+        var entriesP = loadEntries(allEntryIds)
         loadPlateEvents(group.event_ids)
         window.requestAnimationFrame(function () { window.scrollTo(0, 0) })
+
+        // Balance: our own figures are asked now, beside LMS. When the
+        // contract list (or an earlier visit) already has LMS's totals for
+        // every contract here, the balance shows from those at once and is
+        // redone when the live LMS answer lands.
+        // Not loadBalance(group.event_ids) — see reconcileContractPool for
+        // why a plain per-id sum over resync duplicates would triple-count
+        // the Agreed targets instead of just recovering their collected money.
+        var balPools = [pool].concat(extraPools.map(function (ep) { return ep.pool }))
+        var byIdP = fetchBalanceRows(balPools)
+        var cachedTotals = balPools.map(function (p) { var a = p[0] || {}; return peekLmsCollected(a.contract_no, a.department) })
+        if (cachedTotals.every(Boolean)) {
+          byIdP.then(function (byId) {
+            applyBalance(byId, balPools.map(function (p, i) { return { pool: p, lmsRows: lmsTotalsAsRows(cachedTotals[i]) } }))
+          })
+        }
+
+        var lmsRows = await lmsP
+        var extraLms = await Promise.all(extraPools.map(function (ep) { return ep.lmsP }))
+        var allLms = [lmsRows].concat(extraLms)
+        balPools.forEach(function (p, i) {
+          var a = p[0] || {}
+          if (allLms[i]._ok) rememberLmsCollected(a.contract_no, a.department, lmsRowsTotals(allLms[i]))
+        })
+        byIdP.then(function (byId) {
+          applyBalance(byId, balPools.map(function (p, i) { return { pool: p, lmsRows: allLms[i] } }))
+        })
+        var allLmsRows = lmsRows.concat.apply(lmsRows, extraLms)
+        entriesP.then(function () {
+          if (allLmsRows.length > 0) setEntries(function (prev) { return prev.concat(allLmsRows) })
+        })
       } else {
         setContractGroup(null)
         selectGroup(_buildGroups(pool)[0])
@@ -664,7 +686,7 @@ function EventLedger(props) {
   //
   // This must only ever run on a single-contract (contract_no + department)
   // pool -- the consolidated, cross-department case below
-  // (loadConsolidatedBalance) reconciles each contract's own pool separately
+  // (applyBalance) reconciles each contract's own pool separately
   // through this same function and only sums the already-reconciled results,
   // never a merged pool.
   function reconcileContractPool(pool, byId, lmsRows) {
@@ -700,41 +722,43 @@ function EventLedger(props) {
     }
   }
 
-  async function loadContractBalance(pool, lmsRows) {
-    var allIds = pool.map(function (e) { return e.id })
-    if (allIds.length === 0) { setBalance(null); setBalanceByContractList(null); return }
+  // fn_event_group_balance for every id in these pools, keyed by event id;
+  // null when there is nothing to ask or the read fails.
+  function fetchBalanceRows(pools) {
+    var allIds = []
+    pools.forEach(function (p) { p.forEach(function (e) { if (allIds.indexOf(e.id) === -1) allIds.push(e.id) }) })
+    if (allIds.length === 0) return Promise.resolve(null)
     setBalanceLoading(true)
-    var { data, error } = await supabase.rpc('fn_event_group_balance', { p_event_ids: allIds.map(Number) })
-    if (error || !data) { setBalance(null); setBalanceByContractList(null); setBalanceLoading(false); return }
-    var byId = {}
-    data.forEach(function (row) { byId[row.event_id] = row })
-    var reconciled = reconcileContractPool(pool, byId, lmsRows)
-    setBalance(reconciled)
-    // One real contract here (pool is always one contract_no + department --
-    // see reconcileContractPool's own note), so the per-contract breakdown
-    // the Financials tab shows is just this one reconciled result, not one
-    // row per function in the pool (see the Per-Contract Breakdown section's
-    // own note on why it reads this list instead of the raw pool).
-    var anchor = pool[0] || {}
-    setBalanceByContractList([{ department: anchor.department, contract_no: anchor.contract_no, balance: reconciled }])
-    setBalanceLoading(false)
+    return supabase.rpc('fn_event_group_balance', { p_event_ids: allIds.map(Number) }).then(function (res) {
+      if (res.error || !res.data) return null
+      var byId = {}
+      res.data.forEach(function (row) { byId[row.event_id] = row })
+      return byId
+    })
   }
 
-  // Cross-department version, for a consolidated card's Financials tab:
+  // LMS cash/bank totals (the shared cache's shape) as two rows
+  // reconcileContractPool can read like the real list.
+  function lmsTotalsAsRows(t) {
+    return [{ payment_mode: 'cash', amount_paise: t.cash || 0 }, { payment_mode: 'bank', amount_paise: t.bank || 0 }]
+  }
+  function lmsRowsTotals(rows) {
+    var cash = 0, bank = 0
+    rows.forEach(function (r) {
+      if (isLmsRowCancelled(r)) return
+      if (r.payment_mode === 'cash') cash += Number(r.amount_paise || 0)
+      else bank += Number(r.amount_paise || 0)
+    })
+    return { cash: cash, bank: bank }
+  }
+
   // pools: [{ pool, lmsRows }], one entry per contract (Venue + any matched
   // Decor/Entertainment). Each contract is reconciled on its own (see
   // reconcileContractPool's note on why), then the results are summed --
   // balanceByContractList keeps the per-contract breakdown the UI shows
-  // alongside the combined figure.
-  async function loadConsolidatedBalance(pools) {
-    var allIds = []
-    pools.forEach(function (p) { p.pool.forEach(function (e) { if (allIds.indexOf(e.id) === -1) allIds.push(e.id) }) })
-    if (allIds.length === 0) { setBalance(null); setBalanceByContractList(null); return }
-    setBalanceLoading(true)
-    var { data, error } = await supabase.rpc('fn_event_group_balance', { p_event_ids: allIds.map(Number) })
-    if (error || !data) { setBalance(null); setBalanceByContractList(null); setBalanceLoading(false); return }
-    var byId = {}
-    data.forEach(function (row) { byId[row.event_id] = row })
+  // alongside the combined figure (a single contract is just a list of one).
+  function applyBalance(byId, pools) {
+    if (!byId) { setBalance(null); setBalanceByContractList(null); setBalanceLoading(false); return }
     var perContract = pools.map(function (p) {
       var anchor = p.pool[0] || {}
       return { department: anchor.department, contract_no: anchor.contract_no, balance: reconcileContractPool(p.pool, byId, p.lmsRows) }
@@ -766,7 +790,7 @@ function EventLedger(props) {
   }
 
   async function loadBalance(ids) {
-    // Not reconciled through reconcileContractPool (see loadContractBalance's
+    // Not reconciled through reconcileContractPool (see reconcileContractPool's
     // own note on why the main flow uses that instead) -- stale otherwise,
     // this at least keeps the Per-Contract Breakdown from showing a
     // previous selection's rows under a new one.
@@ -789,6 +813,9 @@ function EventLedger(props) {
   async function loadEntries(ids) {
     if (!ids || ids.length === 0) { setEntries([]); return }
     setEntriesLoading(true)
+    // Collections come from their own RPC (see below) -- asked now, beside
+    // the ledger read, not after it.
+    var collP = loadAllCollections(ids)
     var { data } = await supabase.from('event_ledger')
       .select('id, entry_type, direction, payment_mode, amount_paise, reference_type, reference_id, description, created_by, created_at, event_id')
       .in('event_id', ids.map(Number))
@@ -807,21 +834,23 @@ function EventLedger(props) {
     })
     var expenseDateById = {}
     var expenseCheckById = {}
-    if (expIds.length > 0) {
-      var { data: expRows } = await supabase.from('expenses').select('id, expense_date, checked_by, checked_at, tally_entered_by, tally_entered_at').in('id', expIds)
-      ;(expRows || []).forEach(function (e) {
-        expenseDateById[e.id] = e.expense_date
-        expenseCheckById[e.id] = { checked_by: e.checked_by, checked_at: e.checked_at, tally_entered_by: e.tally_entered_by, tally_entered_at: e.tally_entered_at }
-      })
-    }
     var nameById = {}
-    if (creatorIds.length > 0) {
-      // fn_profile_names, not a direct select -- RLS on profiles only lets a
-      // user read their own row, and most entries here were logged by
-      // someone else.
-      var { data: profRows } = await supabase.rpc('fn_profile_names', { p_ids: creatorIds })
-      ;(profRows || []).forEach(function (p) { nameById[p.id] = p.name || null })
-    }
+    // fn_profile_names, not a direct select -- RLS on profiles only lets a
+    // user read their own row, and most entries here were logged by
+    // someone else. Both reads run together.
+    var both = await Promise.all([
+      expIds.length > 0
+        ? supabase.from('expenses').select('id, expense_date, checked_by, checked_at, tally_entered_by, tally_entered_at').in('id', expIds)
+        : Promise.resolve({ data: [] }),
+      creatorIds.length > 0
+        ? supabase.rpc('fn_profile_names', { p_ids: creatorIds })
+        : Promise.resolve({ data: [] }),
+    ])
+    ;(both[0].data || []).forEach(function (e) {
+      expenseDateById[e.id] = e.expense_date
+      expenseCheckById[e.id] = { checked_by: e.checked_by, checked_at: e.checked_at, tally_entered_by: e.tally_entered_by, tally_entered_at: e.tally_entered_at }
+    })
+    ;(both[1].data || []).forEach(function (p) { nameById[p.id] = p.name || null })
     rows = rows.map(function (r) {
       r._creatorName = nameById[r.created_by] || null
       r._entryDate = r.entry_type === 'expense' ? (expenseDateById[Number(r.reference_id)] || null) : null
@@ -844,7 +873,7 @@ function EventLedger(props) {
     // collecting against the same function both see the full picture here,
     // and a cancelled collection doesn't silently vanish for whoever logged
     // the original payment.
-    rows = rows.filter(function (r) { return r.entry_type !== 'collection' && r.entry_type !== 'adjustment' }).concat(await loadAllCollections(ids))
+    rows = rows.filter(function (r) { return r.entry_type !== 'collection' && r.entry_type !== 'adjustment' }).concat(await collP)
     setEntries(rows)
     setEntriesLoading(false)
   }
@@ -904,7 +933,7 @@ function EventLedger(props) {
     })
     if (res.error) return []
     var rows = (res.data && res.data.data) || []
-    return rows.map(function (p) {
+    var out = rows.map(function (p) {
       return {
         id: 'lms:' + p.receive_id,
         entry_type: 'collection',
@@ -926,6 +955,10 @@ function EventLedger(props) {
         _enteredAt: p.tally_entered_at || null,
       }
     })
+    // marks a real answer, so an empty list from a failed call is never
+    // remembered as "LMS collected nothing"
+    out._ok = true
+    return out
   }
 
   async function toggleExpenseCheck(expenseId) {
@@ -2021,7 +2054,7 @@ function EventLedger(props) {
               department) so a single multi-function contract doesn't count and
               list itself once per function. Pending comes from
               balanceByContractList (already reconciled per real contract, see
-              loadContractBalance/loadConsolidatedBalance), matched back by
+              applyBalance), matched back by
               contract_no + department; shows "—" for the brief window before
               that resolves rather than flashing a wrong per-function figure. */}
           {(function () {
@@ -2127,8 +2160,8 @@ function EventLedger(props) {
             <SectionCard title="Per-Contract Breakdown" icon="chart">
               {/* One row per REAL contract (contract_no + department), not
                   one per function -- balanceByContractList is already
-                  reconciled that way (see loadContractBalance/
-                  loadConsolidatedBalance), unlike the raw `contracts` list
+                  reconciled that way (see
+                  applyBalance), unlike the raw `contracts` list
                   used elsewhere in this file for display/dept-chip purposes,
                   which is one row per distinct function and would otherwise
                   show e.g. a single 3-function Decor contract as 3 "contracts"
