@@ -142,6 +142,53 @@ export async function fetchLmsCollected(contractNo, department) {
   } catch { return null /* LMS unreachable — still show what Ambria Ops itself knows */ }
 }
 
+// LMS payment totals per contract, remembered in this browser for 30 min
+// (survives a reload) and shared by the contract list and the detail view.
+// A remembered answer is returned at once while a fresh one is fetched
+// quietly once it is over 3 min old; LMS (a slow live call) is only waited
+// on for a contract not seen in the last 30 min.
+var LMS_CACHE_KEY = 'contracts.lmsCollected.v1'
+var LMS_CACHE_TTL = 30 * 60 * 1000
+var LMS_COLLECTED_CACHE = (function () {
+  try { return JSON.parse(localStorage.getItem(LMS_CACHE_KEY) || '{}') || {} } catch (e) { return {} }
+})()
+function saveLmsCache() {
+  try {
+    var now = Date.now()
+    Object.keys(LMS_COLLECTED_CACHE).forEach(function (k) { if (now - LMS_COLLECTED_CACHE[k].at > LMS_CACHE_TTL) delete LMS_COLLECTED_CACHE[k] })
+    localStorage.setItem(LMS_CACHE_KEY, JSON.stringify(LMS_COLLECTED_CACHE))
+  } catch (e) {}
+}
+function freshLmsCollected(contractNo, department) {
+  var key = (contractNo || '') + '|' + (department || '')
+  return fetchLmsCollected(contractNo, department).then(function (val) {
+    if (val) { LMS_COLLECTED_CACHE[key] = { at: Date.now(), val: val }; saveLmsCache() }
+    return val
+  })
+}
+// The remembered totals right now, without asking LMS -- null if none.
+export function peekLmsCollected(contractNo, department) {
+  var hit = LMS_COLLECTED_CACHE[(contractNo || '') + '|' + (department || '')]
+  return hit && Date.now() - hit.at < LMS_CACHE_TTL ? hit.val : null
+}
+// A screen that fetched LMS itself hands the totals back here, so the
+// contract list and the detail view stay in step.
+export function rememberLmsCollected(contractNo, department, val) {
+  if (!contractNo || !val) return
+  LMS_COLLECTED_CACHE[contractNo + '|' + (department || '')] = { at: Date.now(), val: val }
+  saveLmsCache()
+}
+export function fetchLmsCollectedCached(contractNo, department) {
+  if (!contractNo) return Promise.resolve(null)
+  var key = (contractNo || '') + '|' + (department || '')
+  var hit = LMS_COLLECTED_CACHE[key]
+  if (hit && Date.now() - hit.at < LMS_CACHE_TTL) {
+    if (Date.now() - hit.at > 3 * 60 * 1000) freshLmsCollected(contractNo, department)
+    return Promise.resolve(hit.val)
+  }
+  return freshLmsCollected(contractNo, department)
+}
+
 // Many contracts at once, Ambria Ops' own money only (no LMS -- add that
 // with fetchLmsCollected, so a screen can show these figures first instead
 // of waiting on LMS). Same pooling and canonical-row rules as
@@ -214,6 +261,9 @@ export async function fetchContractBalancesBatch(contracts) {
 // needs, split out so fetchConsolidatedContractBalance can fetch several of
 // these in parallel instead of one at a time.
 async function loadContractPool(primary) {
+  // LMS (slow) is asked right away, beside the pool + balance reads below,
+  // not after them -- and answered from the shared cache when it can be
+  var lmsP = primary.contract_no ? fetchLmsCollectedCached(primary.contract_no, primary.department) : Promise.resolve(null)
   var pool = [primary]
   if (primary.contract_no) {
     // department IS part of the key: LMS numbers each department's contracts
@@ -227,7 +277,7 @@ async function loadContractPool(primary) {
   }
   var allIds = pool.map(function (e) { return e.id })
   var balRes = await supabase.rpc('fn_event_group_balance', { p_event_ids: allIds.map(Number) })
-  var lms = primary.contract_no ? await fetchLmsCollected(primary.contract_no, primary.department) : null
+  var lms = await lmsP
   return { pool: pool, balanceRows: (balRes.data || []), balanceError: balRes.error, lms: lms }
 }
 
