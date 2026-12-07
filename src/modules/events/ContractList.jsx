@@ -1252,9 +1252,6 @@ function ContractList({ profile, deepLinkContractId }) {
                         onChange={function () { toggleMergeSelect(c.id) }}
                         className="shrink-0 w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" />
                     )}
-                    <h3 className={'font-display text-[15px] font-extrabold tracking-[-0.01em] text-slate-900 truncate ' + (multi ? '' : 'group-hover:text-indigo-700')}>
-                      {multi ? titleCase(c.client_name || '—') : (c.event_name || '—')}
-                    </h3>
                     {isTentative && <span className="shrink-0 text-[10.5px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-100 text-amber-700">Tentative</span>}
                     {c.department && <span className={'shrink-0 text-[10.5px] font-bold uppercase px-1.5 py-0.5 rounded ' + (DEPT_BADGE[c.department] || 'bg-slate-100 text-slate-600')}>{c.department}</span>}
                     {addonRows.length > 0 && (
@@ -1270,6 +1267,11 @@ function ContractList({ profile, deepLinkContractId }) {
                       </span>
                     )}
                   </div>
+                  {/* the department and tags sit above; the client's name gets
+                      its own full line and wraps rather than being cut off */}
+                  <h3 className={'mt-1 font-display text-[15px] font-extrabold tracking-[-0.01em] text-slate-900 leading-snug wrap-break-word ' + (multi ? '' : 'group-hover:text-indigo-700')}>
+                    {titleCase(c.client_name || '—')}
+                  </h3>
                   {multi ? (
                     <p className="mt-1 flex flex-wrap gap-1.5">
                       {rows.map(function (r) {
@@ -1281,7 +1283,7 @@ function ContractList({ profile, deepLinkContractId }) {
                       })}
                     </p>
                   ) : (
-                    <p className="text-[13px] font-semibold text-slate-700 truncate mt-0.5">{titleCase(c.client_name || '—')}</p>
+                    <p className="text-[13px] font-bold uppercase tracking-[0.02em] text-indigo-700 truncate mt-0.5">{c.event_name || '—'}</p>
                   )}
                   {/* phone: the same facts as the desktop columns, one per line */}
                   <div className="xl:hidden mt-2.5 space-y-1.5 text-[12.5px]">
@@ -1302,9 +1304,9 @@ function ContractList({ profile, deepLinkContractId }) {
                       <p className="flex items-start gap-1.5 font-semibold text-slate-700">
                         <Icon name="mapPin" size={13} className="shrink-0 mt-0.5 text-slate-500" />
                         <span className="min-w-0">
-                          <b className="font-bold text-slate-800">{c.venue_name ? (venueMap[c.venue_name] ? (venueMap[c.venue_name] + ' — ' + c.venue_name) : c.venue_name) : ''}</b>
-                          {(uniqueLocations.length === 1 || uniqueLocations.length > 1) && (
-                            <span className="block text-[11.5px] text-slate-500">{uniqueLocations.length === 1 ? uniqueLocations[0] : uniqueLocations.length + ' sub-venues'}</span>
+                          <b className="font-bold text-slate-800">{uniqueLocations.length === 1 ? uniqueLocations[0] : uniqueLocations.length > 1 ? uniqueLocations.length + ' sub-venues' : (c.venue_name ? (venueMap[c.venue_name] ? (venueMap[c.venue_name] + ' — ' + c.venue_name) : c.venue_name) : '')}</b>
+                          {uniqueLocations.length > 0 && c.venue_name && (
+                            <span className="block text-[11.5px] text-slate-500">{venueMap[c.venue_name] ? (venueMap[c.venue_name] + ' — ' + c.venue_name) : c.venue_name}</span>
                           )}
                         </span>
                       </p>
@@ -1342,12 +1344,14 @@ function ContractList({ profile, deepLinkContractId }) {
                   )}
                 </div>
                 <div className="hidden xl:block min-w-0">
+                  {/* the hall (sub-venue) first, the property under it */}
                   <span className="flex items-center gap-1.5 text-[13px] font-bold text-slate-800">
                     <Icon name="mapPin" size={14} className="shrink-0 text-slate-500" />
-                    <span className="truncate">{c.venue_name ? (venueMap[c.venue_name] ? (venueMap[c.venue_name] + ' — ' + c.venue_name) : c.venue_name) : '—'}</span>
+                    <span className="truncate">{uniqueLocations.length === 1 ? uniqueLocations[0] : uniqueLocations.length > 1 ? uniqueLocations.length + ' sub-venues' : (c.venue_name ? (venueMap[c.venue_name] ? (venueMap[c.venue_name] + ' — ' + c.venue_name) : c.venue_name) : '—')}</span>
                   </span>
-                  {uniqueLocations.length === 1 && <span className="block mt-0.5 pl-5 text-[11.5px] font-semibold text-slate-500 truncate">{uniqueLocations[0]}</span>}
-                  {uniqueLocations.length > 1 && <span className="block mt-0.5 pl-5 text-[11.5px] font-semibold text-slate-500 truncate">{uniqueLocations.length} sub-venues</span>}
+                  {uniqueLocations.length > 0 && c.venue_name && (
+                    <span className="block mt-0.5 pl-5 text-[11.5px] font-semibold text-slate-500 truncate">{venueMap[c.venue_name] ? (venueMap[c.venue_name] + ' — ' + c.venue_name) : c.venue_name}</span>
+                  )}
                   {!multi && c.session && (
                     <span className="flex items-center gap-1.5 mt-1 pl-5 text-[11.5px] font-semibold text-slate-500">
                       <Icon name="clock" size={11} className="text-slate-400" />{c.session}
