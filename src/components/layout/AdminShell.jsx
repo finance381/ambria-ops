@@ -439,6 +439,19 @@ function AdminShell({ profile, onSignOut, initialNotifLink }) {
     try { window.sessionStorage.setItem(ADMIN_NAV_KEY, JSON.stringify({ tab: active, sub: subTabMeta ? subTabMeta.key : null })) } catch (_) {}
   }, [active, subTabMeta])
   var [navOpen, setNavOpen] = useState(false)
+  // The sidebar can be tucked away on a tablet / small laptop, where its
+  // 248px takes a big bite out of the page. Remembered on this device.
+  var [railHidden, setRailHidden] = useState(function () {
+    try { return window.localStorage.getItem('admin.railHidden') === '1' } catch (_) { return false }
+  })
+  function toggleRail() {
+    setRailHidden(function (v) {
+      try { window.localStorage.setItem('admin.railHidden', v ? '0' : '1') } catch (_) {}
+      return !v
+    })
+    // anything that measured the page width (sticky bars, charts) re-measures
+    setTimeout(function () { window.dispatchEvent(new Event('resize')) }, 0)
+  }
   useBackButtonClose(navOpen, function () { setNavOpen(false) })
   // Set by onNavigate's 3rd arg when a ledger screen sends the user to a
   // specific expense's edit/Raise JV view instead of just the Expenses tab.
@@ -677,7 +690,7 @@ function AdminShell({ profile, onSignOut, initialNotifLink }) {
           overflow-hidden clips the artwork to the rail. It is safe on the
           sticky element itself — only overflow on an *ancestor* breaks
           sticky — and the nav keeps its own scroller inside. */}
-      <aside className="hidden md:flex w-[248px] shrink-0 flex-col sticky top-0 h-screen z-40 overflow-hidden" style={SIDEBAR_GROUND}>
+      <aside className={(railHidden ? 'hidden' : 'hidden md:flex') + ' w-[248px] shrink-0 flex-col sticky top-0 h-screen z-40 overflow-hidden'} style={SIDEBAR_GROUND}>
         <SidebarArt />
         <div className="relative z-10 shrink-0 flex items-center gap-2.5 px-4 pt-4 pb-3.5 border-b border-white/10">
           <Logo size={32} />
@@ -801,6 +814,14 @@ function AdminShell({ profile, onSignOut, initialNotifLink }) {
               never set it, so the trail stops at the section for those. */}
           {/* On Inventory's shade the trail is white; once the page scrolls
               and the bar frosts white, it goes back to ink. */}
+          <div className="flex items-center gap-3 min-w-0">
+          <button type="button" onClick={toggleRail}
+            aria-label={railHidden ? 'Show sidebar' : 'Hide sidebar'} title={railHidden ? 'Show sidebar' : 'Hide sidebar'}
+            aria-pressed={!railHidden}
+            className={'shrink-0 w-8 h-8 -ml-2 rounded-lg inline-flex items-center justify-center transition-colors ' +
+              (active === 'inventory' && !pageScrolled ? 'text-white/80 hover:bg-white/15' : 'text-slate-500 hover:text-indigo-600 hover:bg-slate-100')}>
+            <Icon name="menu" size={17} />
+          </button>
           <nav aria-label="Breadcrumb" className={"flex items-center gap-2 min-w-0 text-[13px] " + (active === 'inventory' && !pageScrolled ? "ambria-crumbs-light" : "")}>
             <button
               onClick={function () {
@@ -828,6 +849,7 @@ function AdminShell({ profile, onSignOut, initialNotifLink }) {
               </>
             )}
           </nav>
+          </div>
           <NotificationBell profile={profile} onNavigate={navigateFromNotification} />
         </div>
 

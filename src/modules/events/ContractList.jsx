@@ -11,14 +11,38 @@ import EnteredMark from '../../components/ui/EnteredMark'
 import Icon from '../../components/ui/Icon'
 import EventLedger from '../expenses/EventLedger'
 import EventDatePicker from '../../components/ui/EventDatePicker'
-import { fetchContractBalanceSummary, fetchConsolidatedContractBalance, fetchContractBalancesBatch, fetchLmsCollected, settleAcrossChannels, isLmsRowCancelled } from '../../lib/contractBalance'
+import { fetchContractBalanceSummary, fetchConsolidatedContractBalance, fetchContractBalancesBatch, fetchLmsCollected, fetchLmsCollectedCached, settleAcrossChannels, isLmsRowCancelled } from '../../lib/contractBalance'
+// LMS answers: the shared 30-min cache in lib/contractBalance (the detail
+// view reads the same one, so a contract checked here opens instantly)
+var cachedLmsCollected = fetchLmsCollectedCached
+// 'Plates used' per contract for this session, so reopening a contract shows
+// it at once while a fresh count loads
+var PLATES_USED_CACHE = {}
 import { generateContractStatementPdf } from '../../lib/pdfContractStatement'
 import { computePlateSummary } from '../../lib/plateInfo'
 
 // The list's columns from sm up: event, contract, date, venue, balance, Tally.
-var COLS = 'sm:grid-cols-[minmax(0,2.2fr)_140px_110px_minmax(0,1.5fr)_150px_120px]'
+// date pickers sitting inside the one 'Function date' field: no box of their own
+var DATE_TRIGGER = { height: 34, border: 'none', background: 'transparent', borderRadius: 8, paddingTop: 0, paddingBottom: 0, paddingLeft: 6, paddingRight: 6, fontWeight: 600 }
+// event/client | contract no | event date | venue | details | balance | status
+// (the table layout only from xl: with the sidebar open, a tablet is too
+// narrow for seven columns -- it gets the stacked phone card instead)
+var COLS = 'xl:grid-cols-[minmax(0,1.6fr)_112px_138px_minmax(0,1.3fr)_minmax(0,1.25fr)_150px_112px]'
+var MON3 = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+// 'YYYY-MM-DD' -> the calendar tile's parts
+function dateParts(d) {
+  var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(d || ''))
+  return m ? { day: String(Number(m[3])), mon: MON3[Number(m[2]) - 1], yr: m[1] } : null
+}
 var CTL = 'h-10 rounded-xl border border-slate-200 bg-white text-[13.5px] text-slate-800 focus:outline-none focus:border-slate-400 focus:ring-2 focus:ring-slate-900/5'
 
+// the row's left edge, so the department reads before the text does
+var DEPT_EDGE = {
+  Venue: 'before:bg-blue-500',
+  Decor: 'before:bg-purple-500',
+  Catering: 'before:bg-amber-500',
+  Entertainment: 'before:bg-pink-500',
+}
 var DEPT_BADGE = {
   Venue: 'bg-blue-100 text-blue-700',
   Decor: 'bg-purple-100 text-purple-700',
@@ -134,6 +158,15 @@ function ContractList({ profile, deepLinkContractId }) {
   var [filtersOpen, setFiltersOpen] = useState(false)
   var [page, setPage] = useState(1)
   var [perPage, setPerPage] = useState(25)
+  // Next/Prev sit at the bottom of the list; after the rows change, the
+  // screen goes back to the top so the new page is read from its first row.
+  function goPage(p) {
+    setPage(p)
+    window.requestAnimationFrame(function () {
+      var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      window.scrollTo({ top: 0, behavior: reduce ? 'auto' : 'smooth' })
+    })
+  }
   var [selected, setSelected] = useState(null)
   // The matched Decor/Entertainment groups folded into selected's own Venue
   // group (see the consolidation pass above), or null for a standalone
@@ -197,6 +230,8 @@ function ContractList({ profile, deepLinkContractId }) {
   // contracts the way the detail panel's Balance box does.
   var [listBalances, setListBalances] = useState({})
   var [listBalancesLoading, setListBalancesLoading] = useState(false)
+  // due rows shown with Ops' own figure while their LMS check is still out
+  var [lmsChecking, setLmsChecking] = useState({})
   // The real Extra Plate Collect history for this contract (ExtraPlateCollect.jsx,
   // fn_extra_plate_collect) -- distinct from extra_plates_charge (just LMS's
   // own rate, shown in the field list below). fn_extra_plate_collect already
@@ -250,7 +285,9 @@ function ContractList({ profile, deepLinkContractId }) {
   }, [selected && selected.id, selectedAddons, selectedLinkedVenue])
 
   useEffect(function () {
-    setPlatesUsed(null)
+    // last figure for this contract shown at once on reopen, then refreshed
+    var plateKey = selected ? selected.department + '|' + (selected.contract_no || selected.id) + (selectedLinkedVenue ? '+' + selectedLinkedVenue.rows[0].contract_no : '') : null
+    setPlatesUsed(plateKey && PLATES_USED_CACHE[plateKey] != null ? PLATES_USED_CACHE[plateKey] : null)
     if (!selected) return
     var cancelled = false
     // Queried fresh by contract_no+department (poolIdsFor), not off
@@ -268,7 +305,9 @@ function ContractList({ profile, deepLinkContractId }) {
       })
       .then(function (summary) {
         if (cancelled) return
-        setPlatesUsed(summary ? summary.actual : null)
+        var used = summary ? summary.actual : null
+        if (used != null) PLATES_USED_CACHE[plateKey] = used
+        setPlatesUsed(used)
       })
     return function () { cancelled = true }
   }, [selected && selected.id, selectedLinkedVenue])
@@ -328,6 +367,14 @@ function ContractList({ profile, deepLinkContractId }) {
     setAddonLiveBalances({})
     if (!selected) return
     setLiveBalanceLoading(true)
+    // the list already worked this contract's balance out (same pooling and
+    // settlement): show it at once, and let the full read below replace it.
+    // Only for a contract on its own -- add-ons / a linked Venue pool more in.
+    var listFig = listBalances[selected.id]
+    if (listFig && !selectedAddons && !selectedLinkedVenue) {
+      setLiveBalance(listFig)
+      setLiveBalanceLoading(false)
+    }
     var addonPrimaries = selectedAddons
       ? [].concat(selectedAddons.Decor || [], selectedAddons.Entertainment || []).map(function (g) { return g.rows[0] })
       : []
@@ -789,6 +836,16 @@ function ContractList({ profile, deepLinkContractId }) {
     if (!isAdmin || groupsToShow.length === 0) { setListBalances({}); setListBalancesLoading(false); return }
     var cancelled = false
     setListBalancesLoading(true)
+    setLmsChecking({})
+    // the pool lookup only needs the contract numbers -- start it now, beside
+    // the balance batch, instead of after it
+    var earlyNos = []
+    groupsToShow.forEach(function (g) {
+      var p0 = g.rows[0]
+      if (p0.contract_no && earlyNos.indexOf(p0.contract_no) === -1) earlyNos.push(p0.contract_no)
+    })
+    var poolEarly = earlyNos.length === 0 ? Promise.resolve({ data: [] })
+      : supabase.from('events').select('id, contract_no, department').in('contract_no', earlyNos).is('merged_into_id', null)
     fetchContractBalancesBatch(groupsToShow.map(function (g) {
       var p = g.rows[0]
       return { id: p.id, contract_no: p.contract_no, department: p.department }
@@ -815,8 +872,7 @@ function ContractList({ profile, deepLinkContractId }) {
         var p = g.rows[0]
         if (p.contract_no && nos.indexOf(p.contract_no) === -1) nos.push(p.contract_no)
       })
-      var poolReady = nos.length === 0 ? Promise.resolve({ data: [] })
-        : supabase.from('events').select('id, contract_no, department').in('contract_no', nos).is('merged_into_id', null)
+      var poolReady = poolEarly
       return poolReady.then(function (poolRes) {
         if (cancelled) return
         var poolByKey = {}
@@ -863,6 +919,16 @@ function ContractList({ profile, deepLinkContractId }) {
           return d && !d.settled
         })
         if (dueGroups.length === 0) { setListBalances(next); setListBalancesLoading(false); return }
+        // Settled rows are final already (more money can only keep them
+        // Settled) -- show them now instead of making every row wait on the
+        // slowest LMS call. Due rows keep their spinner until their own LMS
+        // answer is in.
+        // Due rows show Ops' own figure right away too, marked as still
+        // checking LMS; each is corrected the moment its LMS answer lands.
+        var checking = {}
+        dueGroups.forEach(function (g) { checking[g.rows[0].id] = true })
+        setListBalances(Object.assign({}, next))
+        setLmsChecking(checking)
         finishWithLms(dueGroups, next)
         })
       })
@@ -871,12 +937,32 @@ function ContractList({ profile, deepLinkContractId }) {
       setListBalancesLoading(false)
     })
     function finishWithLms(dueGroups, next) {
+      // each due row is painted the moment its own LMS answer lands
+      function paint(id) {
+        if (cancelled || !next[id]) return
+        var row = {}; row[id] = next[id]
+        setListBalances(function (prev) { return Object.assign({}, prev, row) })
+        setLmsChecking(function (prev) { var c = Object.assign({}, prev); delete c[id]; return c })
+      }
       Promise.all(dueGroups.map(function (g) {
         var p = g.rows[0]
-        return fetchLmsCollected(p.contract_no, p.department).then(function (lms) { return { id: p.id, lms: lms } })
-      })).then(function (lmsResults) {
+        return cachedLmsCollected(p.contract_no, p.department).then(function (lms) {
+          var r = { id: p.id, lms: lms }
+          applyLms(r)
+          paint(p.id)
+          return r
+        })
+      })).then(function () {
         if (cancelled) return
-        lmsResults.forEach(function (r) {
+        setLmsChecking({})
+        setListBalancesLoading(false)
+      }).catch(function () {
+        if (cancelled) return
+        setListBalances(next)
+        setLmsChecking({})
+        setListBalancesLoading(false)
+      })
+      function applyLms(r) {
           if (!r.lms) return
           var b = next[r.id]
           if (!b) return
@@ -890,18 +976,51 @@ function ContractList({ profile, deepLinkContractId }) {
             pending_bank_paise: pending.pending_bank_paise,
             pending_tax_paise: pending.pending_tax_paise,
           })
-        })
-        setListBalances(next)
-        setListBalancesLoading(false)
-      }).catch(function () {
-        if (cancelled) return
-        setListBalances(next)
-        setListBalancesLoading(false)
-      })
+      }
     }
     return function () { cancelled = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [listBalanceIdsKey, isAdmin])
+
+  // 'Plates used' for every Venue / Catering contract on this page, worked out
+  // in one batch in the background (pool rows -> one plate summary, summed per
+  // contract from its per-event breakdown), so opening a contract finds the
+  // figure already there instead of three more round trips.
+  useEffect(function () {
+    var want = groupsToShow.map(function (g) { return g.rows[0] }).filter(function (p0) {
+      return p0.contract_no && (p0.department === 'Venue' || p0.department === 'Catering') && PLATES_USED_CACHE[p0.department + '|' + p0.contract_no] == null
+    })
+    if (want.length === 0) return
+    var cancelled = false
+    var nos = want.map(function (p0) { return p0.contract_no }).filter(function (v, i, a) { return a.indexOf(v) === i })
+    supabase.from('events').select('id, contract_no, department').in('contract_no', nos).is('merged_into_id', null)
+      .then(function (res) {
+        if (cancelled || res.error) return
+        var idsByKey = {}
+        ;(res.data || []).forEach(function (e) {
+          var k = e.department + '|' + e.contract_no
+          ;(idsByKey[k] = idsByKey[k] || []).push(e.id)
+        })
+        var allIds = []
+        want.forEach(function (p0) {
+          var k = p0.department + '|' + p0.contract_no
+          if (!idsByKey[k]) idsByKey[k] = [p0.id]
+          idsByKey[k].forEach(function (id) { if (allIds.indexOf(id) === -1) allIds.push(id) })
+        })
+        return computePlateSummary(allIds).then(function (summary) {
+          if (cancelled || !summary || !summary.byEvent) return
+          want.forEach(function (p0) {
+            var k = p0.department + '|' + p0.contract_no
+            var total = 0
+            idsByKey[k].forEach(function (id) { total += summary.byEvent[id] ? summary.byEvent[id].actual : 0 })
+            PLATES_USED_CACHE[k] = total
+          })
+        })
+      })
+      .catch(function () {})
+    return function () { cancelled = true }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [listBalanceIdsKey])
 
   if (loading) {
     return <p className="text-slate-500 text-[13px] text-center py-10">Loading contracts…</p>
@@ -952,7 +1071,8 @@ function ContractList({ profile, deepLinkContractId }) {
         return (
       <div className="bg-white border border-slate-200 rounded-2xl shadow-[0_1px_2px_rgba(15,23,42,0.05)] p-3 space-y-2.5">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="relative flex-1 min-w-[220px]">
+          {/* phone: search on its own row, Filters + page size side by side under it */}
+          <div className="relative basis-full sm:basis-auto sm:flex-1 min-w-0 sm:min-w-[220px]">
             <Icon name="search" size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
             <input type="text" value={search}
               onChange={function (e) { setSearch(e.target.value); setPage(1) }}
@@ -961,18 +1081,18 @@ function ContractList({ profile, deepLinkContractId }) {
               style={{ fontSize: '16px' }} />
           </div>
           <button type="button" onClick={function () { setFiltersOpen(!filtersOpen) }} aria-expanded={filtersOpen}
-            className={'relative h-10 px-3.5 rounded-xl border text-[13px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ' +
+            className={'relative flex-1 sm:flex-none justify-center h-10 px-3.5 rounded-xl border text-[13px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ' +
               (filtersOpen || filterCount > 0 ? 'border-indigo-300 bg-indigo-50 text-indigo-700' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50')}>
             <Icon name="filter" size={14} />Filters
             {filterCount > 0 && (
               <span data-notranslate className="px-1.5 rounded-md bg-indigo-600 text-white text-[11px] tabular-nums">{filterCount}</span>
             )}
           </button>
-          <span className="relative ml-auto">
+          <span className="relative flex-1 sm:flex-none sm:ml-auto">
             <select value={perPage}
               onChange={function (e) { setPerPage(Number(e.target.value)); setPage(1) }}
               aria-label="Per page"
-              className={CTL + ' pl-3 pr-8 appearance-none font-semibold'}>
+              className={CTL + ' w-full pl-3 pr-8 appearance-none font-semibold'}>
               <option value={25}>25 / page</option>
               <option value={50}>50 / page</option>
               <option value={100}>100 / page</option>
@@ -982,42 +1102,57 @@ function ContractList({ profile, deepLinkContractId }) {
         </div>
 
         {filtersOpen && (
-          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 grid gap-2.5 sm:grid-cols-3">
+          // each filter labelled, the ones in use lit up; the date range one
+          // tidy field instead of two boxes in a box
+          <div className="rounded-2xl border border-slate-200 bg-gradient-to-b from-slate-50 to-white p-4 grid gap-x-3 gap-y-3.5 sm:grid-cols-2 lg:grid-cols-4">
             {FILTER_DROPDOWNS.map(function (f) {
+              var on = !!f[0]
               return (
-                <div key={f[3]} className="relative">
-                  <Icon name={f[2]} size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
-                  <select value={f[0]} onChange={function (e) { f[1](e.target.value); setPage(1) }} aria-label={f[3]}
-                    className={CTL + ' w-full pl-8 pr-8 appearance-none bg-white ' + (f[0] ? '' : 'text-slate-500')}>
-                    {f[4].map(function (o) { return <option key={o[0]} value={o[0]}>{o[1]}</option> })}
-                  </select>
-                  <Icon name="chevronDown" size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
-                </div>
+                <label key={f[3]} className="flex flex-col gap-1.5 min-w-0">
+                  <span className="text-[11px] font-extrabold uppercase tracking-[0.08em] text-slate-500">{f[3]}</span>
+                  <span className="relative">
+                    <Icon name={f[2]} size={14} className={'absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none ' + (on ? 'text-indigo-600' : 'text-slate-400')} />
+                    <select value={f[0]} onChange={function (e) { f[1](e.target.value); setPage(1) }} aria-label={f[3]}
+                      className={CTL + ' w-full pl-9 pr-8 appearance-none font-semibold transition-colors ' +
+                        (on ? 'bg-indigo-50 border-indigo-300 text-indigo-800' : 'bg-white text-slate-700 hover:border-slate-300')}>
+                      {f[4].map(function (o) { return <option key={o[0]} value={o[0]}>{o[1]}</option> })}
+                    </select>
+                    <Icon name="chevronDown" size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                  </span>
+                </label>
               )
             })}
-            <div className="flex items-stretch bg-white border border-slate-200 rounded-xl overflow-hidden">
-              <div className="flex-1 min-w-0">
-                <EventDatePicker value={dateFrom} placeholder="From" collapsible includePast plain
-                  onChange={function (v) { setDateFrom(v); setPage(1) }} />
+            <div className="flex flex-col gap-1.5 min-w-0 sm:col-span-2 lg:col-span-1">
+              <span className="text-[11px] font-extrabold uppercase tracking-[0.08em] text-slate-500">Function date</span>
+              <div className={'flex items-center h-10 pl-2 pr-1 rounded-xl border transition-colors ' + (dateFrom || dateTo ? 'bg-indigo-50 border-indigo-300' : 'bg-white border-slate-200 hover:border-slate-300')}>
+                <div className="flex-1 min-w-0">
+                  <EventDatePicker value={dateFrom} placeholder="From" collapsible includePast plain neutral triggerStyle={DATE_TRIGGER}
+                    onChange={function (v) { setDateFrom(v); setPage(1) }} />
+                </div>
+                <Icon name="arrowRight" size={13} className="shrink-0 text-slate-400" />
+                <div className="flex-1 min-w-0">
+                  <EventDatePicker value={dateTo} placeholder="To" collapsible includePast plain neutral triggerStyle={DATE_TRIGGER}
+                    onChange={function (v) { setDateTo(v); setPage(1) }} />
+                </div>
+                {(dateFrom || dateTo) && (
+                  <button type="button" onClick={function () { setDateFrom(''); setDateTo(''); setPage(1) }}
+                    aria-label="Clear dates"
+                    className="shrink-0 w-7 h-7 rounded-lg inline-flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-white">
+                    <Icon name="close" size={13} />
+                  </button>
+                )}
               </div>
-              <span aria-hidden="true" className="shrink-0 self-stretch my-2 w-px bg-slate-200" />
-              <div className="flex-1 min-w-0">
-                <EventDatePicker value={dateTo} placeholder="To" collapsible includePast plain
-                  onChange={function (v) { setDateTo(v); setPage(1) }} />
-              </div>
-              {(dateFrom || dateTo) && (
-                <button type="button" onClick={function () { setDateFrom(''); setDateTo(''); setPage(1) }}
-                  aria-label="Clear dates"
-                  className="shrink-0 px-2 text-slate-400 hover:text-slate-600">
-                  <Icon name="close" size={14} />
-                </button>
-              )}
             </div>
             {filterCount > 0 && (
-              <button type="button" onClick={clearAll}
-                className="sm:col-span-3 justify-self-start inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[12.5px] font-semibold text-slate-600 hover:bg-white hover:text-red-600 transition-colors">
-                <Icon name="refresh" size={13} />Clear filters
-              </button>
+              <div className="sm:col-span-2 lg:col-span-4 flex items-center justify-between gap-3 pt-3 border-t border-slate-200">
+                <span className="text-[12.5px] font-semibold text-slate-500">
+                  <b className="text-indigo-700">{filterCount}</b> filter{filterCount === 1 ? '' : 's'} applied
+                </span>
+                <button type="button" onClick={clearAll}
+                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[12.5px] font-bold text-red-600 bg-red-50 hover:bg-red-100 transition-colors">
+                  <Icon name="close" size={13} />Clear filters
+                </button>
+              </div>
             )}
           </div>
         )}
@@ -1070,8 +1205,8 @@ function ContractList({ profile, deepLinkContractId }) {
           regardless of how heavy the internal divider is. */}
       {groupsToShow.length > 0 && (
         <div className="space-y-2.5">
-          <div className={'hidden sm:grid ' + COLS + ' gap-3 px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-[11.5px] font-bold uppercase tracking-[0.07em] text-slate-500'}>
-            <span>Event</span><span>Contract</span><span>Date</span><span>Venue</span><span className="text-right">Balance</span><span className="text-right">Tally</span>
+          <div className={'hidden xl:grid ' + COLS + ' gap-3 pl-5 pr-4 py-2 text-[11px] font-extrabold uppercase tracking-[0.09em] text-slate-500'}>
+            <span>Event / Client</span><span>Contract No.</span><span>Event Date</span><span>Venue</span><span>Details</span><span className="text-right">Balance</span><span className="text-right">Status</span>
           </div>
           {groupsToShow.map(function (g) {
             var rows = g.rows
@@ -1099,8 +1234,16 @@ function ContractList({ profile, deepLinkContractId }) {
                 role="button" tabIndex={0}
                 onClick={function () { setSelected(c); setSelectedAddons(g.addons || null); setSelectedLinkedVenue(g.linkedVenue || null); setSelectedGroupRows(g.rows) }}
                 onKeyDown={function (e) { if (e.key === 'Enter') { setSelected(c); setSelectedAddons(g.addons || null); setSelectedLinkedVenue(g.linkedVenue || null); setSelectedGroupRows(g.rows) } }}
-                className={'group bg-white border border-slate-200 rounded-xl shadow-[0_1px_2px_rgba(15,23,42,0.05)] px-4 py-3.5 transition-colors sm:grid ' + COLS + ' sm:gap-3 sm:items-center cursor-pointer hover:border-indigo-300 hover:bg-indigo-50/40'}>
-                <div className="min-w-0">
+                className={'group relative overflow-hidden bg-white border border-slate-200/80 rounded-2xl pl-5 pr-4 py-4 xl:grid ' + COLS + ' xl:gap-3 xl:items-center cursor-pointer ' +
+                  'shadow-[0_1px_3px_rgba(15,23,42,0.06),0_6px_18px_rgba(15,23,42,0.06)] transition-[translate,box-shadow,border-color] duration-200 ' +
+                  'hover:-translate-y-0.5 hover:border-indigo-200 hover:shadow-[0_4px_10px_rgba(15,23,42,0.08),0_16px_32px_rgba(15,23,42,0.12)] ' +
+                  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ' +
+                  "before:content-[''] before:absolute before:left-0 before:top-0 before:bottom-0 before:w-1 " + (DEPT_EDGE[c.department] || 'before:bg-slate-300')}>
+                <div className="min-w-0 xl:flex xl:items-center xl:gap-3">
+                  <span className="hidden xl:inline-flex shrink-0 w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 items-center justify-center group-hover:bg-indigo-100 transition-colors">
+                    <Icon name="calendar" size={18} />
+                  </span>
+                  <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2 flex-wrap">
                     {canLinkAddon && (c.contract_no || c.is_tentative) && (
                       <input type="checkbox" checked={mergeSelectIds.indexOf(c.id) !== -1}
@@ -1109,7 +1252,7 @@ function ContractList({ profile, deepLinkContractId }) {
                         onChange={function () { toggleMergeSelect(c.id) }}
                         className="shrink-0 w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" />
                     )}
-                    <h3 className={'font-display text-[14px] font-bold tracking-[-0.01em] text-slate-900 truncate ' + (multi ? '' : 'group-hover:text-indigo-700')}>
+                    <h3 className={'font-display text-[15px] font-extrabold tracking-[-0.01em] text-slate-900 truncate ' + (multi ? '' : 'group-hover:text-indigo-700')}>
                       {multi ? titleCase(c.client_name || '—') : (c.event_name || '—')}
                     </h3>
                     {isTentative && <span className="shrink-0 text-[10.5px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-100 text-amber-700">Tentative</span>}
@@ -1138,90 +1281,119 @@ function ContractList({ profile, deepLinkContractId }) {
                       })}
                     </p>
                   ) : (
-                    <p className="text-[12.5px] text-slate-600 truncate mt-0.5">{titleCase(c.client_name || '—')}</p>
+                    <p className="text-[13px] font-semibold text-slate-700 truncate mt-0.5">{titleCase(c.client_name || '—')}</p>
                   )}
-                  {/* phone: the columns as one meta line */}
-                  <p className="sm:hidden mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12px] text-slate-500">
-                    {c.contract_no && <span className="font-mono">#{c.contract_no}</span>}
-                    <span className="inline-flex items-center gap-1"><Icon name="calendar" size={12} className="text-slate-400" />
-                      {multi && dateStart !== dateEnd ? formatDate(dateStart) + ' – ' + formatDate(dateEnd) : formatDate(dateStart || c.contract_date)}
-                    </span>
+                  {/* phone: the same facts as the desktop columns, one per line */}
+                  <div className="xl:hidden mt-2.5 space-y-1.5 text-[12.5px]">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 font-bold text-slate-800 tabular-nums">
+                        <Icon name="calendar" size={13} className="text-slate-500" />
+                        {multi && dateStart !== dateEnd ? formatDate(dateStart) + ' – ' + formatDate(dateEnd) : formatDate(dateStart || c.contract_date)}
+                      </span>
+                      {c.contract_no && <span className="font-mono font-bold text-slate-700">#{c.contract_no}</span>}
+                    </div>
                     {c.contract_date && dateStart && (
-                      <span className="text-slate-400">Contracted {formatDate(c.contract_date)}</span>
+                      <p className="pl-5 text-[11.5px] font-semibold text-slate-500 tabular-nums">Contracted {formatDate(c.contract_date)}</p>
                     )}
                     {c.is_tentative && c.tentative_created_at && (
-                      <span className="text-slate-400">Created {formatDate(c.tentative_created_at)}</span>
+                      <p className="pl-5 text-[11.5px] font-semibold text-slate-500 tabular-nums">Created {formatDate(c.tentative_created_at)}</p>
                     )}
                     {(c.venue_name || uniqueLocations.length > 0) && (
-                      <span className="inline-flex items-center gap-1">
-                        <Icon name="mapPin" size={12} className="text-slate-400" />
-                        {[c.venue_name ? (venueMap[c.venue_name] ? (venueMap[c.venue_name] + ' — ' + c.venue_name) : c.venue_name) : null, uniqueLocations.length === 1 ? uniqueLocations[0] : (uniqueLocations.length > 1 ? uniqueLocations.length + ' sub-venues' : null)].filter(Boolean).join(' · ')}
-                      </span>
+                      <p className="flex items-start gap-1.5 font-semibold text-slate-700">
+                        <Icon name="mapPin" size={13} className="shrink-0 mt-0.5 text-slate-500" />
+                        <span className="min-w-0">
+                          <b className="font-bold text-slate-800">{c.venue_name ? (venueMap[c.venue_name] ? (venueMap[c.venue_name] + ' — ' + c.venue_name) : c.venue_name) : ''}</b>
+                          {(uniqueLocations.length === 1 || uniqueLocations.length > 1) && (
+                            <span className="block text-[11.5px] text-slate-500">{uniqueLocations.length === 1 ? uniqueLocations[0] : uniqueLocations.length + ' sub-venues'}</span>
+                          )}
+                        </span>
+                      </p>
                     )}
-                    {!multi && c.session && <span className="inline-flex items-center gap-1"><Icon name="clock" size={12} className="text-slate-400" />{c.session}</span>}
-                    {multi && <span className="font-semibold text-slate-600">{rows.length} functions</span>}
-                    {c.created_user_name && (
-                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-indigo-50 border border-indigo-100 font-bold text-indigo-700">
-                        <Icon name="user" size={11} />{c.created_user_name}
-                      </span>
-                    )}
-                  </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {!multi && c.session && <span className="inline-flex items-center gap-1.5 font-semibold text-slate-600"><Icon name="clock" size={13} className="text-slate-500" />{c.session}</span>}
+                      {multi && <span className="font-bold text-slate-600">{rows.length} functions</span>}
+                      {c.created_user_name && (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-indigo-50 border border-indigo-100 text-[11px] font-bold text-indigo-700">
+                          <Icon name="user" size={11} />{c.created_user_name}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  </div>
                 </div>
-                <div className="hidden sm:block min-w-0">
-                  <span className="block font-mono text-[12.5px] text-slate-600">{c.contract_no ? '#' + c.contract_no : '—'}</span>
+                <div className="hidden xl:block min-w-0">
+                  <span className="block font-mono text-[13px] font-bold text-slate-800">{c.contract_no ? '#' + c.contract_no : '—'}</span>
                   {c.created_user_name && (
-                    <span className="mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-indigo-50 border border-indigo-100 text-[10.5px] font-bold text-indigo-700 max-w-full truncate">
+                    <span className="mt-1.5 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-indigo-50 border border-indigo-100 text-[10.5px] font-bold text-indigo-700 max-w-full">
                       <Icon name="user" size={10} className="shrink-0" /><span className="truncate">{c.created_user_name}</span>
                     </span>
                   )}
                 </div>
-                <div className="hidden sm:block">
-                  <span className="block text-[13px] text-slate-700 tabular-nums">
-                    {multi && dateStart !== dateEnd ? formatDate(dateStart) + ' – ' + formatDate(dateEnd) : formatDate(dateStart || c.contract_date)}
+                <div className="hidden xl:block min-w-0">
+                  <span className="flex items-center gap-1.5 text-[13px] font-bold text-slate-800 tabular-nums">
+                    <Icon name="calendar" size={14} className="shrink-0 text-slate-500" />
+                    <span className="truncate">{multi && dateStart !== dateEnd ? formatDate(dateStart) + ' – ' + formatDate(dateEnd) : formatDate(dateStart || c.contract_date)}</span>
                   </span>
                   {c.contract_date && dateStart && (
-                    <span className="block text-[10.5px] text-slate-400 tabular-nums">Contracted {formatDate(c.contract_date)}</span>
+                    <span className="block mt-1 text-[11.5px] font-semibold text-slate-500 tabular-nums">Contracted {formatDate(c.contract_date)}</span>
                   )}
                   {c.is_tentative && c.tentative_created_at && (
-                    <span className="block text-[10.5px] text-slate-400 tabular-nums">Created {formatDate(c.tentative_created_at)}</span>
+                    <span className="block mt-1 text-[11.5px] font-semibold text-slate-500 tabular-nums">Created {formatDate(c.tentative_created_at)}</span>
                   )}
                 </div>
-                <div className="hidden sm:block min-w-0">
-                  <span className="block text-[13px] text-slate-600 truncate">{c.venue_name ? (venueMap[c.venue_name] ? (venueMap[c.venue_name] + ' — ' + c.venue_name) : c.venue_name) : '—'}</span>
-                  {uniqueLocations.length === 1 && <span className="block text-[11px] text-slate-400 truncate">{uniqueLocations[0]}</span>}
-                  {uniqueLocations.length > 1 && <span className="block text-[11px] text-slate-400 truncate">{uniqueLocations.length} sub-venues</span>}
+                <div className="hidden xl:block min-w-0">
+                  <span className="flex items-center gap-1.5 text-[13px] font-bold text-slate-800">
+                    <Icon name="mapPin" size={14} className="shrink-0 text-slate-500" />
+                    <span className="truncate">{c.venue_name ? (venueMap[c.venue_name] ? (venueMap[c.venue_name] + ' — ' + c.venue_name) : c.venue_name) : '—'}</span>
+                  </span>
+                  {uniqueLocations.length === 1 && <span className="block mt-0.5 pl-5 text-[11.5px] font-semibold text-slate-500 truncate">{uniqueLocations[0]}</span>}
+                  {uniqueLocations.length > 1 && <span className="block mt-0.5 pl-5 text-[11.5px] font-semibold text-slate-500 truncate">{uniqueLocations.length} sub-venues</span>}
                   {!multi && c.session && (
-                    <span className="inline-flex items-center gap-1 mt-0.5 text-[11px] text-slate-400">
-                      <Icon name="clock" size={10} className="text-slate-400" />{c.session}
+                    <span className="flex items-center gap-1.5 mt-1 pl-5 text-[11.5px] font-semibold text-slate-500">
+                      <Icon name="clock" size={11} className="text-slate-400" />{c.session}
                     </span>
                   )}
                 </div>
-                <span className="hidden sm:block text-right">
+                {/* Details: the Venue contract's Pax / rates, one per line */}
+                <div className="hidden xl:block min-w-0 border-l border-slate-200 pl-3">
+                  {!multi && c.department === 'Venue' && (c.total_plates || c.menu_rate_paise > 0 || c.venue_rental_paise != null || c.decor_amount_paise > 0 || c.entertainment_amount_paise > 0) ? (
+                    <div className="space-y-1 text-[12px] font-semibold text-slate-600">
+                      {!!c.total_plates && <p className="flex items-center gap-1.5"><Icon name="users" size={12} className="shrink-0 text-slate-400" />Pax: <b className="font-extrabold text-slate-900 tabular-nums">{Number(c.total_plates).toLocaleString('en-IN')}</b></p>}
+                      {c.menu_rate_paise != null && c.menu_rate_paise > 0 && <p className="flex items-center gap-1.5"><Icon name="fileText" size={12} className="shrink-0 text-slate-400" />Menu rate: <b className="font-extrabold text-slate-900 tabular-nums">{formatPaise(c.menu_rate_paise)}</b></p>}
+                      {c.venue_rental_paise != null && <p className="flex items-center gap-1.5"><Icon name="building" size={12} className="shrink-0 text-slate-400" />Venue rental: <b className="font-extrabold text-slate-900 tabular-nums">{formatPaise(c.venue_rental_paise)}</b></p>}
+                      {c.decor_amount_paise != null && c.decor_amount_paise > 0 && <p className="flex items-center gap-1.5"><Icon name="tag" size={12} className="shrink-0 text-slate-400" />Decor: <b className="font-extrabold text-slate-900 tabular-nums">{formatPaise(c.decor_amount_paise)}</b></p>}
+                      {c.entertainment_amount_paise != null && c.entertainment_amount_paise > 0 && <p className="flex items-center gap-1.5"><Icon name="tag" size={12} className="shrink-0 text-slate-400" />Entertainment: <b className="font-extrabold text-slate-900 tabular-nums">{formatPaise(c.entertainment_amount_paise)}</b></p>}
+                    </div>
+                  ) : multi ? <span className="text-[11.5px] font-semibold text-slate-500">{rows.length} functions</span> : <span className="text-slate-300">—</span>}
+                </div>
+                <span className="hidden xl:block text-right">
                     {liveSettled ? (
                       <span className="inline-flex items-center text-[10.5px] font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full uppercase tracking-wide">Settled</span>
                     ) : lbDue ? (
-                      <span className={'text-[13px] font-bold tabular-nums ' + (lbDue.label === 'due' ? 'text-red-600' : 'text-emerald-600')}>
+                      <span className={'inline-flex flex-col items-end gap-1 text-[15px] font-extrabold tabular-nums ' + (lbDue.label === 'due' ? 'text-red-600' : 'text-emerald-600')}>
                         {formatPaise(lbDue.amountPaise)}
-                        <span className="ml-1 text-[11px] font-semibold opacity-80">{lbDue.label}</span>
+                        <span className={'px-1.5 py-0.5 rounded-md text-[10.5px] font-bold capitalize ' + (lbDue.label === 'due' ? 'bg-red-50 text-red-600' : 'bg-emerald-50 text-emerald-700')}>{lbDue.label}</span>
                       </span>
                     ) : !lb && isAdmin && listBalancesLoading ? (
                       <span className="inline-block h-4 w-16 rounded bg-slate-100 animate-pulse" aria-label="Loading balance" />
                     ) : <span className="text-slate-300">—</span>}
                   </span>
-                  <div className="mt-2 sm:mt-0 flex sm:justify-end items-center gap-3">
+                  <div className="mt-3 xl:mt-0 -mx-1 xl:mx-0 px-3 xl:px-0 py-2.5 xl:py-0 rounded-xl xl:rounded-none bg-slate-50 xl:bg-transparent flex xl:justify-end items-center gap-3">
+                    {isAdmin && <span className="xl:hidden text-[10.5px] font-extrabold uppercase tracking-[0.08em] text-slate-400">Balance</span>}
                     {liveSettled ? (
-                      <span className="sm:hidden inline-flex items-center text-[10.5px] font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full uppercase tracking-wide">Settled</span>
+                      <span className="xl:hidden inline-flex items-center text-[11px] font-extrabold text-emerald-700 bg-emerald-100 px-2.5 py-1 rounded-full uppercase tracking-wide">Settled</span>
                     ) : lbDue ? (
-                      <span className={'sm:hidden text-[12.5px] font-bold tabular-nums ' + (lbDue.label === 'due' ? 'text-red-600' : 'text-emerald-600')}>
-                        {formatPaise(lbDue.amountPaise)} {lbDue.label}
+                      <span className={'xl:hidden inline-flex items-center gap-1.5 text-[16px] font-extrabold tabular-nums ' + (lbDue.label === 'due' ? 'text-red-600' : 'text-emerald-600')}>
+                        {formatPaise(lbDue.amountPaise)}
+                        <span className={'px-1.5 py-0.5 rounded-md text-[10.5px] font-bold capitalize ' + (lbDue.label === 'due' ? 'bg-red-100 text-red-600' : 'bg-emerald-100 text-emerald-700')}>{lbDue.label}</span>
                       </span>
                     ) : !lb && isAdmin && listBalancesLoading ? (
-                      <span className="sm:hidden inline-block h-4 w-16 rounded bg-slate-100 animate-pulse" aria-label="Loading balance" />
+                      <span className="xl:hidden inline-block h-4 w-16 rounded bg-slate-100 animate-pulse" aria-label="Loading balance" />
                     ) : null}
                     {multi ? (
-                      <span className="ml-auto sm:ml-0 text-[11px] font-bold text-slate-500 tabular-nums">{enteredCount}/{rows.length} entered</span>
+                      <span className="ml-auto xl:ml-0 text-[11px] font-bold text-slate-500 tabular-nums">{enteredCount}/{rows.length} entered</span>
                     ) : (c.tally_entered_by || canMarkEntered) && (
-                      <span onClick={function (ev) { ev.stopPropagation() }} className="ml-auto sm:ml-0">
+                      <span onClick={function (ev) { ev.stopPropagation() }} className="ml-auto xl:ml-0">
                         <EnteredMark
                           entered={!!c.tally_entered_by}
                           enteredByName={enteredNames[c.tally_entered_by]}
@@ -1245,43 +1417,51 @@ function ContractList({ profile, deepLinkContractId }) {
                       primary function (stopPropagation below so a click on one
                       of these lines instead opens that specific function). */}
                   {multi ? (
-                    <div className="sm:col-span-full mt-2 pt-2 border-t border-slate-100 space-y-1">
+                    <div className="xl:col-span-full mt-3 pt-3 border-t border-dashed border-slate-200 grid gap-2 md:grid-cols-2">
                       {rows.map(function (r) {
                         var rVenueName = r.venue_name ? (venueMap[r.venue_name] ? (venueMap[r.venue_name] + ' — ' + r.venue_name) : r.venue_name) : null
                         var rVenueLine = (r.venue_name !== c.venue_name || r.location) ? [rVenueName, r.location].filter(Boolean).join(' · ') : null
+                        var chip = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-slate-200 font-semibold text-slate-500'
                         return (
                           <div key={r.id} role="button" tabIndex={0}
                             onClick={function (ev) { ev.stopPropagation(); setSelected(r); setSelectedAddons(g.addons || null); setSelectedLinkedVenue(g.linkedVenue || null); setSelectedGroupRows(g.rows) }}
                             onKeyDown={function (ev) { if (ev.key === 'Enter') { setSelected(r); setSelectedAddons(g.addons || null); setSelectedLinkedVenue(g.linkedVenue || null); setSelectedGroupRows(g.rows) } }}
-                            className="flex items-start justify-between gap-3 px-2.5 py-2 rounded-lg hover:bg-slate-50 cursor-pointer transition-colors">
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-2 flex-wrap text-[12.5px]">
-                                <span className="font-bold text-slate-800">{r.event_name || '—'}</span>
-                                <span className="text-slate-400 tabular-nums">{formatDate(r.function_date)}{r.session ? ' · ' + r.session : ''}</span>
-                              </div>
-                              {rVenueLine && <p className="text-[11px] text-slate-400 mt-0.5 truncate">{rVenueLine}</p>}
-                              {r.department === 'Venue' && (r.total_plates || r.menu_rate_paise != null || r.venue_rental_paise != null || r.decor_amount_paise != null || r.entertainment_amount_paise != null) && (
-                                <div className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5 text-[11px]">
-                                  {!!r.total_plates && <span className="text-slate-500">Pax <b className="text-slate-800 tabular-nums">{r.total_plates}</b></span>}
-                                  {r.menu_rate_paise != null && r.menu_rate_paise > 0 && <span className="text-slate-500">Menu <b className="text-slate-800 tabular-nums">{formatPaise(r.menu_rate_paise)}</b></span>}
-                                  {r.venue_rental_paise != null && <span className="text-slate-500">Rental <b className="text-slate-800 tabular-nums">{formatPaise(r.venue_rental_paise)}</b></span>}
-                                  {r.decor_amount_paise != null && r.decor_amount_paise > 0 && <span className="text-slate-500">Decor <b className="text-slate-800 tabular-nums">{formatPaise(r.decor_amount_paise)}</b></span>}
-                                  {r.entertainment_amount_paise != null && r.entertainment_amount_paise > 0 && <span className="text-slate-500">Entertainment <b className="text-slate-800 tabular-nums">{formatPaise(r.entertainment_amount_paise)}</b></span>}
-                                </div>
+                            className="rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2.5 hover:bg-white hover:border-indigo-200 cursor-pointer transition-colors">
+                            {/* function name, with its own Tally mark on the right */}
+                            <div className="flex items-start justify-between gap-2">
+                              <span className="font-display text-[13.5px] font-extrabold text-slate-900 min-w-0">{r.event_name || '—'}</span>
+                              {(r.tally_entered_by || canMarkEntered) && (
+                                <span onClick={function (ev) { ev.stopPropagation() }} className="shrink-0">
+                                  <EnteredMark
+                                    entered={!!r.tally_entered_by}
+                                    enteredByName={enteredNames[r.tally_entered_by]}
+                                    enteredAt={r.tally_entered_at}
+                                    canToggle={canMarkEntered}
+                                    canUnenter={r.tally_entered_by === profile.id || isSysAdmin}
+                                    busy={enteringId === r.id}
+                                    onToggle={function () { toggleContractEntered(r.id) }}
+                                  />
+                                </span>
                               )}
                             </div>
-                            {(r.tally_entered_by || canMarkEntered) && (
-                              <span onClick={function (ev) { ev.stopPropagation() }} className="shrink-0">
-                                <EnteredMark
-                                  entered={!!r.tally_entered_by}
-                                  enteredByName={enteredNames[r.tally_entered_by]}
-                                  enteredAt={r.tally_entered_at}
-                                  canToggle={canMarkEntered}
-                                  canUnenter={r.tally_entered_by === profile.id || isSysAdmin}
-                                  busy={enteringId === r.id}
-                                  onToggle={function () { toggleContractEntered(r.id) }}
-                                />
-                              </span>
+                            <p className="mt-1 flex items-center gap-1.5 text-[12px] font-bold text-slate-700 tabular-nums">
+                              <Icon name="calendar" size={12} className="shrink-0 text-slate-500" />
+                              {formatDate(r.function_date)}{r.session ? ' · ' + r.session : ''}
+                            </p>
+                            {rVenueLine && (
+                              <p className="mt-1 flex items-start gap-1.5 text-[11.5px] font-semibold text-slate-500">
+                                <Icon name="mapPin" size={12} className="shrink-0 mt-0.5 text-slate-400" />
+                                <span className="min-w-0">{rVenueLine}</span>
+                              </p>
+                            )}
+                            {r.department === 'Venue' && (r.total_plates || r.menu_rate_paise != null || r.venue_rental_paise != null || r.decor_amount_paise != null || r.entertainment_amount_paise != null) && (
+                              <div className="mt-2 flex flex-wrap gap-1.5 text-[11px]">
+                                {!!r.total_plates && <span className={chip}>Pax <b className="font-extrabold text-slate-900 tabular-nums">{r.total_plates}</b></span>}
+                                {r.menu_rate_paise != null && r.menu_rate_paise > 0 && <span className={chip}>Menu <b className="font-extrabold text-slate-900 tabular-nums">{formatPaise(r.menu_rate_paise)}</b></span>}
+                                {r.venue_rental_paise != null && <span className={chip}>Rental <b className="font-extrabold text-slate-900 tabular-nums">{formatPaise(r.venue_rental_paise)}</b></span>}
+                                {r.decor_amount_paise != null && r.decor_amount_paise > 0 && <span className={chip}>Decor <b className="font-extrabold text-slate-900 tabular-nums">{formatPaise(r.decor_amount_paise)}</b></span>}
+                                {r.entertainment_amount_paise != null && r.entertainment_amount_paise > 0 && <span className={chip}>Entertainment <b className="font-extrabold text-slate-900 tabular-nums">{formatPaise(r.entertainment_amount_paise)}</b></span>}
+                              </div>
                             )}
                           </div>
                         )
@@ -1297,21 +1477,21 @@ function ContractList({ profile, deepLinkContractId }) {
                        rather than more grid columns, since it's blank dead space
                        for 3 of every 4 rows otherwise. */
                     c.department === 'Venue' && (c.total_plates || c.menu_rate_paise != null || c.venue_rental_paise != null || c.decor_amount_paise != null || c.entertainment_amount_paise != null) && (
-                    <div className="sm:col-span-full mt-2 pt-2 border-t border-slate-100 flex flex-wrap gap-x-5 gap-y-1 text-[11.5px]">
+                    <div className="xl:hidden mt-3 pt-3 border-t border-dashed border-slate-200 flex flex-wrap gap-1.5 text-[11.5px]">
                       {!!c.total_plates && (
-                        <span className="text-slate-500">Pax <b className="text-slate-800 tabular-nums">{c.total_plates}</b></span>
+                        <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white border border-slate-200 font-semibold text-slate-500">Pax <b className="text-slate-800 tabular-nums">{c.total_plates}</b></span>
                       )}
                       {c.menu_rate_paise != null && c.menu_rate_paise > 0 && (
-                        <span className="text-slate-500">Menu rate <b className="text-slate-800 tabular-nums">{formatPaise(c.menu_rate_paise)}</b></span>
+                        <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white border border-slate-200 font-semibold text-slate-500">Menu rate <b className="text-slate-800 tabular-nums">{formatPaise(c.menu_rate_paise)}</b></span>
                       )}
                       {c.venue_rental_paise != null && (
-                        <span className="text-slate-500">Venue rental <b className="text-slate-800 tabular-nums">{formatPaise(c.venue_rental_paise)}</b></span>
+                        <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white border border-slate-200 font-semibold text-slate-500">Venue rental <b className="text-slate-800 tabular-nums">{formatPaise(c.venue_rental_paise)}</b></span>
                       )}
                       {c.decor_amount_paise != null && c.decor_amount_paise > 0 && (
-                        <span className="text-slate-500">Decor <b className="text-slate-800 tabular-nums">{formatPaise(c.decor_amount_paise)}</b></span>
+                        <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white border border-slate-200 font-semibold text-slate-500">Decor <b className="text-slate-800 tabular-nums">{formatPaise(c.decor_amount_paise)}</b></span>
                       )}
                       {c.entertainment_amount_paise != null && c.entertainment_amount_paise > 0 && (
-                        <span className="text-slate-500">Entertainment <b className="text-slate-800 tabular-nums">{formatPaise(c.entertainment_amount_paise)}</b></span>
+                        <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white border border-slate-200 font-semibold text-slate-500">Entertainment <b className="text-slate-800 tabular-nums">{formatPaise(c.entertainment_amount_paise)}</b></span>
                       )}
                     </div>
                     )
@@ -1326,7 +1506,7 @@ function ContractList({ profile, deepLinkContractId }) {
       {!filterId && totalPages > 1 && (
         <div className="flex flex-wrap items-center justify-center gap-1.5 pt-2">
           {[['«', 1, page === 1, 'First page'], ['‹', page - 1, page === 1, 'Previous page']].map(function (b) {
-            return <button key={b[3]} onClick={function () { setPage(b[1]) }} disabled={b[2]} aria-label={b[3]}
+            return <button key={b[3]} onClick={function () { goPage(b[1]) }} disabled={b[2]} aria-label={b[3]}
               className="h-9 w-9 rounded-lg border border-slate-200 bg-white text-[13px] font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-30 disabled:cursor-not-allowed">{b[0]}</button>
           })}
           {Array.from({ length: totalPages }, function (_, i) { return i + 1 }).filter(function (p) {
@@ -1336,14 +1516,14 @@ function ContractList({ profile, deepLinkContractId }) {
             return (
               <span key={p} className="inline-flex items-center gap-1.5">
                 {showGap && <span className="px-0.5 text-slate-300">…</span>}
-                <button onClick={function () { setPage(p) }} aria-current={p === page ? 'page' : undefined}
+                <button onClick={function () { goPage(p) }} aria-current={p === page ? 'page' : undefined}
                   className={'h-9 min-w-[36px] px-2.5 rounded-lg text-[13px] font-bold tabular-nums transition-colors ' +
                     (p === page ? 'bg-slate-900 text-white' : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50')}>{p}</button>
               </span>
             )
           })}
           {[['›', page + 1, page === totalPages, 'Next page'], ['»', totalPages, page === totalPages, 'Last page']].map(function (b) {
-            return <button key={b[3]} onClick={function () { setPage(b[1]) }} disabled={b[2]} aria-label={b[3]}
+            return <button key={b[3]} onClick={function () { goPage(b[1]) }} disabled={b[2]} aria-label={b[3]}
               className="h-9 w-9 rounded-lg border border-slate-200 bg-white text-[13px] font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-30 disabled:cursor-not-allowed">{b[0]}</button>
           })}
           <span className="text-[12px] text-slate-500 ml-2">Page {page} of {totalPages}</span>
@@ -1864,71 +2044,93 @@ function ContractList({ profile, deepLinkContractId }) {
               )}
             </div>
 
-            <div className="space-y-1.5">
-              {[
-                ['Contract #', selected.contract_no],
-                ['LMS Event ID', selected.lms_event_id],
-                ['Client', selected.client_name ? titleCase(selected.client_name) : null],
-                ['Contact person', selected.contact_person],
-                ['Contact number', selected.contact_number],
-                ['Secondary contact', selected.secondary_contact],
-                ['Contract date', selected.contract_date ? formatDate(selected.contract_date) : null],
-                ['Tentative created', selected.is_tentative && selected.tentative_created_at ? formatDate(selected.tentative_created_at) : null],
-                ['Function date', selected.function_date ? formatDate(selected.function_date) : null],
-                ['Venue type', venueTypeLabel(selected.contract_type)],
-                ['Function type', selected.function_type],
-                ['Venue', selected.venue_name ? (venueMap[selected.venue_name] ? (venueMap[selected.venue_name] + ' — ' + selected.venue_name) : selected.venue_name) : null],
-                ['Location', selected.location],
-                ['Address', selected.address],
-                ['Session', selected.session],
-                ['Catering', selected.catering],
+            {/* The same fields, grouped: what the contract is, who it is for,
+                when / where, the plates, and the package money -- each its own
+                card instead of one long run of label / value lines. */}
+            {(function () {
+              var plateDept = selected.department === 'Venue' || selected.department === 'Catering'
+              var groups = [
+                { title: 'Contract', icon: 'fileText', rows: [
+                  ['Contract #', selected.contract_no],
+                  ['Contract date', selected.contract_date ? formatDate(selected.contract_date) : null],
+                  ['Tentative created', selected.is_tentative && selected.tentative_created_at ? formatDate(selected.tentative_created_at) : null],
+                  ['Created by (LMS)', selected.created_user_name],
+                  ['Enquiry mode', selected.enquiry_mode],
+                  ['Priority', selected.priority],
+                  ['LMS Event ID', selected.lms_event_id],
+                  ['Last synced', selected.synced_at ? formatDate(selected.synced_at) : null],
+                ] },
+                { title: 'Client', icon: 'user', rows: [
+                  ['Client', selected.client_name ? titleCase(selected.client_name) : null],
+                  ['Contact person', selected.contact_person],
+                  ['Contact number', selected.contact_number],
+                  ['Secondary contact', selected.secondary_contact],
+                ] },
+                { title: 'Function & venue', icon: 'calendar', rows: [
+                  ['Function date', selected.function_date ? formatDate(selected.function_date) : null],
+                  ['Function type', selected.function_type],
+                  ['Session', selected.session],
+                  ['Venue type', venueTypeLabel(selected.contract_type)],
+                  ['Venue', selected.venue_name ? (venueMap[selected.venue_name] ? (venueMap[selected.venue_name] + ' — ' + selected.venue_name) : selected.venue_name) : null],
+                  ['Location', selected.location],
+                  ['Address', selected.address],
+                  ['Catering', selected.catering],
+                ] },
                 // Decor/Entertainment contracts carry no plate data at all in
                 // LMS (sync-events' dep.pax/freePax/extraPlate are null for
                 // both) -- total_plates/complementary_plates land as a bare 0
                 // rather than null, so without this department gate every
                 // Decor/Entertainment contract would show a false "0 Pax".
-                ...(selected.department === 'Venue' || selected.department === 'Catering' ? [
+                // selected.pax is only set on a manually-created tentative
+                // contract; for synced ones the paying count is derived
+                // (total_plates already includes the free quota). Extra Plate
+                // Rate is LMS's per-plate RATE only -- the charged amount, if
+                // any, lives in extra_plate_collections (#00568: rate x free
+                // pax once showed a phantom Rs 25,000).
+                { title: 'Plates', icon: 'users', rows: plateDept ? [
                   ['Total plates', mergedTotalPlates],
-                  // selected.pax is only ever set on a manually-created
-                  // tentative contract (no LMS data yet) -- every synced LMS
-                  // contract leaves it null, so the paying count is derived
-                  // here instead: total_plates already includes the free/extra
-                  // quota (see sync-events' mapRow), so subtracting it back out
-                  // recovers the base Pax LMS itself shows for the contract.
                   ['Pax', mergedPax],
                   ['Extra', mergedComplementary],
-                  ['Plates used', platesUsed],
-                ] : []),
-                // extra_plates_charge is LMS's per-plate RATE -- complementary_
-                // plates ("Extra" above) is a free-pax allowance baked into the
-                // package, not a count of plates actually served/charged past
-                // it, so multiplying the two together (as this used to do) can
-                // produce a real-looking total even when the Extra Plate
-                // Collect system (ExtraPlateCollect.jsx) shows no charge was
-                // ever made for this event -- confirmed live, contract #00568:
-                // rate 1,000 × 25 "free" pax showed a phantom ₹25,000 charge
-                // with zero actual Extra Plate Collect transactions behind it.
-                // Just the rate, for reference -- the real charged amount (if
-                // any) lives in extra_plate_collections, not here.
-                ['Extra Plate Rate', selected.extra_plates_charge > 0 ? formatPaise(selected.extra_plates_charge) : null],
-                ['Menu rate', selected.menu_rate_paise > 0 ? formatPaise(selected.menu_rate_paise) : null],
-                ['Venue rental', mergedVenueRental != null ? formatPaise(mergedVenueRental) : null],
-                ['Venue + Menu', mergedVenueMenu != null ? formatPaise(mergedVenueMenu) : null],
-                ['Decor amount', mergedDecorAmount > 0 ? formatPaise(mergedDecorAmount) : null],
-                ['Entertainment amount', mergedEntAmount > 0 ? formatPaise(mergedEntAmount) : null],
-                ['Enquiry mode', selected.enquiry_mode],
-                ['Priority', selected.priority],
-                ['Created by (LMS)', selected.created_user_name],
-                ['Last synced', selected.synced_at ? formatDate(selected.synced_at) : null],
-              ].filter(function (row) { return row[1] != null && row[1] !== '' }).map(function (row) {
-                return (
-                  <div key={row[0]} className="flex justify-between gap-3">
-                    <span className="text-gray-500 flex-shrink-0">{row[0]}</span>
-                    <span className="font-medium text-gray-800 text-right">{row[1]}</span>
-                  </div>
-                )
-              })}
-            </div>
+                  ['Plates used', platesUsed != null ? platesUsed : <span className="inline-block w-8 h-3.5 rounded bg-slate-100 animate-pulse align-middle" aria-label="Loading plates used" />],
+                  ['Extra Plate Rate', selected.extra_plates_charge > 0 ? formatPaise(selected.extra_plates_charge) : null],
+                ] : [
+                  ['Extra Plate Rate', selected.extra_plates_charge > 0 ? formatPaise(selected.extra_plates_charge) : null],
+                ] },
+                { title: 'Package', icon: 'rupee', rows: [
+                  ['Menu rate', selected.menu_rate_paise > 0 ? formatPaise(selected.menu_rate_paise) : null],
+                  ['Venue rental', mergedVenueRental != null ? formatPaise(mergedVenueRental) : null],
+                  ['Venue + Menu', mergedVenueMenu != null ? formatPaise(mergedVenueMenu) : null],
+                  ['Decor amount', mergedDecorAmount > 0 ? formatPaise(mergedDecorAmount) : null],
+                  ['Entertainment amount', mergedEntAmount > 0 ? formatPaise(mergedEntAmount) : null],
+                ] },
+              ].map(function (g) {
+                return Object.assign({}, g, { rows: g.rows.filter(function (row) { return row[1] != null && row[1] !== '' }) })
+              }).filter(function (g) { return g.rows.length > 0 })
+              return (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {groups.map(function (g) {
+                    return (
+                      <section key={g.title} className="rounded-2xl border border-slate-200 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)] overflow-hidden">
+                        <h4 className="flex items-center gap-2 px-4 py-2.5 bg-slate-50 border-b border-slate-100 text-[11px] font-extrabold uppercase tracking-[0.08em] text-slate-500">
+                          <span className="w-6 h-6 rounded-lg bg-indigo-100 text-indigo-600 inline-flex items-center justify-center"><Icon name={g.icon} size={13} /></span>
+                          {g.title}
+                        </h4>
+                        <dl className="px-4 py-2 divide-y divide-slate-100">
+                          {g.rows.map(function (row) {
+                            return (
+                              <div key={row[0]} className="flex items-baseline justify-between gap-3 py-1.5">
+                                <dt className="text-[12.5px] font-semibold text-slate-500 shrink-0">{row[0]}</dt>
+                                <dd className="text-[13px] font-bold text-slate-900 text-right break-words min-w-0 tabular-nums">{row[1]}</dd>
+                              </div>
+                            )
+                          })}
+                        </dl>
+                      </section>
+                    )
+                  })}
+                </div>
+              )
+            })()}
 
             {/* LMS's own itemized Addons list on this Venue contract (e.g.
                 "L.L. ₹25,000") — distinct from Decor amount/Entertainment
