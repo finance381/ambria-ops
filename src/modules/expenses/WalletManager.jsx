@@ -6114,6 +6114,44 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
               })}
             </div>
           )}
+          {/* Admin-issued points sitting pending (Wallet > Issue) never went
+              through wallet_transfers at all (that table is peer-to-peer
+              only, reference_type stays null until confirmed) -- so the
+              Receive tile's badge counted it (pendingIncoming.length +
+              pendingIssues.length) but this screen had nowhere to actually
+              act on it except scrolling the full transaction history for an
+              amber row. Same box as Incoming Transfers, same confirm action
+              (confirm_wallet_receive via setReceiveModal, generic over any
+              pending credit, not just transfer-sourced ones) the plain list
+              row already offers. */}
+          {selectedWallet && selectedWallet.user_id === profile.id && pendingIssues.length > 0 && (
+            <div className="space-y-2">
+              <p className="text-[10px] font-bold text-amber-600 uppercase tracking-wider">Pending Issues</p>
+              {pendingIssues.map(function (t) {
+                var imgUrl = getReceiptUrl(t.issued_image_path)
+                return (
+                  <div key={t.id} className="bg-amber-50/50 border border-amber-300 rounded-lg p-3">
+                    <div className="flex items-start justify-between">
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-semibold text-gray-900">{walletProfiles[t.performed_by]?.name || '—'} issued you {formatPoints(t.amount_paise)}</p>
+                        <p className="text-xs text-gray-500 mt-0.5">{t.description || '—'} · {formatDate(t.created_at)}</p>
+                        {imgUrl && (
+                          <span className="block mt-1.5">
+                            <ProofThumb url={imgUrl} label="Issued" tone="bg-indigo-600"
+                              onOpen={function () { setEnlargedWalletImg(imgUrl) }} />
+                          </span>
+                        )}
+                      </div>
+                      <button onClick={function () { setReceiveModal(t); setReceiveImage(null) }}
+                        className="px-3 py-1.5 text-[10px] font-bold text-amber-700 bg-amber-100 border border-amber-300 rounded-lg hover:bg-amber-200 transition-colors flex-shrink-0 ml-2">
+                        📷 Confirm
+                      </button>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          )}
           {selectedWallet && selectedWallet.user_id === profile.id && pendingOutgoing.length > 0 && (
             <div className="space-y-2">
               <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">Outgoing Transfers (Pending)</p>
@@ -6524,6 +6562,34 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                         </button>
                       )}
                     </div>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        )}
+        {selectedWallet && selectedWallet.user_id === profile.id && pendingIssues.length > 0 && (
+          <div className="space-y-2">
+            <p className="text-[10px] font-bold text-amber-600 uppercase tracking-wider">Pending Issues</p>
+            {pendingIssues.map(function (t) {
+              var imgUrl = getReceiptUrl(t.issued_image_path)
+              return (
+                <div key={t.id} className="bg-amber-50/50 border border-amber-300 rounded-lg p-3">
+                  <div className="flex items-start justify-between">
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-semibold text-gray-900">{walletProfiles[t.performed_by]?.name || '—'} issued you {formatPoints(t.amount_paise)}</p>
+                      <p className="text-xs text-gray-500 mt-0.5">{t.description || '—'} · {formatDate(t.created_at)}</p>
+                      {imgUrl && (
+                        <span className="block mt-1.5">
+                          <ProofThumb url={imgUrl} label="Issued" tone="bg-indigo-600"
+                            onOpen={function () { setEnlargedWalletImg(imgUrl) }} />
+                        </span>
+                      )}
+                    </div>
+                    <button onClick={function () { setReceiveModal(t); setReceiveImage(null) }}
+                      className="px-3 py-1.5 text-[10px] font-bold text-amber-700 bg-amber-100 border border-amber-300 rounded-lg hover:bg-amber-200 transition-colors flex-shrink-0 ml-2">
+                      📷 Confirm
+                    </button>
                   </div>
                 </div>
               )
