@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { supabase } from '../../lib/supabase'
 import { fetchPickableDepartments } from '../../lib/departments'
 import { Badge } from '../../components/ui/Badge'
@@ -399,23 +399,36 @@ function Events({ profile }) {
   }).filter(Boolean)
   var hasEventDeptFilter = !isAdmin && userEventDeptNames.length > 0
 
+  // dateFrom is a user-facing "From" filter (EventDatePicker has
+  // includePast=true, so it visibly invites picking an old date) but the
+  // query below only ever loaded function_date >= today-5-days -- picking
+  // an older "From" silently filtered an already-truncated client-side
+  // list down to zero, with no server round trip to actually fetch that
+  // history. Refetching whenever dateFrom changes, using it to widen (never
+  // narrow) the floor, fixes "not seeing older events" for real instead of
+  // just in the date-picker's own range.
+  var didMountRef = useRef(false)
   useEffect(function () {
     loadEvents().then(function () {
-      if (Date.now() - lastSyncTime > SYNC_COOLDOWN) {
-        syncFromLMS(true)
+      if (!didMountRef.current) {
+        didMountRef.current = true
+        if (Date.now() - lastSyncTime > SYNC_COOLDOWN) {
+          syncFromLMS(true)
+        }
       }
     })
-  }, [])
+  }, [dateFrom])
 
   async function loadEvents() {
-    var dateFloor = new Date()
-    dateFloor.setDate(dateFloor.getDate() - 5)
-    var dateFloorStr = dateFloor.toISOString().split('T')[0]
+    var defaultFloor = new Date()
+    defaultFloor.setDate(defaultFloor.getDate() - 5)
+    var defaultFloorStr = defaultFloor.toISOString().split('T')[0]
+    var floorStr = dateFrom && dateFrom < defaultFloorStr ? dateFrom : defaultFloorStr
     var [eventsRes, deptRes] = await Promise.all([
       supabase
         .from('events_safe')
         .select('id, lms_event_id, contract_no, contract_date, function_date, department, contract_type, venue_name, location, contact_person, contact_number, event_name, client_name, session, catering, total_plates, complementary_plates, extra_plates_charge, balance_received, balance_bank, balance_amount, status, synced_at, created_user_name, is_tentative, pax, function_type, merged_into_id')
-        .gte('function_date', dateFloorStr)
+        .gte('function_date', floorStr)
         .is('merged_into_id', null)
         .order('function_date', { ascending: false })
         .limit(2000),
