@@ -176,8 +176,8 @@ function Requisitions({ profile, onBack, onNavigateToExpenses }) {
 
     if (statusFilter) query = query.eq('status', statusFilter)
     if (urgencyFilter) query = query.eq('urgency', urgencyFilter)
-    if (dateFrom) query = query.gte('created_at', dateFrom)
-    if (dateTo) query = query.lte('created_at', dateTo + 'T23:59:59.999')
+    if (dateFrom) query = query.gte('created_at', dateFrom + 'T00:00:00+05:30')
+    if (dateTo) query = query.lte('created_at', dateTo + 'T23:59:59.999+05:30')
     if (reqSearchDebounced) query = applyReqSearch(query, reqSearchDebounced, parseAmountQuery(reqSearchDebounced))
     if (subDeptFilter) query = query.eq('sub_department_id', Number(subDeptFilter))
     if (deptFilter) {
@@ -227,8 +227,8 @@ function Requisitions({ profile, onBack, onNavigateToExpenses }) {
     }
 
     if (urgencyFilter) query = query.eq('urgency', urgencyFilter)
-    if (dateFrom) query = query.gte('created_at', dateFrom)
-    if (dateTo) query = query.lte('created_at', dateTo + 'T23:59:59.999')
+    if (dateFrom) query = query.gte('created_at', dateFrom + 'T00:00:00+05:30')
+    if (dateTo) query = query.lte('created_at', dateTo + 'T23:59:59.999+05:30')
     if (reqSearchDebounced) query = applyReqSearch(query, reqSearchDebounced, parseAmountQuery(reqSearchDebounced))
     if (userFilter) query = query.eq('requested_by', userFilter)
     if (subDeptFilter) query = query.eq('sub_department_id', Number(subDeptFilter))
@@ -283,8 +283,8 @@ function Requisitions({ profile, onBack, onNavigateToExpenses }) {
 
     if (statusFilter) query = query.eq('status', statusFilter)
     if (urgencyFilter) query = query.eq('urgency', urgencyFilter)
-    if (dateFrom) query = query.gte('created_at', dateFrom)
-    if (dateTo) query = query.lte('created_at', dateTo + 'T23:59:59.999')
+    if (dateFrom) query = query.gte('created_at', dateFrom + 'T00:00:00+05:30')
+    if (dateTo) query = query.lte('created_at', dateTo + 'T23:59:59.999+05:30')
     if (reqSearchDebounced) query = applyReqSearch(query, reqSearchDebounced, parseAmountQuery(reqSearchDebounced))
     if (userFilter) query = query.eq('requested_by', userFilter)
     if (subDeptFilter) query = query.eq('sub_department_id', Number(subDeptFilter))
