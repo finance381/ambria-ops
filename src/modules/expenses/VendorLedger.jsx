@@ -2458,9 +2458,21 @@ function VendorLedger({ profile, onNavigateToExpenses, inAdmin }) {
 
                         {b.allocations && b.allocations.length > 0 && (
                           <div className="lg:col-span-2 bg-slate-50 border border-slate-200/70 rounded-xl p-4">
-                            <p className="flex items-center gap-2 mb-3 text-[11.5px] font-bold uppercase tracking-[0.06em] text-slate-500">
-                              <Icon name="split" size={14} className="text-slate-400" />
-                              Allocation{b.allocations.length > 1 ? 's' : ''}
+                            <p className="flex items-center justify-between gap-2 mb-3">
+                              <span className="flex items-center gap-2 text-[11.5px] font-bold uppercase tracking-[0.06em] text-slate-500">
+                                <Icon name="split" size={14} className="text-slate-400" />
+                                Allocation{b.allocations.length > 1 ? 's' : ''}
+                              </span>
+                              {/* The function this bill is tagged against -- same
+                                  expense_id, same expenses.event_id the PDF statement
+                                  already prints as "Event: ..." (particularsLinesFor
+                                  above), just missing from this on-screen panel. */}
+                              {b.eventName && (
+                                <span className="shrink-0 inline-flex items-center gap-1.5 px-2.5 h-6 rounded-md bg-indigo-50 text-[10.5px] font-bold text-indigo-700">
+                                  <Icon name="tag" size={12} />
+                                  {b.eventName}
+                                </span>
+                              )}
                             </p>
                             <div className="space-y-2">
                               {b.allocations.map(function (a, ai) {
