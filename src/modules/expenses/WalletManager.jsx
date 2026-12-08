@@ -2710,6 +2710,31 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
   // what made two unrelated balances look like they didn't add up (the
   // refund that explains a jump is tied to the same now-deleted expense's
   // reference_id as its debit, so hiding one hides both).
+  // Shared with sortedTxns below -- walletTxns itself is already scoped to
+  // the Time Period and Type filters (both re-fetch server-side via
+  // openWalletTxns), so only the Search box's client-side text match needs
+  // repeating here for the exports to show exactly what's on screen.
+  function matchesTxnSearch(t) {
+    var q = txnSearch.trim().toLowerCase()
+    if (!q || t._isMarker) return true
+    var qNum = q.replace(/[,\s]/g, '').replace(/pts?$/, '')
+    var isExp = (t.reference_type === 'expense' || t.reference_type === 'expense_refund') && t.reference_id
+    var xp = isExp ? expenseRefs[t.reference_id] : null
+    var text = [
+      t.description,
+      xp && xp.description,
+      xp && xp.expense_types?.name,
+      xp && xp.expense_sub_types?.name,
+    ].concat((xp && xp.expense_allocations || []).map(function (a) {
+      return (a.expense_types?.name || '') + ' ' + (a.expense_sub_types?.name || '')
+    })).filter(Boolean).join(' ').toLowerCase()
+    if (qNum && /^\d+(\.\d+)?$/.test(qNum)) {
+      if (Math.round(parseFloat(qNum) * 100) === (t.amount_paise || 0)) return true
+      return new RegExp('(^|[^\\d,.])' + qNum.replace('.', '\\.') + '([^\\d,.]|$)').test(text.replace(/(\d),(?=\d)/g, '$1'))
+    }
+    return text.indexOf(q) !== -1
+  }
+
   function getExportRows(includeDeleted) {
     var visible = walletTxns.filter(function (t) {
       if (includeDeleted || showDeletedTxns) return true
@@ -2717,7 +2742,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
       var xp = isExpRow ? expenseRefs[t.reference_id] : null
       return !(xp && xp.deleted_at)
     })
-    var rows = mergeExpenseWalletRows(visible)
+    var rows = mergeExpenseWalletRows(visible).filter(matchesTxnSearch)
     // "Wallet Matched" checkpoints belong in the exported statement too --
     // that's the whole point of one (a reviewer re-matching this wallet
     // later shouldn't have to redo everything above a point someone already
@@ -2765,7 +2790,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     // list and the PDF, this needs its own sort by _sortAt afterward, newest
     // first to match the raw query order these rows would otherwise be in.
     var rows = getExportRows().sort(function (a, b) {
-      return new Date(b._sortAt || b.created_at) - new Date(a._sortAt || a.created_at)
+      return new Date(b._sortAt || b.received_at || b.created_at) - new Date(a._sortAt || a.received_at || a.created_at)
     }).map(function (t) {
       if (t._isMarker) {
         return [
@@ -2816,8 +2841,13 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
       // deleted expense's debit already happened and moved the real balance,
       // so it has to stay in these totals even though it's left out of the
       // row-by-row breakdown below.
+      // Same fix as the on-screen stats tile: a pending credit's created_at is
+      // when it was requested, not when the balance actually moved -- that
+      // only happens at confirm_wallet_receive time (received_at), which can
+      // be days later. Sorting by bare created_at understated "closing" by
+      // exactly the pending amount whenever one was still outstanding.
       var rawChrono = walletTxns.slice().sort(function (a, b) {
-        return new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+        return new Date(a.received_at || a.created_at).getTime() - new Date(b.received_at || b.created_at).getTime()
       })
 
       var totalCr = 0, totalDb = 0
@@ -2836,7 +2866,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
       // drops rows (and the refunds tied to them) is how a correct balance
       // ends up looking wrong to whoever reads it later.
       var chrono = getExportRows(true).sort(function (a, b) {
-        return new Date(a._sortAt || a.created_at).getTime() - new Date(b._sortAt || b.created_at).getTime()
+        return new Date(a._sortAt || a.received_at || a.created_at).getTime() - new Date(b._sortAt || b.received_at || b.created_at).getTime()
       })
 
       var userName = walletProfiles[selectedWallet.user_id]?.name || 'User'
@@ -3009,8 +3039,8 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
             // Net out any trailing edit (an amendment to some OTHER expense)
             // whose own real timestamp falls strictly between these two rows --
             // a known, accounted-for amount, not a missing one.
-            var _tTime = new Date(t._sortAt || t.created_at).getTime()
-            var _pTime = new Date(prevRow._sortAt || prevRow.created_at).getTime()
+            var _tTime = new Date(t._sortAt || t.received_at || t.created_at).getTime()
+            var _pTime = new Date(prevRow._sortAt || prevRow.received_at || prevRow.created_at).getTime()
             var _lo = Math.min(_tTime, _pTime), _hi = Math.max(_tTime, _pTime)
             var _explained = (chrono._trailingEdits || []).reduce(function (s, e) {
               var et = new Date(e.created_at).getTime()
@@ -4329,10 +4359,16 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     var bal = walletBalance != null ? walletBalance : (selectedWallet.balance_paise || 0)
     var balColor = bal < 0 ? 'text-red-700' : bal === 0 ? 'text-gray-500' : 'text-green-800'
     var balBg = bal < 0 ? 'bg-red-50 border-red-200' : bal === 0 ? 'bg-gray-50 border-gray-200' : 'bg-green-50 border-green-200'
-    var lastTxn = walletTxns[0]
-    var lastActivity = lastTxn ? formatDate(lastTxn.created_at) : 'none yet'
+    // walletTxns[0] trusted the query's own created_at ordering -- wrong the
+    // moment a pending transfer confirms later than something else was
+    // created, same issue as the stats tile below. Re-sort by the real
+    // settle time before taking "the latest one."
+    var lastTxn = walletTxns.length
+      ? walletTxns.slice().sort(function (a, b) { return new Date(b.received_at || b.created_at) - new Date(a.received_at || a.created_at) })[0]
+      : null
+    var lastActivity = lastTxn ? formatDate(lastTxn.received_at || lastTxn.created_at) : 'none yet'
     var previewTxns = mergeExpenseWalletRows(walletTxns)
-      .sort(function (a, b) { return new Date(b._sortAt || b.created_at) - new Date(a._sortAt || a.created_at) })
+      .sort(function (a, b) { return new Date(b._sortAt || b.received_at || b.created_at) - new Date(a._sortAt || a.received_at || a.created_at) })
     var receiveCount = pendingIncoming.length + pendingIssues.length
     // Pending confirmations take priority over the Issue shortcut — otherwise an admin/
     // auditor's own incoming transfers never surface on their dashboard at all.
@@ -4555,6 +4591,14 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                         {tr && tr.transfer_date && tr.transfer_date !== String(t.created_at).slice(0, 10)
                           ? formatDate(tr.transfer_date)
                           : formatDate(t.created_at)}
+                        {/* An admin-issued credit sits pending (created_at = when it
+                            was issued) until the recipient confirms it, which can be
+                            days later (received_at) -- the row sorts by received_at
+                            by then, so without this it would show an old date while
+                            sitting among much newer rows. */}
+                        {t.received_at && String(t.received_at).slice(0, 10) !== String(t.created_at).slice(0, 10) && (
+                          <span className="text-emerald-600 font-semibold"> · Confirmed {formatDate(t.received_at)}</span>
+                        )}
                       </p>
                       <div className="flex gap-1 flex-wrap mt-1" onClick={function (ev) { ev.stopPropagation() }}>
                         {t.reference_type === 'collection' && t.receipt_no && (
@@ -5864,8 +5908,17 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     // Four readings of one period. Both layouts print them, so they are worked
     // out once rather than inside whichever happens to be rendering.
     var stats = (function () {
+      // A pending credit's created_at is when it was REQUESTED, not when the
+      // balance actually moved -- confirm_wallet_receive updates the same
+      // row's balance_after_paise at confirm time (received_at), potentially
+      // days later, without touching created_at. Sorting by bare created_at
+      // put a just-confirmed transfer back among rows from weeks earlier,
+      // so "closing" picked up whichever row has the latest created_at --
+      // not actually the latest real balance movement -- understating the
+      // true current balance by exactly the pending amount until something
+      // with a later created_at came along.
       var chrono = walletTxns.slice().sort(function (a, b) {
-        return new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+        return new Date(a.received_at || a.created_at).getTime() - new Date(b.received_at || b.created_at).getTime()
       })
       var cr = 0, db = 0
       chrono.forEach(function (t) {
@@ -5903,38 +5956,14 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
       rows = rows.concat(walletMarkers.map(function (m) {
         return { _isMarker: true, id: m.id, created_by: m.created_by, created_at: m.created_at, _sortAt: m.created_at, amount_paise: 0, type: 'credit' }
       }))
-      var q = txnSearch.trim().toLowerCase()
-      if (q) {
-        var qNum = q.replace(/[,\s]/g, '').replace(/pts?$/, '')
-        rows = rows.filter(function (t) {
-          if (t._isMarker) return true
-          var isExp = (t.reference_type === 'expense' || t.reference_type === 'expense_refund') && t.reference_id
-          var xp = isExp ? expenseRefs[t.reference_id] : null
-          var text = [
-            t.description,
-            xp && xp.description,
-            xp && xp.expense_types?.name,
-            xp && xp.expense_sub_types?.name,
-          ].concat((xp && xp.expense_allocations || []).map(function (a) {
-            return (a.expense_types?.name || '') + ' ' + (a.expense_sub_types?.name || '')
-          })).filter(Boolean).join(' ').toLowerCase()
-          // A number is an amount: exact match, so 3000 doesn't pull in 33,000.
-          // "1500", "1,500" and "1500 pts" all work.
-          if (qNum && /^\d+(\.\d+)?$/.test(qNum)) {
-            if (Math.round(parseFloat(qNum) * 100) === (t.amount_paise || 0)) return true
-            // Still find it as a whole number written in the description.
-            return new RegExp('(^|[^\\d,.])' + qNum.replace('.', '\\.') + '([^\\d,.]|$)').test(text.replace(/(\d),(?=\d)/g, '$1'))
-          }
-          return text.indexOf(q) !== -1
-        })
-      }
+      rows = rows.filter(matchesTxnSearch)
       if (txnSort === 'oldest') {
-        return rows.sort(function (a, b) { return new Date(a._sortAt || a.created_at) - new Date(b._sortAt || b.created_at) })
+        return rows.sort(function (a, b) { return new Date(a._sortAt || a.received_at || a.created_at) - new Date(b._sortAt || b.received_at || b.created_at) })
       }
       if (txnSort === 'amount') {
         return rows.sort(function (a, b) { return (b.amount_paise || 0) - (a.amount_paise || 0) })
       }
-      return rows.sort(function (a, b) { return new Date(b._sortAt || b.created_at) - new Date(a._sortAt || a.created_at) })
+      return rows.sort(function (a, b) { return new Date(b._sortAt || b.received_at || b.created_at) - new Date(a._sortAt || a.received_at || a.created_at) })
     })()
 
     var txnTotalPages = Math.max(1, Math.ceil(sortedTxns.length / txnPageSize))
