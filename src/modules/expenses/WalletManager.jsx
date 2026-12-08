@@ -859,9 +859,15 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
       })
       var evArr = Object.keys(evIds)
       if (evArr.length > 0) {
-        var { data: evData } = await supabase.from('events').select('id, event_name').in('id', evArr)
+        var { data: evData } = await supabase.from('events').select('id, event_name, client_name, venue_name, location').in('id', evArr)
         var evNameMap = {}
-        ;(evData || []).forEach(function (ev) { evNameMap[ev.id] = ev.event_name })
+        // event_name alone is just the function TYPE ("Wedding") -- same
+        // composed label this file already uses at the collection-detail
+        // line below (client/venue/location), so two weddings don't both
+        // just read "Wedding" here.
+        ;(evData || []).forEach(function (ev) {
+          evNameMap[ev.id] = [ev.event_name, ev.client_name, venueLabelWithCode(ev.venue_name), ev.location].filter(Boolean).join(' · ')
+        })
         Object.keys(eMap).forEach(function (eid) {
           var ex = eMap[eid]
           if (ex.event_id && evNameMap[ex.event_id]) ex._event_name = evNameMap[ex.event_id]
@@ -1136,7 +1142,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
       var missing = Object.keys(cpIds).filter(function (id) { return !walletProfiles[id] })
       if (evArr.length > 0 || missing.length > 0) {
         var wave2 = await Promise.all([
-          evArr.length > 0 ? supabase.from('events').select('id, event_name').in('id', evArr) : none,
+          evArr.length > 0 ? supabase.from('events').select('id, event_name, client_name, venue_name, location').in('id', evArr) : none,
           // fn_profile_names, not a direct select -- RLS on profiles only lets
           // a user read their own row, which is exactly what this "needed on
           // non-admin own-wallet view" case is for.
@@ -1145,7 +1151,11 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
         if (!current()) return
 
         var evNameMap = {}
-        ;(wave2[0].data || []).forEach(function (ev) { evNameMap[ev.id] = ev.event_name })
+        // Same composed label as the wave-one fetch above -- event_name
+        // alone is just the function type, not which function.
+        ;(wave2[0].data || []).forEach(function (ev) {
+          evNameMap[ev.id] = [ev.event_name, ev.client_name, venueLabelWithCode(ev.venue_name), ev.location].filter(Boolean).join(' · ')
+        })
         if (Object.keys(evNameMap).length > 0) {
           setExpenseRefs(function (prev) {
             var next = {}
@@ -2942,7 +2952,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
           } else if (allocs.length === 1 && allocs[0].department) {
             lines.push({ kind: 'chip', text: allocs[0].department })
           }
-          if (e._event_name) lines.push({ kind: 'chip', text: 'Event: ' + e._event_name })
+          if (e._event_name) lines.push({ kind: 'tag', text: e._event_name })
           if (e.expense_date) lines.push({ kind: 'chip', text: 'Expense date: ' + fmtD(e.expense_date) })
         } else if (t.reference_type === 'transfer' && t.reference_id) {
           var tr = transferParties[t.reference_id]
@@ -3097,7 +3107,10 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
           3: { cellWidth: 22, halign: 'right', textColor: [16, 128, 60] },
           4: { cellWidth: 24, halign: 'right', fontStyle: 'bold' },
         },
-        margin: { left: 10, right: 10 },
+        // bottom margin reserves real clearance before the page edge, so a
+        // page breaks before content gets as close as didDrawPage's fixed-
+        // position footer (see pdfStatementTable.js's 'tag' kind comment).
+        margin: { left: 10, right: 10, bottom: 18 },
         didParseCell: statementHooks.didParseCell,
         willDrawCell: statementHooks.willDrawCell,
         didDrawCell: statementHooks.didDrawCell,
@@ -5539,15 +5552,16 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                       this read as a block rather than as facts — nothing told
                       the eye where one thing ended and the next began. */}
                   {/* typeName/subTypeName moved up to the title — only the
-                      event-name chip still lives here. */}
+                      event-name chip still lives here. A colored pill, not
+                      plain grey text, same as VendorLedger's equivalent --
+                      which function this belongs to is an identifying fact,
+                      not one more grey sentence to read through. */}
                   {e._event_name && (
                     <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
-                      {e._event_name && (
-                        <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-500">
-                          <Icon name="calendar" size={11} />
-                          {e._event_name}
-                        </span>
-                      )}
+                      <span className="min-w-0 max-w-full inline-flex items-center gap-1.5 px-2.5 h-6 rounded-md bg-indigo-50 text-[10px] font-bold text-indigo-700" title={e._event_name}>
+                        <Icon name="tag" size={11} className="shrink-0" />
+                        <span className="truncate">{e._event_name}</span>
+                      </span>
                     </p>
                   )}
                   {/* Each field as its own unit, not one sentence with middots

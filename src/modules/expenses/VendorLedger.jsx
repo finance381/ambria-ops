@@ -1792,9 +1792,11 @@ function VendorLedger({ profile, onNavigateToExpenses, inAdmin }) {
             lines.push({ kind: 'foot', text: 'GST', amount: fmtN(e._breakdown.tax_paise) })
           }
         }
-        // The function/event this bill is tagged against, if any.
+        // The function/event this bill is tagged against, if any -- a
+        // colored pill (kind 'tag'), not one more grey chip line, so it's
+        // spotted at a glance rather than read like every other fact here.
         if (e._breakdown && e._breakdown.eventName) {
-          lines.push({ kind: 'chip', text: 'Event: ' + e._breakdown.eventName })
+          lines.push({ kind: 'tag', text: e._breakdown.eventName })
         }
         return lines
       }
@@ -1884,7 +1886,13 @@ function VendorLedger({ profile, onNavigateToExpenses, inAdmin }) {
           3: { cellWidth: 24, halign: 'right', textColor: [16, 128, 60] },
           4: { cellWidth: 26, halign: 'right', fontStyle: 'bold' },
         },
-        margin: { left: 10, right: 10 },
+        // bottom margin, not just left/right -- without it autoTable packs
+        // body rows right up to the physical page edge, so the hand-drawn
+        // extra lines in a tall Particulars cell (allocations, the tagged
+        // event) can end up drawn right where didDrawPage's own fixed-
+        // position footer lands on that same page. This reserves real
+        // clearance so a page breaks before content gets that close.
+        margin: { left: 10, right: 10, bottom: 18 },
         didParseCell: statementHooks.didParseCell,
         willDrawCell: statementHooks.willDrawCell,
         didDrawCell: statementHooks.didDrawCell,

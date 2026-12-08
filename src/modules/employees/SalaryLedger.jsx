@@ -707,7 +707,10 @@ function SalaryLedger({ profile, inAdmin, onNavigateToExpenses }) {
           3: { cellWidth: 22, halign: 'right', textColor: [16, 128, 60] },
           4: { cellWidth: 24, halign: 'right', fontStyle: 'bold' },
         },
-        margin: { left: 10, right: 10 },
+        // bottom margin reserves real clearance before the page edge, so a
+        // page breaks before content gets as close as didDrawPage's fixed-
+        // position footer (see pdfStatementTable.js's 'tag' kind comment).
+        margin: { left: 10, right: 10, bottom: 18 },
         didParseCell: statementHooks.didParseCell,
         willDrawCell: statementHooks.willDrawCell,
         didDrawCell: statementHooks.didDrawCell,

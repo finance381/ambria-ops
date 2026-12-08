@@ -661,7 +661,10 @@ function AllExpenses({ onBack, onOpenDetail, embedded, scopeDeptIds, glass, prof
           4: { cellWidth: 26, halign: 'right' },
           5: { cellWidth: 26, halign: 'right' },
         },
-        margin: { left: 10, right: 10 },
+        // bottom margin reserves real clearance before the page edge, so a
+        // page breaks before content gets as close as didDrawPage's fixed-
+        // position footer (see pdfStatementTable.js's 'tag' kind comment).
+        margin: { left: 10, right: 10, bottom: 18 },
         // Date (0) and Particulars (3) are hand-drawn via the shared statement-table
         // hooks instead of relying on autoTable's own single-style text flow, so the
         // Expense/Entered dates get their own labeled zones and every allocation
