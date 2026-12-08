@@ -1,8 +1,12 @@
 // Contract Statement PDF — the "Print" export on a Contract's detail modal
-// (ContractList.jsx). Three pages: Overview & Balance, Collections &
-// Adjustments, Add-on Contracts. Figures passed in are expected to already be in
-// their TRUE, un-masked scale (the caller reveals the hidden ÷10 cash scale
-// and LMS's own /2 package-entry habit before handing data here) -- this
+// (ContractList.jsx). Three sections — Overview & Balance, Collections &
+// Adjustments, Add-on Contracts -- each of which can now span more than one
+// physical page (see ensureSpace below): a contract with enough functions,
+// add-ons, transactions or add-on contracts used to run its content silently
+// off the bottom of the sheet, past where the fixed-position footer is drawn,
+// with no page break ever inserted. Figures passed in are expected to already
+// be in their TRUE, un-masked scale (the caller reveals the hidden ÷10 cash
+// scale and LMS's own /2 package-entry habit before handing data here) -- this
 // file only lays the numbers out, it never re-derives or re-scales them.
 //
 // Self-contained (dynamic jsPDF/autoTable import, own NotoSans registration)
@@ -22,6 +26,10 @@ var AMBER = [180, 83, 9]
 
 var MARGIN = 14
 var PAGE_RIGHT = 196
+// The footer's own rule is drawn at a fixed y=285 regardless of content
+// (addFooter) -- content must clear this line, with a little breathing room,
+// or it visually collides with (or prints behind) the footer.
+var PAGE_BOTTOM = 278
 
 function fmt(paise) {
   if (paise == null) return '—'
@@ -42,6 +50,29 @@ function addHeader(doc, FONT, title, meta) {
   doc.setLineWidth(0.6)
   doc.line(MARGIN, 30, PAGE_RIGHT, 30)
   return 38
+}
+
+// A light header for a page this section spilled onto -- not the full
+// addHeader (that's the section's own opening page), just enough that a
+// reader landing mid-statement knows what they're looking at.
+function addContinuationHeader(doc, FONT, d) {
+  doc.setFont(FONT, 'bold'); doc.setFontSize(10); doc.setTextColor(BRAND[0], BRAND[1], BRAND[2])
+  doc.text('AMBRIA OPS', MARGIN, 14)
+  doc.setFont(FONT, 'normal'); doc.setFontSize(8); doc.setTextColor(GRAY[0], GRAY[1], GRAY[2])
+  doc.text('Contract #' + d.contractNo + ' — continued', PAGE_RIGHT, 14, { align: 'right' })
+  doc.setDrawColor(230, 231, 235); doc.setLineWidth(0.2)
+  doc.line(MARGIN, 18, PAGE_RIGHT, 18)
+  return 26
+}
+
+// Starts a new page (with a continuation header) when the next `needed` mm
+// of content wouldn't clear PAGE_BOTTOM on the current page -- called before
+// each section/row that isn't already self-paginating (autoTable handles
+// its own tables; this is for the hand-drawn text in between).
+function ensureSpace(doc, FONT, y, needed, d) {
+  if (y + needed <= PAGE_BOTTOM) return y
+  doc.addPage()
+  return addContinuationHeader(doc, FONT, d)
 }
 
 function addFooter(doc, FONT, pageNum, totalPages) {
@@ -100,12 +131,14 @@ async function drawOverviewBalancePage(doc, FONT, autoTable, d) {
     line2: 'Printed ' + d.printedOn,
   })
 
+  y = ensureSpace(doc, FONT, y, 19, d)
   y = sectionLabel(doc, FONT, y + 2, 'Guest & Contract')
   y = twoCol(doc, FONT, y, [
     ['Client', d.clientName], ['Contact number', d.contact],
     ['Contract date', d.contractDate], ['Function date', d.functionDate],
   ])
 
+  y = ensureSpace(doc, FONT, y, 25, d)
   y = sectionLabel(doc, FONT, y + 3, 'Venue')
   y = twoCol(doc, FONT, y, [
     ['Department', d.department], ['Session', d.session],
@@ -117,6 +150,7 @@ async function drawOverviewBalancePage(doc, FONT, autoTable, d) {
   // ahead of the Plate stats below, since those stats are only ever this one
   // function's own, not a sum across the group.
   if (d.functions && d.functions.length > 1) {
+    y = ensureSpace(doc, FONT, y, 20, d)
     y = sectionLabel(doc, FONT, y + 4, 'Functions (' + d.functions.length + ')')
     autoTable(doc, {
       startY: y,
@@ -126,12 +160,13 @@ async function drawOverviewBalancePage(doc, FONT, autoTable, d) {
       styles: { font: FONT, fontSize: 8, cellPadding: 2, textColor: DARK },
       headStyles: { font: FONT, fillColor: [241, 242, 245], textColor: DARK, fontStyle: 'bold', fontSize: 7.5 },
       columnStyles: { 4: { halign: 'right' } },
-      margin: { left: MARGIN, right: 14 },
+      margin: { left: MARGIN, right: 14, bottom: 18 },
     })
     y = doc.lastAutoTable.finalY + 6
   }
 
   if (d.totalPlates != null) {
+    y = ensureSpace(doc, FONT, y, 26, d)
     y += 4
     var stats = [
       ['Total plates', d.totalPlates],
@@ -158,8 +193,12 @@ async function drawOverviewBalancePage(doc, FONT, autoTable, d) {
   // the Add-on Decor/Entertainment CONTRACTS on page 3 (each its own
   // separate contract_no, not a split field on this one).
   if (d.packageBreakdown && d.packageBreakdown.length > 0) {
+    y = ensureSpace(doc, FONT, y, 12 + 6 * d.packageBreakdown.length, d)
     y = sectionLabel(doc, FONT, y + 4, 'Package Breakdown (LMS)')
-    d.packageBreakdown.forEach(function (it) { y = row(doc, FONT, y, it.label, fmt(it.amountPaise), { tight: true }) })
+    d.packageBreakdown.forEach(function (it) {
+      y = ensureSpace(doc, FONT, y, 6, d)
+      y = row(doc, FONT, y, it.label, fmt(it.amountPaise), { tight: true })
+    })
     y += 3
   }
 
@@ -167,8 +206,12 @@ async function drawOverviewBalancePage(doc, FONT, autoTable, d) {
   // distinct from the per-department Decor/Entertainment ADD-ON CONTRACTS on
   // page 3, which are each a whole separate contract, not a line item here.
   if (d.addonItems && d.addonItems.length > 0) {
+    y = ensureSpace(doc, FONT, y, 19.5 + 6 * d.addonItems.length, d)
     y = sectionLabel(doc, FONT, y + 4, 'Add-ons')
-    d.addonItems.forEach(function (it) { y = row(doc, FONT, y, it.label, fmt(it.amountPaise), { tight: true }) })
+    d.addonItems.forEach(function (it) {
+      y = ensureSpace(doc, FONT, y, 6, d)
+      y = row(doc, FONT, y, it.label, fmt(it.amountPaise), { tight: true })
+    })
     y = row(doc, FONT, y, 'Total add-ons', fmt(d.addonItemsTotalPaise), { bold: true, noRule: true })
     y += 3
   }
@@ -179,17 +222,39 @@ async function drawOverviewBalancePage(doc, FONT, autoTable, d) {
   // CONTRACTS on page 3 (each its own separate contract_no). Already true-
   // scale, no masking applied -- not LMS-synced data.
   if (d.functionAddons && d.functionAddons.length > 0) {
+    y = ensureSpace(doc, FONT, y, 19.5 + 6 * d.functionAddons.length, d)
     y = sectionLabel(doc, FONT, y + 4, 'Function Add-ons')
     d.functionAddons.forEach(function (it) {
       var qtyRate = it.qty + ' × ' + fmt(it.ratePaise)
       var label = it.name + ' (' + qtyRate + ')' + (it.eventLabel ? ' — ' + it.eventLabel : '') + (it.description ? ' · ' + it.description : '') + (it.addedDate ? ' · added ' + it.addedDate : '')
+      y = ensureSpace(doc, FONT, y, 6, d)
       y = row(doc, FONT, y, label, fmt(it.amountPaise), { tight: true })
     })
     y = row(doc, FONT, y, 'Total Function Add-ons', fmt(d.functionAddonsTotalPaise), { bold: true, noRule: true })
     y += 3
   }
 
-  // Balance
+  // Balance -- flags computed up front (instead of inline, as before) so
+  // the whole box's height can be estimated before a single line of it is
+  // drawn: its border is one rect spanning balTop to the final row, which a
+  // page break partway through would otherwise draw right across the page
+  // cut. Forcing the whole box onto a fresh page when it doesn't fit keeps
+  // it in one piece instead.
+  var hasFuncAddonDue = d.functionAddonsTotalPaise > 0
+  var hasSurplus = d.surplusPaise > 0
+  var pendingCashShow = Math.max(d.pendingCashPaise, 0)
+  var pendingBankShow = Math.max(d.pendingBankPaise, 0)
+  var showCashRow = pendingCashShow > 0
+  var showBankRow = pendingBankShow > 0
+  var neededBalance = 2 + 13
+    + d.packageLines.length * 7.5
+    + (d.functionAddonsTotalPaise ? 7.5 : 0)
+    + 7.5 + 1 + 7.5 + 7.5 + 1
+    + (showCashRow ? 7.5 : 0) + (showBankRow ? 7.5 : 0) + (hasFuncAddonDue ? 7.5 : 0)
+    + (hasSurplus ? 1 + 7.5 : 0)
+    + 18
+  y = ensureSpace(doc, FONT, y, neededBalance, d)
+
   y += 2
   doc.setDrawColor(238, 240, 243); doc.setFillColor(248, 249, 251)
   var balTop = y
@@ -217,12 +282,6 @@ async function drawOverviewBalancePage(doc, FONT, autoTable, d) {
   // each line only shows when that channel really still owes something
   // (independently -- a contract can be done on one channel and not the
   // other).
-  var hasFuncAddonDue = d.functionAddonsTotalPaise > 0
-  var hasSurplus = d.surplusPaise > 0
-  var pendingCashShow = Math.max(d.pendingCashPaise, 0)
-  var pendingBankShow = Math.max(d.pendingBankPaise, 0)
-  var showCashRow = pendingCashShow > 0
-  var showBankRow = pendingBankShow > 0
   if (showCashRow) {
     y = row(doc, FONT, y, 'Pending — cash', fmt(pendingCashShow), { color: GREEN, noRule: !showBankRow && !hasFuncAddonDue && !hasSurplus })
   }
@@ -252,7 +311,7 @@ async function drawOverviewBalancePage(doc, FONT, autoTable, d) {
   doc.text('LMS\'s own half-value package entry are both reversed for this statement.', MARGIN, y + 4)
 }
 
-// ═══ ADD-ON CONTRACTS (page 3 — drawn last; see generateContractStatementPdf) ═══
+// ═══ ADD-ON CONTRACTS (drawn last; see generateContractStatementPdf) ═══
 function drawAddonsPage(doc, FONT, d) {
   var y = addHeader(doc, FONT, 'Add-on Contracts', {
     line1: 'Linked to Contract #' + d.contractNo,
@@ -260,6 +319,12 @@ function drawAddonsPage(doc, FONT, d) {
   })
 
   d.addonContracts.forEach(function (a) {
+    // Estimate this card's height before drawing it, so a long list of
+    // add-on contracts breaks cleanly between cards instead of slicing one
+    // card's border across a page cut.
+    var cardNeeded = 14 + 7.5 * 3 + 3 + 10
+      + (a.functions && a.functions.length > 1 ? 4.5 + 4.5 * a.functions.length + 2 : 7.5 * 2)
+    y = ensureSpace(doc, FONT, y, cardNeeded, d)
     doc.setDrawColor(238, 240, 243); doc.setLineWidth(0.3)
     var top = y
     doc.setFont(FONT, 'bold'); doc.setFontSize(9); doc.setTextColor(BRAND[0], BRAND[1], BRAND[2])
@@ -304,6 +369,7 @@ function drawAddonsPage(doc, FONT, d) {
 
   if (d.missingAddonDepts.length > 0) {
     d.missingAddonDepts.forEach(function (dep) {
+      y = ensureSpace(doc, FONT, y, 16, d)
       doc.setDrawColor(216, 219, 226); doc.setLineWidth(0.3)
       doc.setLineDashPattern([1.2, 1.2], 0)
       doc.roundedRect(MARGIN, y, PAGE_RIGHT - MARGIN, 12, 1.5, 1.5)
@@ -320,7 +386,7 @@ function drawAddonsPage(doc, FONT, d) {
   }
 }
 
-// ═══ COLLECTIONS & ADJUSTMENTS (page 2) ═══
+// ═══ COLLECTIONS & ADJUSTMENTS ═══
 async function drawTransactionsPage(doc, FONT, autoTable, d) {
   var y = addHeader(doc, FONT, 'Collections & Adjustments', {
     line1: 'Contract #' + d.contractNo,
@@ -358,7 +424,7 @@ async function drawTransactionsPage(doc, FONT, autoTable, d) {
       5: { cellWidth: 16 },
       6: { cellWidth: 'auto' },
     },
-    margin: { left: MARGIN, right: 14 },
+    margin: { left: MARGIN, right: 14, bottom: 18 },
     didParseCell: function (data) {
       if (data.section !== 'body') return
       var t = d.transactions[data.row.index]
@@ -379,7 +445,11 @@ async function drawTransactionsPage(doc, FONT, autoTable, d) {
     },
   })
 
+  // The summary strip needs ~24mm clear below the table -- if the table's
+  // own pagination left its last page nearly full, this pushes the strip
+  // onto a fresh page instead of overlapping the footer.
   var afterY = doc.lastAutoTable.finalY + 8
+  afterY = ensureSpace(doc, FONT, afterY, 24, d)
   doc.setDrawColor(238, 240, 243); doc.setFillColor(248, 249, 251)
   doc.roundedRect(MARGIN, afterY, PAGE_RIGHT - MARGIN, 14, 1.5, 1.5, 'FD')
   doc.setFont(FONT, 'normal'); doc.setFontSize(9); doc.setTextColor(GREEN[0], GREEN[1], GREEN[2])
@@ -405,16 +475,23 @@ export async function generateContractStatementPdf(d) {
   var FONT = fontOk ? 'NotoSans' : 'helvetica'
   doc.setFont(FONT, 'normal')
 
+  // Each section can now spill onto extra pages of its own (ensureSpace
+  // above), so the total page count isn't known until everything is drawn --
+  // footers are stamped in one final pass over every page instead of the old
+  // fixed "1 of 3" / "2 of 3" / "3 of 3".
   await drawOverviewBalancePage(doc, FONT, autoTable, d)
-  addFooter(doc, FONT, 1, 3)
 
   doc.addPage()
   await drawTransactionsPage(doc, FONT, autoTable, d)
-  addFooter(doc, FONT, 2, 3)
 
   doc.addPage()
   drawAddonsPage(doc, FONT, d)
-  addFooter(doc, FONT, 3, 3)
+
+  var totalPages = doc.internal.getNumberOfPages()
+  for (var i = 1; i <= totalPages; i++) {
+    doc.setPage(i)
+    addFooter(doc, FONT, i, totalPages)
+  }
 
   await openOrSharePdf(doc, 'Contract_Statement_' + (d.contractNo || 'contract') + '.pdf')
 }
