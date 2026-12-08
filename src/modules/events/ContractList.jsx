@@ -700,7 +700,17 @@ function ContractList({ profile, deepLinkContractId }) {
   var sessionNames = [...new Set(contracts.map(function (c) { return c.session }).filter(Boolean))].sort()
 
   var searchLower = search.toLowerCase()
-  var filtered = visible.filter(function (c) {
+  // Row-level filter predicate -- applied per-row AFTER grouping/folding
+  // below, not here. Filtering rows before grouping used to mean a
+  // multi-function contract (e.g. a Wedding on the 9th + a Haldi on the 8th,
+  // same contract_no) lost whichever sibling function fell outside the
+  // active date/search/etc filters: plate/financial pooling already
+  // re-queries fresh regardless (see poolIdsFor), but the card's own `rows`
+  // -- and anything reading it, like the printed statement's own
+  // "FUNCTIONS (N)" table -- silently lost that sibling (confirmed live:
+  // filtering to one date of a two-function contract left only 1 function
+  // on the card and in the print, instead of both).
+  function rowMatchesFilters(c) {
     var matchSearch = !search ||
       (c.client_name || '').toLowerCase().indexOf(searchLower) !== -1 ||
       (c.event_name || '').toLowerCase().indexOf(searchLower) !== -1 ||
@@ -718,17 +728,21 @@ function ContractList({ profile, deepLinkContractId }) {
     var cDate = (c.function_date || c.contract_date || '').slice(0, 10)
     var matchDate = (!dateFrom || !cDate || cDate >= dateFrom) && (!dateTo || !cDate || cDate <= dateTo)
     return matchSearch && matchVenue && matchDept && matchEntered && matchVenueType && matchSales && matchSession && matchTentative && matchDate
-  })
+  }
 
   // One group per contract (contract_no + department) rather than one row
   // per function — a multi-function contract (Lunch, Dinner, Sagan, all
   // under the same contract_no) used to show as N separate full-width
   // cards. A row with no contract_no yet (tentative, no LMS contract) is
   // its own singleton group, keyed by id so it never merges with anything.
+  // Built from every visible row (not a filtered subset) so a group always
+  // carries ALL of a contract's sibling functions no matter which filters
+  // are active -- filters decide whether the card shows at all (below,
+  // after add-on folding), never which of its own rows it keeps.
   function groupKeyOf(c) { return c.contract_no ? ((c.department || '') + '|' + c.contract_no) : ('single-' + c.id) }
   var groupsMap = {}
   var groupOrder = []
-  filtered.forEach(function (c) {
+  visible.forEach(function (c) {
     var k = groupKeyOf(c)
     if (!groupsMap[k]) { groupsMap[k] = []; groupOrder.push(k) }
     groupsMap[k].push(c)
@@ -826,6 +840,22 @@ function ContractList({ profile, deepLinkContractId }) {
     consumedKeys[g.key] = true
   })
   groups = groups.filter(function (g) { return !consumedKeys[g.key] })
+
+  // Filters narrow which CONTRACTS show, checked across every row folded
+  // into this card (its own sibling functions, any Decor/Entertainment
+  // add-ons, any linked Venue) -- a card shows if ANY of them matches, and
+  // once shown it still carries every one of its own sibling functions
+  // (see groupKeyOf above), not just whichever one happened to match.
+  function allRowsOf(g) {
+    var out = g.rows.slice()
+    if (g.addons) {
+      ;(g.addons.Decor || []).forEach(function (ag) { out = out.concat(ag.rows) })
+      ;(g.addons.Entertainment || []).forEach(function (ag) { out = out.concat(ag.rows) })
+    }
+    if (g.linkedVenue) out = out.concat(g.linkedVenue.rows)
+    return out
+  }
+  groups = groups.filter(function (g) { return allRowsOf(g).some(rowMatchesFilters) })
 
   var totalPages = Math.ceil(groups.length / perPage)
   var pagedGroups = groups.slice((page - 1) * perPage, page * perPage)
@@ -1569,6 +1599,24 @@ function ContractList({ profile, deepLinkContractId }) {
             return (a || 0) + (b || 0)
           })()
           var mergedTotalPlates = mergedSum('total_plates')
+          // Whole-contract plate quota for the print statement specifically --
+          // deliberately NOT mergedTotalPlates (which only ever covers the one
+          // function row the modal happened to be opened on, plus a linked
+          // Venue addon). The live per-function "Plates" panel is correctly
+          // per-function (mergedTotalPlates), but the printed statement's own
+          // "FUNCTIONS (N)" table already lists every sibling function's own
+          // Pax side by side -- its Total Plates stat tile has to be the sum
+          // of all of them, or it reads as just one function's count with no
+          // indication the other functions' plates were left out (confirmed
+          // live: a 2-function contract's print showed only the opened
+          // function's 200, not 200+80=280).
+          var groupTotalPlates = (function () {
+            var rowsForQuota = (selectedGroupRows && selectedGroupRows.length > 0) ? selectedGroupRows : [selected]
+            var sum = null
+            rowsForQuota.forEach(function (r) { if (r.total_plates != null) sum = (sum || 0) + Number(r.total_plates) })
+            if (linkedRow && linkedRow.total_plates != null) sum = (sum || 0) + Number(linkedRow.total_plates)
+            return sum
+          })()
           var mergedComplementary = mergedSum('complementary_plates')
           var mergedVenueRental = mergedSum('venue_rental_paise')
           var mergedVenueMenu = mergedSum('venue_menu_paise')
@@ -1637,7 +1685,17 @@ function ContractList({ profile, deepLinkContractId }) {
                 else epReturnedActive += returned
               })
               var plateReturnedTotal = epReturnedActive + epWasteActive
-              var plateActualUsed = epIssuedActive - plateReturnedTotal
+              var plateActualUsed = Math.max(0, epIssuedActive - plateReturnedTotal)
+              // "Extras" means plates actually used BEYOND the contracted
+              // quota -- same max(0, consumed - quota) formula plateInfo.js's
+              // computePlateSummary already gets right elsewhere. This was
+              // wrongly set to the raw issued count (epIssuedActive) instead,
+              // which double-counts: an event issued exactly at quota with
+              // some returned (e.g. 80 issued, 80 quota, 24 returned, 56
+              // actually used) showed Extras=80 -- the whole issued count --
+              // when nothing was actually over quota at all.
+              var plateQuotaForExtras = (selected.department === 'Venue' || selected.department === 'Catering') ? Number(groupTotalPlates || 0) : 0
+              var plateExtras = Math.max(0, plateActualUsed - plateQuotaForExtras)
 
               function addonPkgTax(dept) {
                 var list = (selectedAddons && selectedAddons[dept]) || []
@@ -1987,8 +2045,8 @@ function ContractList({ profile, deepLinkContractId }) {
                 venueType: venueTypeLabel(selected.contract_type),
                 location: selected.location || '—',
                 address: selected.address || '—',
-                totalPlates: (selected.department === 'Venue' || selected.department === 'Catering') ? mergedTotalPlates : null,
-                plateExtras: epIssuedActive,
+                totalPlates: (selected.department === 'Venue' || selected.department === 'Catering') ? groupTotalPlates : null,
+                plateExtras: plateExtras,
                 plateReturned: plateReturnedTotal,
                 plateActualUsed: plateActualUsed,
                 functions: functions,
