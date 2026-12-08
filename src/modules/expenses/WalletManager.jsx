@@ -859,7 +859,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
       })
       var evArr = Object.keys(evIds)
       if (evArr.length > 0) {
-        var { data: evData } = await supabase.from('event_ledger').select('id, event_name').in('id', evArr)
+        var { data: evData } = await supabase.from('events').select('id, event_name').in('id', evArr)
         var evNameMap = {}
         ;(evData || []).forEach(function (ev) { evNameMap[ev.id] = ev.event_name })
         Object.keys(eMap).forEach(function (eid) {
@@ -1131,7 +1131,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
       var missing = Object.keys(cpIds).filter(function (id) { return !walletProfiles[id] })
       if (evArr.length > 0 || missing.length > 0) {
         var wave2 = await Promise.all([
-          evArr.length > 0 ? supabase.from('event_ledger').select('id, event_name').in('id', evArr) : none,
+          evArr.length > 0 ? supabase.from('events').select('id, event_name').in('id', evArr) : none,
           // fn_profile_names, not a direct select -- RLS on profiles only lets
           // a user read their own row, which is exactly what this "needed on
           // non-admin own-wallet view" case is for.
