@@ -1021,8 +1021,13 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
       var f = from != null ? from : txnFrom
       var t = to != null ? to : txnTo
       var rt = refType != null ? refType : txnRefType
-      if (f) query = query.gte('created_at', f + 'T00:00:00')
-      if (t) query = query.lte('created_at', t + 'T23:59:59')
+      // +05:30: the on-screen/PDF date for a row is formatted in IST (formatDate/
+      // formatDateTime use the browser's local clock, which for this app is IST),
+      // but a bare 'T00:00:00' literal is read by Postgres as UTC -- a transaction
+      // timestamped 00:00-05:29 IST (still the previous UTC day) would otherwise
+      // silently fall outside a filter that, on screen, looks like it should include it.
+      if (f) query = query.gte('created_at', f + 'T00:00:00+05:30')
+      if (t) query = query.lte('created_at', t + 'T23:59:59+05:30')
       if (rt) query = query.eq('reference_type', rt)
       var { data, error } = await query
       if (!current()) return
