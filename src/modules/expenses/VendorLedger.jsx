@@ -990,10 +990,12 @@ function VendorLedger({ profile, onNavigateToExpenses, inAdmin }) {
       })
     }
     // A function/event tagged on the source expense -- expenses.event_id
-    // actually points at an event_ledger row, not events directly (same
-    // resolution WalletManager's wallet statement already does).
+    // points at events.id (confirmed live: event_ledger has no event_name
+    // column at all -- that table is the per-event financial ledger, not
+    // the event master row; WalletManager's own copy of this query had the
+    // same wrong table name and was silently failing the same way).
     if (eventIdsWanted.length > 0) {
-      var { data: evData } = await supabase.from('event_ledger').select('id, event_name').in('id', eventIdsWanted)
+      var { data: evData } = await supabase.from('events').select('id, event_name').in('id', eventIdsWanted)
       var evNameById = {}
       ;(evData || []).forEach(function (ev) { evNameById[ev.id] = ev.event_name })
       Object.keys(breakdownByExpId).forEach(function (k) {
