@@ -64,6 +64,7 @@ function StoreRequisitionReport({ reqs, dateFrom, dateTo, linkFilter }) {
       .select('id, store_requisition_id, department_id, sub_department_id, section, remarks, departments(name), sub_departments(name), ' +
         'store_requisition_items(id, item_name, item_source, unit, qty, rate_paise, amount_paise), ' +
         'store_requisition_casuals(id, casual_type, qty, rate_paise, amount_paise), ' +
+        'store_requisition_expense_lines(id, qty, rate_paise, amount_paise, remarks, expense_types(name), expense_sub_types(name)), ' +
         'store_requisition_expense_adjustments(id, amount_paise, remarks, expense_types(name), expense_sub_types(name))')
       .in('store_requisition_id', reqIds)
       .then(function (res) {
@@ -94,11 +95,12 @@ function StoreRequisitionReport({ reqs, dateFrom, dateTo, linkFilter }) {
     var order = []
     deptRows.forEach(function (dr) {
       var k = groupKey(dr)
-      if (!byKey[k]) { byKey[k] = { key: k, label: deptRowLabel(dr), rows: [], items: [], casuals: [], credits: [], remarks: [] }; order.push(k) }
+      if (!byKey[k]) { byKey[k] = { key: k, label: deptRowLabel(dr), rows: [], items: [], casuals: [], expenses: [], credits: [], remarks: [] }; order.push(k) }
       var g = byKey[k]
       g.rows.push(dr)
       ;(dr.store_requisition_items || []).forEach(function (it) { g.items.push(it) })
       ;(dr.store_requisition_casuals || []).forEach(function (c) { g.casuals.push(c) })
+      ;(dr.store_requisition_expense_lines || []).forEach(function (l) { g.expenses.push(l) })
       ;(dr.store_requisition_expense_adjustments || []).forEach(function (a) { g.credits.push(a) })
       var rk = (dr.remarks || '').trim()
       if (rk && g.remarks.indexOf(rk) === -1) g.remarks.push(rk)
@@ -106,14 +108,16 @@ function StoreRequisitionReport({ reqs, dateFrom, dateTo, linkFilter }) {
     return order.map(function (k) { return byKey[k] }).map(function (g) {
       var itemsTotal = g.items.reduce(function (s, it) { return s + (it.amount_paise || 0) }, 0)
       var casualsTotal = g.casuals.reduce(function (s, c) { return s + (c.amount_paise || 0) }, 0)
+      var expensesTotal = g.expenses.reduce(function (s, l) { return s + (l.amount_paise || 0) }, 0)
       var creditsTotal = g.credits.reduce(function (s, a) { return s + (a.amount_paise || 0) }, 0)
-      return Object.assign({}, g, { itemsTotal: itemsTotal, casualsTotal: casualsTotal, creditsTotal: creditsTotal, rowTotal: itemsTotal + casualsTotal - creditsTotal })
+      return Object.assign({}, g, { itemsTotal: itemsTotal, casualsTotal: casualsTotal, expensesTotal: expensesTotal, creditsTotal: creditsTotal, rowTotal: itemsTotal + casualsTotal + expensesTotal - creditsTotal })
     }).sort(function (a, b) { return a.label.localeCompare(b.label) })
   })()
 
   var grandTotal = groups.reduce(function (s, g) { return s + g.rowTotal }, 0)
   var totalItems = groups.reduce(function (s, g) { return s + g.items.length }, 0)
   var totalCasuals = groups.reduce(function (s, g) { return s + g.casuals.length }, 0)
+  var totalExpenses = groups.reduce(function (s, g) { return s + g.expenses.length }, 0)
   var totalCredits = groups.reduce(function (s, g) { return s + g.credits.length }, 0)
 
   // one department open at a time: opening another closes the last
@@ -302,6 +306,7 @@ function StoreRequisitionReport({ reqs, dateFrom, dateTo, linkFilter }) {
                       <th className={TH + ' text-right'}>Per booked plate</th>
                       <th className={TH + ' text-right'}>Items</th>
                       <th className={TH + ' text-right'}>Casuals</th>
+                      <th className={TH + ' text-right'}>Expenses</th>
                       <th className={TH + ' text-right'}>Credits</th>
                     </tr>
                   </thead>
@@ -329,11 +334,12 @@ function StoreRequisitionReport({ reqs, dateFrom, dateTo, linkFilter }) {
                             <td className="px-4 py-3 text-right text-[13px] text-slate-600 tabular-nums">{plateSummary ? rateOrDash(g.rowTotal, plateSummary.booking) : '—'}</td>
                             <td className="px-4 py-3 text-right text-[13px] font-semibold text-slate-700 tabular-nums">{g.items.length}</td>
                             <td className="px-4 py-3 text-right text-[13px] font-semibold text-slate-700 tabular-nums">{g.casuals.length}</td>
+                            <td className="px-4 py-3 text-right text-[13px] font-semibold text-slate-700 tabular-nums">{g.expenses.length}</td>
                             <td className={'px-4 py-3 text-right text-[13px] font-semibold tabular-nums ' + (g.credits.length ? 'text-emerald-700' : 'text-slate-700')}>{g.credits.length}</td>
                           </tr>
                           {isOpen && (
                             <tr className="border-b border-slate-100">
-                              <td colSpan={7} className="relative px-4 py-3.5 bg-violet-50/40 border-b-2 border-violet-200">
+                              <td colSpan={8} className="relative px-4 py-3.5 bg-violet-50/40 border-b-2 border-violet-200">
                                 <span aria-hidden="true" className="absolute left-0 top-0 bottom-0 w-1 bg-violet-600" />
                                 {g.remarks.length > 0 && (
                                   <DescriptionNote text={g.remarks.join(' · ')} label="Remarks" truncate={false} className="mb-3" />
@@ -352,6 +358,22 @@ function StoreRequisitionReport({ reqs, dateFrom, dateTo, linkFilter }) {
                                       </tr>
                                     )
                                   }, g.itemsTotal, 'No inventory taken out.')}
+                                  {linesTable('bg-amber-500', 'Expenses added', ['Expense', 'Remarks', 'Qty', 'Rate', 'Amount'], g.expenses, function (l) {
+                                    var type = (l.expense_types && l.expense_types.name) || 'Expense'
+                                    var sub = l.expense_sub_types && l.expense_sub_types.name
+                                    return (
+                                      <tr key={l.id} className="border-b border-slate-100 last:border-0">
+                                        <td className="px-3 py-2">
+                                          <p className="text-[13px] font-semibold text-slate-900">{type}</p>
+                                          {sub && <p className="text-[11.5px] text-slate-500">{sub}</p>}
+                                        </td>
+                                        <td className="px-3 py-2 text-right text-[12.5px] text-slate-600">{l.remarks || '—'}</td>
+                                        <td className="px-3 py-2 text-right text-[12.5px] text-slate-700 tabular-nums">{l.qty}</td>
+                                        <td className="px-3 py-2 text-right text-[12.5px] text-slate-600 tabular-nums">{formatPointsPlain(l.rate_paise)}</td>
+                                        <td className="px-3 py-2 text-right text-[13.5px] font-bold text-slate-900 tabular-nums">{formatPointsPlain(l.amount_paise)}</td>
+                                      </tr>
+                                    )
+                                  }, g.expensesTotal, 'No expenses added on this department.')}
                                   <div className="grid gap-3 xl:grid-cols-2">
                                     {linesTable('bg-sky-500', 'Casual labour', ['Role', 'Qty', 'Rate', 'Amount'], g.casuals, function (c) {
                                       return (
@@ -394,6 +416,7 @@ function StoreRequisitionReport({ reqs, dateFrom, dateTo, linkFilter }) {
                       <td className="px-4 py-3 text-right text-[13px] font-bold text-slate-700 tabular-nums">{plateSummary ? rateOrDash(grandTotal, plateSummary.booking) : '—'}</td>
                       <td className="px-4 py-3 text-right text-[13px] font-bold text-slate-700 tabular-nums">{totalItems}</td>
                       <td className="px-4 py-3 text-right text-[13px] font-bold text-slate-700 tabular-nums">{totalCasuals}</td>
+                      <td className="px-4 py-3 text-right text-[13px] font-bold text-slate-700 tabular-nums">{totalExpenses}</td>
                       <td className="px-4 py-3 text-right text-[13px] font-bold text-slate-700 tabular-nums">{totalCredits}</td>
                     </tr>
                   </tfoot>
