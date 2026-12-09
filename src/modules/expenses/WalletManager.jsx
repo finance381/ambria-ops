@@ -1476,13 +1476,20 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     var idx = sortedTxns.indexOf(t)
     if (idx === -1) return
     var anchorMs = new Date(t._sortAt || t.received_at || t.created_at).getTime()
-    var neighbor = txnSort === 'oldest' ? sortedTxns[idx - 1] : sortedTxns[idx + 1]
+    // The checkpoint has to land NEWER than t, not older — the existing
+    // top-of-list marker (always now(), the newest possible instant) already
+    // establishes the convention that a checkpoint sits ABOVE whatever it
+    // covers, with everything below/older than it read as reconciled. Landing
+    // below t instead would put t itself above the checkpoint, i.e. NOT
+    // covered by the very click that was meant to cover it. "Newer neighbor"
+    // flips with the list's own sort direction.
+    var neighbor = txnSort === 'oldest' ? sortedTxns[idx + 1] : sortedTxns[idx - 1]
     var anchorIso
     if (neighbor) {
       var neighborMs = new Date(neighbor._sortAt || neighbor.received_at || neighbor.created_at).getTime()
       anchorIso = new Date(Math.floor((anchorMs + neighborMs) / 2)).toISOString()
     } else {
-      anchorIso = new Date(anchorMs - 1).toISOString()
+      anchorIso = new Date(anchorMs + 1).toISOString()
     }
     addWalletMatchedMarker(anchorIso)
   }
@@ -5374,7 +5381,12 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                  would not be free. */
               <div key={w.id} className={"group relative border rounded-2xl px-3.5 py-2.5 flex items-center gap-3 transform-gpu transition-all duration-150 shadow-[0_1px_2px_rgba(15,23,42,0.04)] border-slate-200 hover:border-indigo-300 hover:bg-white hover:-translate-y-px hover:shadow-[0_6px_18px_rgba(79,70,229,0.10)] " +
                 (inAdmin ? "bg-white/75" : "bg-white")}>
-                {bulkMode && (
+                {/* issue_money (00270) hard-rejects p_user_id = auth.uid() — a bulk
+                    issue picking up the admin's own row (directly, or via Select
+                    All sweeping every filteredWallets row) would fail for that one
+                    recipient every single time with no way to fix it from the
+                    retry flow, since it's never a valid target to begin with. */}
+                {bulkMode && w.user_id !== profile.id && (
                   <input type="checkbox" checked={!!bulkSelected[w.user_id]}
                     onChange={function () { setBulkSelected(function (prev) { var n = Object.assign({}, prev); n[w.user_id] = !n[w.user_id]; return n }) }}
                     className="w-5 h-5 shrink-0 rounded border-slate-300 accent-indigo-600" />
@@ -5421,7 +5433,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                 {Object.values(bulkSelected).filter(Boolean).length} selected
               </p>
               <div className="flex gap-2">
-                <button onClick={function () { var all = {}; filteredWallets.forEach(function (w) { all[w.user_id] = true }); setBulkSelected(all) }}
+                <button onClick={function () { var all = {}; filteredWallets.forEach(function (w) { if (w.user_id !== profile.id) all[w.user_id] = true }); setBulkSelected(all) }}
                   className="text-[10px] font-bold text-indigo-600 hover:bg-indigo-50 px-2.5 py-1.5 rounded-lg transition-colors">Select All</button>
                 <button onClick={function () { setBulkSelected({}) }}
                   className="text-[10px] font-bold text-gray-500 hover:bg-gray-100 px-2.5 py-1.5 rounded-lg transition-colors">Clear</button>
