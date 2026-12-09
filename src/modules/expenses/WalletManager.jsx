@@ -532,6 +532,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
   var [bulkAmount, setBulkAmount] = useState('')
   var [bulkDesc, setBulkDesc] = useState('')
   var [bulkSaving, setBulkSaving] = useState(false)
+  var [bulkImage, setBulkImage] = useState(null)
   var [issueImage, setIssueImage] = useState(null)
   var [cameraFor, setCameraFor] = useState(null) // which photo slot the in-page camera is capturing for, or null
   var [receiveModal, setReceiveModal] = useState(null)
@@ -2702,12 +2703,24 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
   async function runBulkIssue() {
     var userIds = Object.keys(bulkSelected).filter(function (k) { return bulkSelected[k] })
     if (bulkSaving || !userIds.length || !bulkAmount || Number(bulkAmount) <= 0) return
+    // The single-Issue flow requires a cash photo for every credit
+    // (issuePoints: "Receipt image is required when issuing points").
+    // Bulk issue is the same action, repeated -- it had no such check and
+    // no UI to even take one, so it quietly bypassed a rule the app
+    // otherwise always enforces for a wallet credit.
+    if (!bulkImage) { alert('A cash photo is required for a bulk issue.'); return }
     stopAllVoice()
     setBulkSaving(true)
     var amountRupees = Math.round(Number(bulkAmount) * 100)
     var desc = bulkDesc.trim() || 'Bulk points issued by admin'
+    var iF = await prepUpload(bulkImage, 100)
+    var ext = iF.name.split('.').pop()
+    var imgPath = 'wallet/issued/bulk_' + profile.id + '_' + Date.now() + '.' + ext
+    var { error: upErr } = await supabase.storage.from('receipts').upload(imgPath, iF, { upsert: true })
+    if (upErr) { alert('Image upload failed: ' + upErr.message); setBulkSaving(false); return }
     var succeeded = 0
     var failedUserIds = []
+    var issuedTxnIds = []
     var CHUNK = 10
     for (var c = 0; c < userIds.length; c += CHUNK) {
       var chunk = userIds.slice(c, c + CHUNK)
@@ -2715,9 +2728,16 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
         return supabase.rpc('issue_money', { p_user_id: uid, p_amount_paise: amountRupees, p_description: desc })
       }))
       results.forEach(function (res, idx) {
-        if (res.status === 'fulfilled' && !res.value.error) succeeded++
+        if (res.status === 'fulfilled' && !res.value.error) { succeeded++; if (res.value.data) issuedTxnIds.push(res.value.data) }
         else failedUserIds.push(chunk[idx])
       })
+    }
+    // One shared photo of the same cash pile, linked to every transaction it
+    // covers -- same relationship a single Issue already has between its one
+    // photo and its one transaction, just fanned out to all of them here.
+    if (issuedTxnIds.length > 0) {
+      var { error: linkErr } = await supabase.from('wallet_transactions').update({ issued_image_path: imgPath }).in('id', issuedTxnIds)
+      if (linkErr) alert('Issued, but the receipt photo could not be attached to ' + issuedTxnIds.length + ' transaction(s): ' + linkErr.message)
     }
     try { await logActivity('WALLET_BULK_ISSUE', succeeded + ' users | ' + formatPoints(amountRupees) + ' each | ' + desc) } catch (_) {}
     if (failedUserIds.length > 0) {
@@ -2742,6 +2762,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     setBulkSelected({})
     setBulkAmount('')
     setBulkDesc('')
+    setBulkImage(null)
     loadAllWallets()
   }
 
@@ -5352,19 +5373,42 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
               <VoiceInput type="text" value={bulkDesc} onChange={function (e) { setBulkDesc(e.target.value) }}
                 placeholder="Description" maxLength="300" className="flex-1 px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
             </div>
+            {/* The single-Issue flow requires this same photo for a credit --
+                bulk issue is the same action to several people at once, so it
+                gets the same requirement, one shared photo for the batch. */}
+            {bulkImage ? (
+              <div className="flex items-center gap-2.5 px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-200">
+                <Icon name="checkCircle" size={16} className="shrink-0 text-emerald-600" />
+                <span className="flex-1 min-w-0 text-[13px] font-medium text-emerald-800 truncate">{bulkImage.name}</span>
+                <button type="button" onClick={function () { setBulkImage(null) }}
+                  aria-label="Remove photo"
+                  className="shrink-0 w-7 h-7 inline-flex items-center justify-center rounded-lg text-red-600 hover:bg-red-100 transition-colors">
+                  <Icon name="close" size={14} />
+                </button>
+              </div>
+            ) : (
+              <button type="button" onClick={function () { setCameraFor('bulk') }}
+                className="w-full inline-flex items-center justify-center gap-2 py-2.5 rounded-lg border-2 border-dashed border-slate-300 bg-white text-[13px] font-semibold text-indigo-600 hover:border-indigo-400 hover:bg-indigo-50/40 transition-colors">
+                <Icon name="camera" size={15} />
+                Cash Photo (required)
+              </button>
+            )}
             <div className="flex gap-2">
-              <button onClick={function () { setBulkMode(false); setBulkSelected({}); setBulkAmount(''); setBulkDesc('') }}
+              <button onClick={function () { setBulkMode(false); setBulkSelected({}); setBulkAmount(''); setBulkDesc(''); setBulkImage(null) }}
                 className="flex-1 py-2.5 text-sm text-gray-600 bg-gray-100 rounded-lg hover:bg-gray-200 transition-colors font-medium">Cancel</button>
               {/* The same button as the single Issue: the indigo gradient and
                   its glow when it can go, flat grey when it cannot — so one
                   action looks like one action in both places. */}
               <button onClick={runBulkIssue}
-                disabled={bulkSaving || !bulkAmount || Number(bulkAmount) <= 0 || Object.values(bulkSelected).filter(Boolean).length === 0}
+                disabled={bulkSaving || !bulkAmount || Number(bulkAmount) <= 0 || Object.values(bulkSelected).filter(Boolean).length === 0 || !bulkImage}
                 className="flex-1 h-12 inline-flex items-center justify-center rounded-xl text-[14px] font-bold text-white transition-all bg-gradient-to-b from-indigo-500 to-indigo-600 shadow-[0_2px_8px_rgba(79,70,229,0.30)] hover:from-indigo-600 hover:to-indigo-700 active:scale-[0.98] disabled:from-slate-300 disabled:to-slate-300 disabled:shadow-none disabled:cursor-not-allowed disabled:active:scale-100">
                 {bulkSaving ? 'Issuing...' : 'Issue to ' + Object.values(bulkSelected).filter(Boolean).length + ' users'}
               </button>
             </div>
           </div>
+        )}
+        {cameraFor === 'bulk' && (
+          <CameraCapture onCapture={function (file) { setBulkImage(file); setCameraFor(null) }} onClose={function () { setCameraFor(null) }} />
         )}
         {renderIssueModal()}
       </div>
