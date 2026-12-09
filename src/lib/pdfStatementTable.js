@@ -19,6 +19,11 @@
 //               just present on the page (a balance moved by something not
 //               in this row's own amount — everything else here is muted on
 //               purpose, this one deliberately isn't).
+//     'tag'     bold, 6.6pt, indigo-on-indigo-tint rounded pill — an
+//               identifying fact (which function/event a bill belongs to)
+//               that needs to be spotted at a glance, not read like one more
+//               grey sentence among the chip lines around it. Same visual
+//               language as the on-screen chip for the same fact.
 export function fmtAmt(paise) {
   return (paise / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 }
@@ -144,6 +149,19 @@ export function makeStatementCellHooks(doc, FONT, opts) {
         } else if (l.kind === 'warn') {
           doc.setFont(FONT, 'bold'); doc.setFontSize(7); doc.setTextColor(180, 30, 30)
           doc.splitTextToSize('⚠ ' + l.text, innerW).forEach(function (wl) { doc.text(wl, x0 + padL, yy); yy += lineH })
+          doc.setTextColor(0)
+        } else if (l.kind === 'tag') {
+          doc.setFont(FONT, 'bold'); doc.setFontSize(6.6)
+          var tagPadX = 1.6
+          var tagWrapped = doc.splitTextToSize(l.text, innerW - tagPadX * 2)
+          tagWrapped.forEach(function (wl, wi) {
+            var wlW = doc.getTextWidth(wl)
+            doc.setFillColor(238, 242, 255)
+            doc.roundedRect(x0 + padL, yy - 2.9, Math.min(wlW + tagPadX * 2, innerW), 4.2, 0.8, 0.8, 'F')
+            doc.setTextColor(67, 56, 202)
+            doc.text(wl, x0 + padL + tagPadX, yy)
+            yy += lineH + (wi < tagWrapped.length - 1 ? 0.4 : 0.6)
+          })
           doc.setTextColor(0)
         }
       })

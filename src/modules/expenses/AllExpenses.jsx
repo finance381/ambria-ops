@@ -251,7 +251,7 @@ function AllExpenses({ onBack, onOpenDetail, embedded, scopeDeptIds, glass, prof
     // Full-match total across all filters (ignores pagination). Only on fresh loads.
     if (!append) {
       var totalQuery = supabase.from('expenses')
-        .select('amount_paise' + (hasAllocFilter ? ', expense_allocations!inner(id)' : ''), { count: 'exact' })
+        .select('amount_paise, deduction_type, status' + (hasAllocFilter ? ', expense_allocations!inner(id)' : ''), { count: 'exact' })
       if (allExpStatus === 'deleted') totalQuery = totalQuery.not('deleted_at', 'is', null)
       else if (allExpStatus) totalQuery = totalQuery.eq('status', allExpStatus).is('deleted_at', null)
       if (allExpFrom) totalQuery = totalQuery.gte('expense_date', allExpFrom)
@@ -270,7 +270,18 @@ function AllExpenses({ onBack, onOpenDetail, embedded, scopeDeptIds, glass, prof
       if (amountMax) totalQuery = totalQuery.lte('amount_paise', Math.round(Number(amountMax) * 100))
       var totalRes = await totalQuery
       if (!totalRes.error) {
-        var full = (totalRes.data || []).reduce(function (s, r) { return s + (r.amount_paise || 0) }, 0)
+        // A PO-return reversal row's amount_paise is stored POSITIVE (migration
+        // 00275 — the amount_paise>0 CHECK constraint forced that; the real
+        // netting lives in expense_allocations' negative rows instead). Summing
+        // it straight here would count a return as more spend instead of less.
+        // deduction_type isn't reserved for returns though — fn_deduct_expense
+        // lets an admin type the same word into an ordinary deducted expense's
+        // deduction_type (it's a free-text reason, offered back as a suggestion
+        // once any PO return exists) — status !== 'deducted' is what actually
+        // tells a real PO-return reversal (status stays 'recorded') apart from
+        // that.
+        var isReturn = function (r) { return r.deduction_type === 'return' && r.status !== 'deducted' }
+        var full = (totalRes.data || []).reduce(function (s, r) { return s + (isReturn(r) ? -(r.amount_paise || 0) : (r.amount_paise || 0)) }, 0)
         setAllExpFullTotal(full)
         setAllExpFullCount(totalRes.count || 0)
       }
@@ -319,13 +330,19 @@ function AllExpenses({ onBack, onOpenDetail, embedded, scopeDeptIds, glass, prof
       var deptName = firstAlloc.department || ''
       var typeName = firstAlloc.expense_type_id ? (expTypeMap[firstAlloc.expense_type_id] || '') : ''
       var subTypeName = firstAlloc.expense_sub_type_id ? (expSubTypeMap[firstAlloc.expense_sub_type_id] || '') : ''
+      // Same PO-return sign flip as the totals/PDF above — a return row's
+      // amount_paise is stored positive (00275) despite being money coming
+      // back, and status !== 'deducted' is what tells it apart from an
+      // ordinary deducted expense that happens to share the same free-typed
+      // deduction_type (see loadAllExps' isReturn).
+      var isReturnRow = e.deduction_type === 'return' && e.status !== 'deducted'
       return [
         e.expense_date || '',
         e.profiles?.name || '',
         deptName,
         typeName,
         subTypeName,
-        e.amount_paise ? (e.amount_paise / 100) : 0,
+        e.amount_paise ? ((isReturnRow ? -1 : 1) * e.amount_paise / 100) : 0,
         (e.description || '').replace(/,/g, ';'),
         e.status || '',
       ].join(',')
@@ -351,7 +368,7 @@ function AllExpenses({ onBack, onOpenDetail, embedded, scopeDeptIds, glass, prof
       var fullRows = []
       while (true) {
         var q = supabase.from('expenses')
-          .select('id, user_id, amount_paise, tax_paise, description, status, expense_date, created_at, deleted_at, deleted_by, delete_reason, payment_cash_paise, payment_credit_paise, vendor_name, metadata, expense_type_id, expense_sub_type_id, expense_types(name, extra_fields), expense_sub_types(name, extra_fields), ' + allocEmbed)
+          .select('id, user_id, amount_paise, tax_paise, description, status, deduction_type, expense_date, created_at, deleted_at, deleted_by, delete_reason, payment_cash_paise, payment_credit_paise, vendor_name, metadata, expense_type_id, expense_sub_type_id, expense_types(name, extra_fields), expense_sub_types(name, extra_fields), ' + allocEmbed)
           .order('expense_date', { ascending: true, nullsFirst: false })
           .order('id', { ascending: true })
           .range(fromIdx, fromIdx + CHUNK - 1)
@@ -515,9 +532,18 @@ function AllExpenses({ onBack, onOpenDetail, embedded, scopeDeptIds, glass, prof
         // older convention this file already had (no soft-delete timestamp
         // to split a second row from) -- left exactly as it was.
         var legacyRefund = !e.deleted_at && (e.status === 'deleted' || e.status === 'rejected')
+        // A PO-return reversal row (record_po_return, 00275) stores amount_paise
+        // POSITIVE (a NOT NULL CHECK forces that) even though it's money coming
+        // back, not spend — without this it fell straight into the Debit column
+        // below like any ordinary expense. deduction_type isn't reserved for
+        // returns though (fn_deduct_expense lets an admin free-type the same
+        // word into an ordinary deducted expense) — status stays 'recorded' for
+        // a real PO return and only ever becomes 'deducted' through that other
+        // path, so that's what actually tells them apart.
+        var isReturn = e.deduction_type === 'return' && e.status !== 'deducted'
         var amt = e.amount_paise || 0
-        var debit = legacyRefund ? 0 : amt
-        var credit = legacyRefund ? amt : 0
+        var debit = (legacyRefund || isReturn) ? 0 : amt
+        var credit = legacyRefund ? amt : (isReturn ? amt : 0)
         totalDebit += debit
         totalCredit += credit
 
@@ -661,7 +687,10 @@ function AllExpenses({ onBack, onOpenDetail, embedded, scopeDeptIds, glass, prof
           4: { cellWidth: 26, halign: 'right' },
           5: { cellWidth: 26, halign: 'right' },
         },
-        margin: { left: 10, right: 10 },
+        // bottom margin reserves real clearance before the page edge, so a
+        // page breaks before content gets as close as didDrawPage's fixed-
+        // position footer (see pdfStatementTable.js's 'tag' kind comment).
+        margin: { left: 10, right: 10, bottom: 18 },
         // Date (0) and Particulars (3) are hand-drawn via the shared statement-table
         // hooks instead of relying on autoTable's own single-style text flow, so the
         // Expense/Entered dates get their own labeled zones and every allocation
@@ -684,7 +713,9 @@ function AllExpenses({ onBack, onOpenDetail, embedded, scopeDeptIds, glass, prof
     }
   }
 
-  var allExpTotal = allExps.reduce(function (s, e) { return s + (e.amount_paise || 0) }, 0)
+  // Same deduction_type='return' sign flip as the full-period total above —
+  // a PO-return reversal row's amount_paise is stored positive (00275).
+  var allExpTotal = allExps.reduce(function (s, e) { return s + (e.deduction_type === 'return' && e.status !== 'deducted' ? -(e.amount_paise || 0) : (e.amount_paise || 0)) }, 0)
 
   return (
     <div className="space-y-4">

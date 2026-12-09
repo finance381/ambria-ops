@@ -405,8 +405,9 @@ function ExpenseDetail({ exp, profile, isAdmin, isDeptApprover, inAdmin, onBack,
   async function deduct() {
     if (!rejectReason.trim() || !deductionAmount || Number(deductionAmount) <= 0) return
     if (saving) return
-    setSaving(true)
     var deductionPaise = Math.round(Number(deductionAmount) * 100)
+    if (deductionPaise > walletExposure(exp)) { alert('Deduction cannot exceed the amount actually paid in cash: ' + formatPoints(walletExposure(exp))); return }
+    setSaving(true)
     var { error } = await supabase.rpc('fn_deduct_expense', {
       p_expense_id: exp.id,
       p_reason: rejectReason.trim(),
@@ -1162,11 +1163,12 @@ function ExpenseDetail({ exp, profile, isAdmin, isDeptApprover, inAdmin, onBack,
             {rejectMode === 'deduct' && (
               <div className="mt-2">
                 <label className="block text-[11px] font-bold uppercase tracking-[0.08em] text-red-700 mb-1.5">Deduction amount (points) <span className="text-red-500">*</span></label>
-                <input type="number" min="1" step="any" inputMode="decimal" value={deductionAmount}
+                <input type="number" min="1" max={walletExposure(exp) / 100} step="any" inputMode="decimal" value={deductionAmount}
                   onChange={function (e) { setDeductionAmount(e.target.value) }}
                   placeholder="0"
                   className="w-full px-3 py-2.5 bg-white border border-red-300 rounded-xl text-[13px] text-slate-900 tabular-nums focus:outline-none focus:border-red-500 focus:ring-2 focus:ring-red-500/20"
                   style={{ fontSize: '16px' }} />
+                <p className="mt-1 text-[11px] text-slate-500">Max {formatPoints(walletExposure(exp))} — the amount actually paid in cash</p>
               </div>
             )}
           </div>
@@ -1174,7 +1176,7 @@ function ExpenseDetail({ exp, profile, isAdmin, isDeptApprover, inAdmin, onBack,
             <button onClick={function () { setRejectMode(false); setRejectReason(''); setDeductionAmount(''); setDeductionType('') }}
               className="flex-1 py-3 text-[13px] font-semibold text-slate-700 bg-white border border-slate-300 rounded-xl hover:bg-slate-50 active:scale-[0.99] transition-all">Cancel</button>
             {rejectMode === 'deduct' ? (
-              <button onClick={deduct} disabled={saving || !rejectReason.trim() || !deductionAmount || Number(deductionAmount) <= 0}
+              <button onClick={deduct} disabled={saving || !rejectReason.trim() || !deductionAmount || Number(deductionAmount) <= 0 || Math.round(Number(deductionAmount) * 100) > walletExposure(exp)}
                 className="flex-1 inline-flex items-center justify-center gap-2 py-3 text-[13px] font-bold text-white bg-red-600 rounded-xl hover:bg-red-700 active:scale-[0.99] disabled:opacity-50 disabled:active:scale-100 transition-all">
                 <Icon name="banknote" size={15} />
                 {saving ? 'Deducting...' : 'Confirm deduction'}

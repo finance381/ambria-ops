@@ -264,8 +264,8 @@ function PaymentsLedger({ profile, onNavigateToExpenses }) {
         // in hand. Filtering payment_mode up front like every other source in
         // this query would silently drop every reversal before it got there.
         .or('payment_mode.not.is.null,reference_type.eq.collection_cancel')
-        .gte('created_at', dateFrom)
-        .lte('created_at', dateTo + 'T23:59:59')
+        .gte('created_at', dateFrom + 'T00:00:00+05:30')
+        .lte('created_at', dateTo + 'T23:59:59+05:30')
         .order('created_at', { ascending: false })
         .order('id', { ascending: false }) }),
       // Wallet-funded expense spend (payment_cash_paise) — the real cash outflow happens
@@ -274,8 +274,8 @@ function PaymentsLedger({ profile, onNavigateToExpenses }) {
         .from('wallet_transactions')
         .select('id, wallet_id, amount_paise, description, reference_type, reference_id, created_at')
         .in('reference_type', ['expense', 'expense_refund'])
-        .gte('created_at', dateFrom)
-        .lte('created_at', dateTo + 'T23:59:59')
+        .gte('created_at', dateFrom + 'T00:00:00+05:30')
+        .lte('created_at', dateTo + 'T23:59:59+05:30')
         .order('created_at', { ascending: false })
         .order('id', { ascending: false }) }),
     ])

@@ -300,6 +300,9 @@ var REF_TYPE_LABELS = {
   vendor_deduction: 'Vendor Deduction',
   salary_payment: 'Salary Payment',
   salary_adjustment: 'Salary Adjustment',
+  po_return: 'PO Return',
+  ledger_reversal: 'Reversal',
+  salary_payout_cancel: 'Salary Payout Cancel',
 }
 
 // The shape is shared and the tone is the kind's own — written once each,
@@ -529,6 +532,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
   var [bulkAmount, setBulkAmount] = useState('')
   var [bulkDesc, setBulkDesc] = useState('')
   var [bulkSaving, setBulkSaving] = useState(false)
+  var [bulkImage, setBulkImage] = useState(null)
   var [issueImage, setIssueImage] = useState(null)
   var [cameraFor, setCameraFor] = useState(null) // which photo slot the in-page camera is capturing for, or null
   var [receiveModal, setReceiveModal] = useState(null)
@@ -749,7 +753,13 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
 
   function refreshBalance() {
     supabase.from('wallets').select('balance_paise').eq('user_id', profile.id).maybeSingle()
-      .then(function (res) { onBalanceChange(res.data?.balance_paise || 0) })
+      .then(function (res) {
+        // A failed read (network, RLS) must not report a fabricated 0 --
+        // that reads as "your balance is zero", not "this refresh failed".
+        // Leave the last-known balance on screen and say so instead.
+        if (res.error) { console.error('refreshBalance failed:', res.error.message); return }
+        onBalanceChange(res.data?.balance_paise || 0)
+      })
   }
 
   function refreshView() {
@@ -818,7 +828,11 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     var { data } = await supabase.from('wallet_transactions')
       .select('*')
       .eq('wallet_id', wallet.id)
-      .order('created_at', { ascending: false })
+      // received_at, not created_at: a credit confirmed today but issued
+      // earlier (confirm_wallet_receive updates received_at, not
+      // created_at) must still surface here, same column the main
+      // listing already sorts by (sortedTxns below).
+      .order('received_at', { ascending: false })
       .limit(5)
     var txns = data || []
     var tRefIds = txns.filter(function (t) { return t.reference_type === 'transfer' && t.reference_id }).map(function (t) { return t.reference_id })
@@ -859,9 +873,15 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
       })
       var evArr = Object.keys(evIds)
       if (evArr.length > 0) {
-        var { data: evData } = await supabase.from('event_ledger').select('id, event_name').in('id', evArr)
+        var { data: evData } = await supabase.from('events').select('id, event_name, client_name, venue_name, location').in('id', evArr)
         var evNameMap = {}
-        ;(evData || []).forEach(function (ev) { evNameMap[ev.id] = ev.event_name })
+        // event_name alone is just the function TYPE ("Wedding") -- same
+        // composed label this file already uses at the collection-detail
+        // line below (client/venue/location), so two weddings don't both
+        // just read "Wedding" here.
+        ;(evData || []).forEach(function (ev) {
+          evNameMap[ev.id] = [ev.event_name, ev.client_name, venueLabelWithCode(ev.venue_name), ev.location].filter(Boolean).join(' · ')
+        })
         Object.keys(eMap).forEach(function (eid) {
           var ex = eMap[eid]
           if (ex.event_id && evNameMap[ex.event_id]) ex._event_name = evNameMap[ex.event_id]
@@ -1021,9 +1041,42 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
       var f = from != null ? from : txnFrom
       var t = to != null ? to : txnTo
       var rt = refType != null ? refType : txnRefType
-      if (f) query = query.gte('created_at', f + 'T00:00:00')
-      if (t) query = query.lte('created_at', t + 'T23:59:59')
-      if (rt) query = query.eq('reference_type', rt)
+      // +05:30: the on-screen/PDF date for a row is formatted in IST (formatDate/
+      // formatDateTime use the browser's local clock, which for this app is IST),
+      // but a bare 'T00:00:00' literal is read by Postgres as UTC -- a transaction
+      // timestamped 00:00-05:29 IST (still the previous UTC day) would otherwise
+      // silently fall outside a filter that, on screen, looks like it should include it.
+      // received_at, not created_at: everything else in this file (the
+      // chrono sort, exportWalletPDF, sortedTxns) treats received_at as the
+      // real "when did this land" column -- a credit issued before the
+      // period but confirmed inside it (or vice versa) must filter the same
+      // way it sorts, or the running balance jumps by that credit's amount
+      // right at the period boundary with nothing on screen to explain it.
+      // BUT received_at is only ever set for collection/plate rows (set at
+      // insert) and pending credits (set later by confirm_wallet_receive) --
+      // an ordinary debit (issue_money/deduct_money, 00253; wallet_self_debit)
+      // never touches it, so it's NULL there. A plain .gte/.lte on received_at
+      // excludes every such row outright (Postgres never matches NULL against
+      // a range), which is exactly what the sort/display fallback
+      // (received_at || created_at) exists to avoid -- so the query needs the
+      // same fallback: match on received_at when it's set, else on created_at.
+      if (f || t) {
+        var fromIso = f ? f + 'T00:00:00+05:30' : null
+        var toIso = t ? t + 'T23:59:59+05:30' : null
+        var mainConds = []
+        var fallbackConds = ['received_at.is.null']
+        if (fromIso) { mainConds.push('received_at.gte.' + fromIso); fallbackConds.push('created_at.gte.' + fromIso) }
+        if (toIso) { mainConds.push('received_at.lte.' + toIso); fallbackConds.push('created_at.lte.' + toIso) }
+        var mainGroup = mainConds.length > 1 ? 'and(' + mainConds.join(',') + ')' : mainConds[0]
+        query = query.or(mainGroup + ',and(' + fallbackConds.join(',') + ')')
+      }
+      // 'issued'/'deducted' aren't real reference_type values -- issue_money/
+      // deduct_money (00253) always write reference_type NULL for an
+      // admin-issued credit/debit, distinguished only by the `type` column.
+      // Filtering .eq('reference_type', 'issued') matched nothing, ever.
+      if (rt === 'issued') query = query.is('reference_type', null).eq('type', 'credit')
+      else if (rt === 'deducted') query = query.is('reference_type', null).eq('type', 'debit')
+      else if (rt) query = query.eq('reference_type', rt)
       var { data, error } = await query
       if (!current()) return
       if (error) { alert('Failed to load transactions: ' + error.message); setTxnsLoading(false); return }
@@ -1131,7 +1184,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
       var missing = Object.keys(cpIds).filter(function (id) { return !walletProfiles[id] })
       if (evArr.length > 0 || missing.length > 0) {
         var wave2 = await Promise.all([
-          evArr.length > 0 ? supabase.from('event_ledger').select('id, event_name').in('id', evArr) : none,
+          evArr.length > 0 ? supabase.from('events').select('id, event_name, client_name, venue_name, location').in('id', evArr) : none,
           // fn_profile_names, not a direct select -- RLS on profiles only lets
           // a user read their own row, which is exactly what this "needed on
           // non-admin own-wallet view" case is for.
@@ -1140,7 +1193,11 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
         if (!current()) return
 
         var evNameMap = {}
-        ;(wave2[0].data || []).forEach(function (ev) { evNameMap[ev.id] = ev.event_name })
+        // Same composed label as the wave-one fetch above -- event_name
+        // alone is just the function type, not which function.
+        ;(wave2[0].data || []).forEach(function (ev) {
+          evNameMap[ev.id] = [ev.event_name, ev.client_name, venueLabelWithCode(ev.venue_name), ev.location].filter(Boolean).join(' · ')
+        })
         if (Object.keys(evNameMap).length > 0) {
           setExpenseRefs(function (prev) {
             var next = {}
@@ -1193,7 +1250,13 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     })
     if (error) { alert((issueType === 'debit' ? 'Deduct' : 'Issue') + ' failed: ' + error.message); setIssueSaving(false); return }
     if (imagePath && newTxnId) {
-      await supabase.from('wallet_transactions').update({ issued_image_path: imagePath }).eq('id', newTxnId)
+      var { error: imgLinkErr } = await supabase.from('wallet_transactions').update({ issued_image_path: imagePath }).eq('id', newTxnId)
+      // The money already moved (the RPC above succeeded) -- this only
+      // links the already-uploaded proof photo to that transaction, so a
+      // failure here can't roll back the issue/deduct. It silently left
+      // a "receipt required" transaction with no receipt attached, with
+      // nothing telling the admin to go back and fix it.
+      if (imgLinkErr) alert('Issued, but the receipt photo could not be attached: ' + imgLinkErr.message + ' — please attach it manually.')
     }
     var logAction = issueType === 'debit' ? 'WALLET_DEDUCT' : 'WALLET_ISSUE'
     try { await logActivity(logAction, (walletProfiles[issueModal.user_id]?.name || '—') + ' | ' + formatPoints(amountRupees) + ' | ' + (issueDesc.trim() || '—')) } catch (_) {}
@@ -1383,15 +1446,52 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
   }
 
   // Button handler — adds a checkpoint for the currently open wallet.
-  async function addWalletMatchedMarker() {
+  // anchorIso: when given, the marker lands at that exact instant instead of
+  // now() — see markBalancedUpToHere, which computes it as the midpoint
+  // between a specific row and whichever one is chronologically next, so a
+  // checkpoint can be dropped at any point in the history, not just the top.
+  async function addWalletMatchedMarker(anchorIso) {
     if (!selectedWallet || markerBusy) return
     var uName = (walletProfiles[selectedWallet.user_id] && walletProfiles[selectedWallet.user_id].name) || 'this user'
-    if (!(await appConfirm('Mark ' + uName + '’s wallet as matched up to now? This adds a checkpoint row to the transaction history — it’s not a money movement, and can be removed later if added by mistake.'))) return
+    var msg = anchorIso
+      ? 'Mark ' + uName + '’s wallet as matched up to this entry? This adds a checkpoint row to the transaction history — it’s not a money movement, and can be removed later if added by mistake.'
+      : 'Mark ' + uName + '’s wallet as matched up to now? This adds a checkpoint row to the transaction history — it’s not a money movement, and can be removed later if added by mistake.'
+    if (!(await appConfirm(msg))) return
     setMarkerBusy(true)
-    var { error } = await supabase.rpc('fn_add_wallet_matched_marker', { p_user_id: selectedWallet.user_id })
+    var params = { p_user_id: selectedWallet.user_id }
+    if (anchorIso) params.p_anchor_at = anchorIso
+    var { error } = await supabase.rpc('fn_add_wallet_matched_marker', params)
     setMarkerBusy(false)
     if (error) { alert('Could not add marker: ' + error.message); return }
     loadWalletMarkers(selectedWallet.user_id)
+  }
+
+  // Finds where t sits in the already-sorted list (by reference — t is one
+  // of sortedTxns' own elements, merges included) and places the new marker
+  // at the midpoint between it and whichever row is chronologically next —
+  // so it lands in that exact gap regardless of real timestamp collisions,
+  // and regardless of which direction the list is currently sorted in.
+  function markBalancedUpToHere(t) {
+    if (!selectedWallet || markerBusy) return
+    var idx = sortedTxns.indexOf(t)
+    if (idx === -1) return
+    var anchorMs = new Date(t._sortAt || t.received_at || t.created_at).getTime()
+    // The checkpoint has to land NEWER than t, not older — the existing
+    // top-of-list marker (always now(), the newest possible instant) already
+    // establishes the convention that a checkpoint sits ABOVE whatever it
+    // covers, with everything below/older than it read as reconciled. Landing
+    // below t instead would put t itself above the checkpoint, i.e. NOT
+    // covered by the very click that was meant to cover it. "Newer neighbor"
+    // flips with the list's own sort direction.
+    var neighbor = txnSort === 'oldest' ? sortedTxns[idx + 1] : sortedTxns[idx - 1]
+    var anchorIso
+    if (neighbor) {
+      var neighborMs = new Date(neighbor._sortAt || neighbor.received_at || neighbor.created_at).getTime()
+      anchorIso = new Date(Math.floor((anchorMs + neighborMs) / 2)).toISOString()
+    } else {
+      anchorIso = new Date(anchorMs + 1).toISOString()
+    }
+    addWalletMatchedMarker(anchorIso)
   }
 
   // Row-level remove (×) — the RPC itself re-checks that this is either the
@@ -1671,12 +1771,20 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
         key: 'ops:' + r.id,
         date: r.created_at,
         isCash: r.payment_mode === 'cash',
-        amount_paise: r.amount_paise,
+        // wt_amount_paise is the real wallet_transactions amount. el.amount_paise
+        // (r.amount_paise) is cash-halved under event_ledger's own hidden-scale
+        // convention (see fn_wallet_collect) — showing it here understated every
+        // Ambria Ops cash collection to 1/10th what was actually collected.
+        amount_paise: r.wt_amount_paise != null ? r.wt_amount_paise : r.amount_paise,
         description: r.description,
         source: 'ops',
         enteredBy: r.creator_name || null,
         receiptUrl: r.wt_received_image_path ? getReceiptUrl(r.wt_received_image_path) : null,
         orderNo: null,
+        direction: r.direction,
+        // Only the original collection row is ever "cancelled" — the reversal
+        // itself (entry_type 'adjustment') is flagged via direction below instead.
+        isCancelled: r.entry_type === 'collection' && r.wt_status === 'cancelled',
       }
     })
   }
@@ -2656,12 +2764,34 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
   async function runBulkIssue() {
     var userIds = Object.keys(bulkSelected).filter(function (k) { return bulkSelected[k] })
     if (bulkSaving || !userIds.length || !bulkAmount || Number(bulkAmount) <= 0) return
+    // The single-Issue flow requires a cash photo for every credit
+    // (issuePoints: "Receipt image is required when issuing points").
+    // Bulk issue is the same action, repeated -- it had no such check and
+    // no UI to even take one, so it quietly bypassed a rule the app
+    // otherwise always enforces for a wallet credit.
+    if (!bulkImage) { alert('A cash photo is required for a bulk issue.'); return }
+    var amountRupees = Math.round(Number(bulkAmount) * 100)
+    // No hard cap (business call, QA audit MEDIUM #15) — just an extra
+    // confirmation above a large batch total, since this is still N
+    // independent issue_money calls with no single "undo the whole batch".
+    var BULK_CONFIRM_THRESHOLD_PAISE = 10000000 // ₹1,00,000
+    var batchTotalPaise = amountRupees * userIds.length
+    if (batchTotalPaise >= BULK_CONFIRM_THRESHOLD_PAISE) {
+      var confirmMsg = 'This will issue ' + formatPoints(amountRupees) + ' each to ' + userIds.length + ' users — '
+        + formatPoints(batchTotalPaise) + ' total. Continue?'
+      if (!(await appConfirm(confirmMsg))) return
+    }
     stopAllVoice()
     setBulkSaving(true)
-    var amountRupees = Math.round(Number(bulkAmount) * 100)
     var desc = bulkDesc.trim() || 'Bulk points issued by admin'
+    var iF = await prepUpload(bulkImage, 100)
+    var ext = iF.name.split('.').pop()
+    var imgPath = 'wallet/issued/bulk_' + profile.id + '_' + Date.now() + '.' + ext
+    var { error: upErr } = await supabase.storage.from('receipts').upload(imgPath, iF, { upsert: true })
+    if (upErr) { alert('Image upload failed: ' + upErr.message); setBulkSaving(false); return }
     var succeeded = 0
     var failedUserIds = []
+    var issuedTxnIds = []
     var CHUNK = 10
     for (var c = 0; c < userIds.length; c += CHUNK) {
       var chunk = userIds.slice(c, c + CHUNK)
@@ -2669,9 +2799,16 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
         return supabase.rpc('issue_money', { p_user_id: uid, p_amount_paise: amountRupees, p_description: desc })
       }))
       results.forEach(function (res, idx) {
-        if (res.status === 'fulfilled' && !res.value.error) succeeded++
+        if (res.status === 'fulfilled' && !res.value.error) { succeeded++; if (res.value.data) issuedTxnIds.push(res.value.data) }
         else failedUserIds.push(chunk[idx])
       })
+    }
+    // One shared photo of the same cash pile, linked to every transaction it
+    // covers -- same relationship a single Issue already has between its one
+    // photo and its one transaction, just fanned out to all of them here.
+    if (issuedTxnIds.length > 0) {
+      var { error: linkErr } = await supabase.from('wallet_transactions').update({ issued_image_path: imgPath }).in('id', issuedTxnIds)
+      if (linkErr) alert('Issued, but the receipt photo could not be attached to ' + issuedTxnIds.length + ' transaction(s): ' + linkErr.message)
     }
     try { await logActivity('WALLET_BULK_ISSUE', succeeded + ' users | ' + formatPoints(amountRupees) + ' each | ' + desc) } catch (_) {}
     if (failedUserIds.length > 0) {
@@ -2696,6 +2833,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     setBulkSelected({})
     setBulkAmount('')
     setBulkDesc('')
+    setBulkImage(null)
     loadAllWallets()
   }
 
@@ -2710,6 +2848,31 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
   // what made two unrelated balances look like they didn't add up (the
   // refund that explains a jump is tied to the same now-deleted expense's
   // reference_id as its debit, so hiding one hides both).
+  // Shared with sortedTxns below -- walletTxns itself is already scoped to
+  // the Time Period and Type filters (both re-fetch server-side via
+  // openWalletTxns), so only the Search box's client-side text match needs
+  // repeating here for the exports to show exactly what's on screen.
+  function matchesTxnSearch(t) {
+    var q = txnSearch.trim().toLowerCase()
+    if (!q || t._isMarker) return true
+    var qNum = q.replace(/[,\s]/g, '').replace(/pts?$/, '')
+    var isExp = (t.reference_type === 'expense' || t.reference_type === 'expense_refund') && t.reference_id
+    var xp = isExp ? expenseRefs[t.reference_id] : null
+    var text = [
+      t.description,
+      xp && xp.description,
+      xp && xp.expense_types?.name,
+      xp && xp.expense_sub_types?.name,
+    ].concat((xp && xp.expense_allocations || []).map(function (a) {
+      return (a.expense_types?.name || '') + ' ' + (a.expense_sub_types?.name || '')
+    })).filter(Boolean).join(' ').toLowerCase()
+    if (qNum && /^\d+(\.\d+)?$/.test(qNum)) {
+      if (Math.round(parseFloat(qNum) * 100) === (t.amount_paise || 0)) return true
+      return new RegExp('(^|[^\\d,.])' + qNum.replace('.', '\\.') + '([^\\d,.]|$)').test(text.replace(/(\d),(?=\d)/g, '$1'))
+    }
+    return text.indexOf(q) !== -1
+  }
+
   function getExportRows(includeDeleted) {
     var visible = walletTxns.filter(function (t) {
       if (includeDeleted || showDeletedTxns) return true
@@ -2717,14 +2880,15 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
       var xp = isExpRow ? expenseRefs[t.reference_id] : null
       return !(xp && xp.deleted_at)
     })
-    var rows = mergeExpenseWalletRows(visible)
+    var merged = mergeExpenseWalletRows(visible)
+    var rows = merged.filter(matchesTxnSearch)
     // "Wallet Matched" checkpoints belong in the exported statement too --
     // that's the whole point of one (a reviewer re-matching this wallet
     // later shouldn't have to redo everything above a point someone already
     // confirmed). No amount/balance of their own, so both exports' gap/
     // continuity checks must skip them the same way they already skip a
     // merged row (see _isMarker checks in exportWalletPDF).
-    return rows.concat(walletMarkers.map(function (m) {
+    var result = rows.concat(walletMarkers.map(function (m) {
       return {
         _isMarker: true,
         id: 'marker_' + m.id,
@@ -2739,6 +2903,14 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
         reference_id: m.id,
       }
     }))
+    // .filter() and .concat() above each return a brand-new array, so the
+    // _trailingEdits marker mergeExpenseWalletRows stashed directly on its
+    // result (not a second return value -- see its own comment) never
+    // survives either call. Without it, exportWalletPDF's gap check always
+    // reads an empty list and prints a false "balance moved" warning on
+    // every row with a real, already-accounted-for trailing edit nearby.
+    result._trailingEdits = merged._trailingEdits
+    return result
   }
 
   // A transfer is logged (both sides) only once the recipient confirms it,
@@ -2752,7 +2924,26 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
   function displayDateFor(t) {
     var tr = t.reference_type === 'transfer' && t.reference_id ? transferParties[t.reference_id] : null
     if (tr && tr.transfer_date && tr.transfer_date !== String(t.created_at).slice(0, 10)) return tr.transfer_date
-    return t.created_at
+    // A credit confirmed later than it was issued (confirm_wallet_receive
+    // updates received_at, not created_at) sorts by received_at (see the
+    // chrono sort above and in exportWalletPDF/sortedTxns) but printed
+    // created_at here -- rows looked chronologically out of order on the
+    // statement even though the sort itself was correct. received_at
+    // equals created_at for every row that hasn't been confirmed later
+    // (collections, debits, already-confirmed credits), so this only
+    // changes anything for the pending-then-confirmed case.
+    return t.received_at || t.created_at
+  }
+
+  // Swapping commas for semicolons (the old approach) still breaks on a
+  // description containing a literal quote or a pasted newline. Proper
+  // RFC4180 quoting: wrap in quotes (doubling any embedded quote) whenever
+  // the field itself has a comma, quote, or newline -- otherwise leave it
+  // bare, so the common case stays readable.
+  function csvField(v) {
+    var s = String(v == null ? '' : v)
+    if (/[",\n\r]/.test(s)) return '"' + s.replace(/"/g, '""') + '"'
+    return s
   }
 
   function exportWalletCSV() {
@@ -2765,7 +2956,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     // list and the PDF, this needs its own sort by _sortAt afterward, newest
     // first to match the raw query order these rows would otherwise be in.
     var rows = getExportRows().sort(function (a, b) {
-      return new Date(b._sortAt || b.created_at) - new Date(a._sortAt || a.created_at)
+      return new Date(b._sortAt || b.received_at || b.created_at) - new Date(a._sortAt || a.received_at || a.created_at)
     }).map(function (t) {
       if (t._isMarker) {
         return [
@@ -2775,7 +2966,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
           t.description + ' (by ' + (walletProfiles[t.performed_by]?.name || '—') + ')',
           walletProfiles[t.performed_by]?.name || '—',
           '',
-        ].join(',')
+        ].map(csvField).join(',')
       }
       var isExpRow = (t.reference_type === 'expense' || t.reference_type === 'expense_refund') && t.reference_id
       var isDeletedExp = isExpRow && !!expenseRefs[t.reference_id] && !!expenseRefs[t.reference_id].deleted_at
@@ -2785,12 +2976,12 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
         t.type || '',
         t.amount_paise ? (t.amount_paise / 100) : 0,
         t.balance_after_paise ? (t.balance_after_paise / 100) : 0,
-        (t.description || '').replace(/,/g, ';'),
+        t.description || '',
         walletProfiles[t.performed_by]?.name || '—',
         isDeletedExp ? 'Yes' : '',
-      ].join(',')
+      ].map(csvField).join(',')
     })
-    var csv = '\uFEFF' + headers.join(',') + '\n' + rows.join('\n')
+    var csv = '\uFEFF' + headers.map(csvField).join(',') + '\n' + rows.join('\n')
     var blob = new Blob([csv], { type: 'text/csv;charset=utf-8' })
     var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'wallet_' + userName + '_' + new Date().toISOString().split('T')[0] + '.csv'; a.click()
   }
@@ -2816,12 +3007,21 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
       // deleted expense's debit already happened and moved the real balance,
       // so it has to stay in these totals even though it's left out of the
       // row-by-row breakdown below.
+      // Same fix as the on-screen stats tile: a pending credit's created_at is
+      // when it was requested, not when the balance actually moved -- that
+      // only happens at confirm_wallet_receive time (received_at), which can
+      // be days later. Sorting by bare created_at understated "closing" by
+      // exactly the pending amount whenever one was still outstanding.
       var rawChrono = walletTxns.slice().sort(function (a, b) {
-        return new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+        return new Date(a.received_at || a.created_at).getTime() - new Date(b.received_at || b.created_at).getTime()
       })
 
       var totalCr = 0, totalDb = 0
       rawChrono.forEach(function (t) {
+        // A 'pending' credit hasn't touched the balance yet (see the stats
+        // tile fix above) -- counting it here would overstate Total Credits
+        // against a Closing Balance that hasn't actually moved for it.
+        if (t.status === 'pending') return
         if (t.type === 'credit') totalCr += (t.amount_paise || 0)
         else totalDb += (t.amount_paise || 0)
       })
@@ -2836,7 +3036,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
       // drops rows (and the refunds tied to them) is how a correct balance
       // ends up looking wrong to whoever reads it later.
       var chrono = getExportRows(true).sort(function (a, b) {
-        return new Date(a._sortAt || a.created_at).getTime() - new Date(b._sortAt || b.created_at).getTime()
+        return new Date(a._sortAt || a.received_at || a.created_at).getTime() - new Date(b._sortAt || b.received_at || b.created_at).getTime()
       })
 
       var userName = walletProfiles[selectedWallet.user_id]?.name || 'User'
@@ -2907,7 +3107,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
           } else if (allocs.length === 1 && allocs[0].department) {
             lines.push({ kind: 'chip', text: allocs[0].department })
           }
-          if (e._event_name) lines.push({ kind: 'chip', text: 'Event: ' + e._event_name })
+          if (e._event_name) lines.push({ kind: 'tag', text: e._event_name })
           if (e.expense_date) lines.push({ kind: 'chip', text: 'Expense date: ' + fmtD(e.expense_date) })
         } else if (t.reference_type === 'transfer' && t.reference_id) {
           var tr = transferParties[t.reference_id]
@@ -2950,7 +3150,19 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
       var chronoTxnCount = chrono.filter(function (t) { return !t._isMarker }).length
       var chronoMarkerCount = chrono.length - chronoTxnCount
       doc.setFont(FONT, 'normal'); doc.text(fmtD(periodFrom) + '  to  ' + fmtD(periodTo) + '     (' + chronoTxnCount + ' transactions' + (chronoMarkerCount > 0 ? ', ' + chronoMarkerCount + ' matched checkpoint' + (chronoMarkerCount > 1 ? 's' : '') : '') + ')', 28, y)
-      y += 7
+      y += 5
+      // The summary strip below totals the WHOLE period regardless of the
+      // search box (same reason a hidden deleted expense still counts: the
+      // money already moved either way) -- the table only lists rows that
+      // matched. Printed explicitly so a search left active when exporting
+      // doesn't read as the totals not matching the table.
+      if (txnSearch.trim()) {
+        doc.setFontSize(7.5); doc.setTextColor(150)
+        doc.text('Totals below are for the whole period above -- "' + txnSearch.trim() + '" only filters which rows the table lists.', 10, y)
+        doc.setTextColor(0); doc.setFontSize(9)
+        y += 4
+      }
+      y += 2
 
       // Summary strip
       autoTable(doc, {
@@ -3009,8 +3221,8 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
             // Net out any trailing edit (an amendment to some OTHER expense)
             // whose own real timestamp falls strictly between these two rows --
             // a known, accounted-for amount, not a missing one.
-            var _tTime = new Date(t._sortAt || t.created_at).getTime()
-            var _pTime = new Date(prevRow._sortAt || prevRow.created_at).getTime()
+            var _tTime = new Date(t._sortAt || t.received_at || t.created_at).getTime()
+            var _pTime = new Date(prevRow._sortAt || prevRow.received_at || prevRow.created_at).getTime()
             var _lo = Math.min(_tTime, _pTime), _hi = Math.max(_tTime, _pTime)
             var _explained = (chrono._trailingEdits || []).reduce(function (s, e) {
               var et = new Date(e.created_at).getTime()
@@ -3062,7 +3274,10 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
           3: { cellWidth: 22, halign: 'right', textColor: [16, 128, 60] },
           4: { cellWidth: 24, halign: 'right', fontStyle: 'bold' },
         },
-        margin: { left: 10, right: 10 },
+        // bottom margin reserves real clearance before the page edge, so a
+        // page breaks before content gets as close as didDrawPage's fixed-
+        // position footer (see pdfStatementTable.js's 'tag' kind comment).
+        margin: { left: 10, right: 10, bottom: 18 },
         didParseCell: statementHooks.didParseCell,
         willDrawCell: statementHooks.willDrawCell,
         didDrawCell: statementHooks.didDrawCell,
@@ -3499,8 +3714,13 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                                 <span className={p.source === 'lms' ? 'text-amber-700' : 'text-emerald-700'}>
                                   {p.source === 'lms' ? 'LMS' : 'Ambria Ops'}
                                 </span>
+                                {p.direction === 'out' && (
+                                  <span className="ml-1.5 inline-flex items-center px-1.5 rounded text-[10px] font-bold uppercase bg-rose-100 text-rose-700">
+                                    Reversal
+                                  </span>
+                                )}
                                 {p.isCancelled && (
-                                  <span title={p.cancelRemarks || 'Cancelled in LMS'} className="ml-1.5 inline-flex items-center px-1.5 rounded text-[10px] font-bold uppercase bg-rose-100 text-rose-700">
+                                  <span title={p.cancelRemarks || (p.source === 'lms' ? 'Cancelled in LMS' : 'Cancelled')} className="ml-1.5 inline-flex items-center px-1.5 rounded text-[10px] font-bold uppercase bg-rose-100 text-rose-700">
                                     Cancelled
                                   </span>
                                 )}
@@ -3526,10 +3746,13 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                                 )}
                               </div>
                             </div>
-                            <div className="shrink-0 font-bold text-slate-800 tabular-nums" data-notranslate>
+                            <div className={'shrink-0 font-bold tabular-nums ' + (p.direction === 'out' ? 'text-rose-700' : 'text-slate-800')} data-notranslate>
                               {/* LMS reports cash at 1/10th the real amount (the same
                                   quirk the Pending Balance "Cash ×10" dot works
-                                  around) — Ambria Ops' own cash rows are unaffected. */}
+                                  around) — Ambria Ops' own rows already carry the
+                                  real wallet amount (see loadOpsCollections), so
+                                  they're never re-scaled here regardless of mode. */}
+                              {p.direction === 'out' ? '−' : ''}
                               {formatPoints(p.amount_paise * (p.source === 'lms' && p.isCash && showActualCash ? 10 : 1))}
                             </div>
                           </div>
@@ -4329,14 +4552,26 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     var bal = walletBalance != null ? walletBalance : (selectedWallet.balance_paise || 0)
     var balColor = bal < 0 ? 'text-red-700' : bal === 0 ? 'text-gray-500' : 'text-green-800'
     var balBg = bal < 0 ? 'bg-red-50 border-red-200' : bal === 0 ? 'bg-gray-50 border-gray-200' : 'bg-green-50 border-green-200'
-    var lastTxn = walletTxns[0]
-    var lastActivity = lastTxn ? formatDate(lastTxn.created_at) : 'none yet'
+    // walletTxns[0] trusted the query's own created_at ordering -- wrong the
+    // moment a pending transfer confirms later than something else was
+    // created, same issue as the stats tile below. Re-sort by the real
+    // settle time before taking "the latest one."
+    var lastTxn = walletTxns.length
+      ? walletTxns.slice().sort(function (a, b) { return new Date(b.received_at || b.created_at) - new Date(a.received_at || a.created_at) })[0]
+      : null
+    var lastActivity = lastTxn ? formatDate(lastTxn.received_at || lastTxn.created_at) : 'none yet'
     var previewTxns = mergeExpenseWalletRows(walletTxns)
-      .sort(function (a, b) { return new Date(b._sortAt || b.created_at) - new Date(a._sortAt || a.created_at) })
+      .sort(function (a, b) { return new Date(b._sortAt || b.received_at || b.created_at) - new Date(a._sortAt || a.received_at || a.created_at) })
     var receiveCount = pendingIncoming.length + pendingIssues.length
     // Pending confirmations take priority over the Issue shortcut — otherwise an admin/
     // auditor's own incoming transfers never surface on their dashboard at all.
-    var showIssueTile = (isAdmin || isAuditor) && receiveCount === 0
+    // isAdmin here is hasPerm(finance.wallet.admin) (see Wallet.jsx), the
+    // exact permission issue_money/deduct_money require server-side --
+    // isAuditor can view this dashboard but was never granted that
+    // permission, so including it here showed Issue/Deduct to an auditor
+    // who would only get a permission-denied error after filling the form
+    // and uploading a photo.
+    var showIssueTile = isAdmin && receiveCount === 0
     return (
       <div className="@container">
       <div className="space-y-4 max-w-2xl mx-auto @3xl:max-w-none">
@@ -4555,6 +4790,14 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                         {tr && tr.transfer_date && tr.transfer_date !== String(t.created_at).slice(0, 10)
                           ? formatDate(tr.transfer_date)
                           : formatDate(t.created_at)}
+                        {/* An admin-issued credit sits pending (created_at = when it
+                            was issued) until the recipient confirms it, which can be
+                            days later (received_at) -- the row sorts by received_at
+                            by then, so without this it would show an old date while
+                            sitting among much newer rows. */}
+                        {t.received_at && String(t.received_at).slice(0, 10) !== String(t.created_at).slice(0, 10) && (
+                          <span className="text-emerald-600 font-semibold"> · Confirmed {formatDate(t.received_at)}</span>
+                        )}
                       </p>
                       <div className="flex gap-1 flex-wrap mt-1" onClick={function (ev) { ev.stopPropagation() }}>
                         {t.reference_type === 'collection' && t.receipt_no && (
@@ -4984,7 +5227,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
               <Icon name="chevronRight" size={14} className="opacity-60" />
             </button>
           )}
-          {!bulkMode && (
+          {isAdmin && !bulkMode && (
             <button type="button" onClick={function () { setBulkMode(true); setBulkSelected({}) }}
               className="inline-flex items-center gap-1.5 h-9 px-3 rounded-full border border-indigo-200 bg-indigo-50 text-indigo-700 text-[13px] font-bold hover:bg-indigo-100 active:scale-95 transition-all">
               <Icon name="users" size={15} />
@@ -5148,7 +5391,12 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                  would not be free. */
               <div key={w.id} className={"group relative border rounded-2xl px-3.5 py-2.5 flex items-center gap-3 transform-gpu transition-all duration-150 shadow-[0_1px_2px_rgba(15,23,42,0.04)] border-slate-200 hover:border-indigo-300 hover:bg-white hover:-translate-y-px hover:shadow-[0_6px_18px_rgba(79,70,229,0.10)] " +
                 (inAdmin ? "bg-white/75" : "bg-white")}>
-                {bulkMode && (
+                {/* issue_money (00270) hard-rejects p_user_id = auth.uid() — a bulk
+                    issue picking up the admin's own row (directly, or via Select
+                    All sweeping every filteredWallets row) would fail for that one
+                    recipient every single time with no way to fix it from the
+                    retry flow, since it's never a valid target to begin with. */}
+                {bulkMode && w.user_id !== profile.id && (
                   <input type="checkbox" checked={!!bulkSelected[w.user_id]}
                     onChange={function () { setBulkSelected(function (prev) { var n = Object.assign({}, prev); n[w.user_id] = !n[w.user_id]; return n }) }}
                     className="w-5 h-5 shrink-0 rounded border-slate-300 accent-indigo-600" />
@@ -5195,7 +5443,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                 {Object.values(bulkSelected).filter(Boolean).length} selected
               </p>
               <div className="flex gap-2">
-                <button onClick={function () { var all = {}; filteredWallets.forEach(function (w) { all[w.user_id] = true }); setBulkSelected(all) }}
+                <button onClick={function () { var all = {}; filteredWallets.forEach(function (w) { if (w.user_id !== profile.id) all[w.user_id] = true }); setBulkSelected(all) }}
                   className="text-[10px] font-bold text-indigo-600 hover:bg-indigo-50 px-2.5 py-1.5 rounded-lg transition-colors">Select All</button>
                 <button onClick={function () { setBulkSelected({}) }}
                   className="text-[10px] font-bold text-gray-500 hover:bg-gray-100 px-2.5 py-1.5 rounded-lg transition-colors">Clear</button>
@@ -5209,19 +5457,42 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
               <VoiceInput type="text" value={bulkDesc} onChange={function (e) { setBulkDesc(e.target.value) }}
                 placeholder="Description" maxLength="300" className="flex-1 px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
             </div>
+            {/* The single-Issue flow requires this same photo for a credit --
+                bulk issue is the same action to several people at once, so it
+                gets the same requirement, one shared photo for the batch. */}
+            {bulkImage ? (
+              <div className="flex items-center gap-2.5 px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-200">
+                <Icon name="checkCircle" size={16} className="shrink-0 text-emerald-600" />
+                <span className="flex-1 min-w-0 text-[13px] font-medium text-emerald-800 truncate">{bulkImage.name}</span>
+                <button type="button" onClick={function () { setBulkImage(null) }}
+                  aria-label="Remove photo"
+                  className="shrink-0 w-7 h-7 inline-flex items-center justify-center rounded-lg text-red-600 hover:bg-red-100 transition-colors">
+                  <Icon name="close" size={14} />
+                </button>
+              </div>
+            ) : (
+              <button type="button" onClick={function () { setCameraFor('bulk') }}
+                className="w-full inline-flex items-center justify-center gap-2 py-2.5 rounded-lg border-2 border-dashed border-slate-300 bg-white text-[13px] font-semibold text-indigo-600 hover:border-indigo-400 hover:bg-indigo-50/40 transition-colors">
+                <Icon name="camera" size={15} />
+                Cash Photo (required)
+              </button>
+            )}
             <div className="flex gap-2">
-              <button onClick={function () { setBulkMode(false); setBulkSelected({}); setBulkAmount(''); setBulkDesc('') }}
+              <button onClick={function () { setBulkMode(false); setBulkSelected({}); setBulkAmount(''); setBulkDesc(''); setBulkImage(null) }}
                 className="flex-1 py-2.5 text-sm text-gray-600 bg-gray-100 rounded-lg hover:bg-gray-200 transition-colors font-medium">Cancel</button>
               {/* The same button as the single Issue: the indigo gradient and
                   its glow when it can go, flat grey when it cannot — so one
                   action looks like one action in both places. */}
               <button onClick={runBulkIssue}
-                disabled={bulkSaving || !bulkAmount || Number(bulkAmount) <= 0 || Object.values(bulkSelected).filter(Boolean).length === 0}
+                disabled={bulkSaving || !bulkAmount || Number(bulkAmount) <= 0 || Object.values(bulkSelected).filter(Boolean).length === 0 || !bulkImage}
                 className="flex-1 h-12 inline-flex items-center justify-center rounded-xl text-[14px] font-bold text-white transition-all bg-gradient-to-b from-indigo-500 to-indigo-600 shadow-[0_2px_8px_rgba(79,70,229,0.30)] hover:from-indigo-600 hover:to-indigo-700 active:scale-[0.98] disabled:from-slate-300 disabled:to-slate-300 disabled:shadow-none disabled:cursor-not-allowed disabled:active:scale-100">
                 {bulkSaving ? 'Issuing...' : 'Issue to ' + Object.values(bulkSelected).filter(Boolean).length + ' users'}
               </button>
             </div>
           </div>
+        )}
+        {cameraFor === 'bulk' && (
+          <CameraCapture onCapture={function (file) { setBulkImage(file); setCameraFor(null) }} onClose={function () { setCameraFor(null) }} />
         )}
         {renderIssueModal()}
       </div>
@@ -5490,15 +5761,16 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                       this read as a block rather than as facts — nothing told
                       the eye where one thing ended and the next began. */}
                   {/* typeName/subTypeName moved up to the title — only the
-                      event-name chip still lives here. */}
+                      event-name chip still lives here. A colored pill, not
+                      plain grey text, same as VendorLedger's equivalent --
+                      which function this belongs to is an identifying fact,
+                      not one more grey sentence to read through. */}
                   {e._event_name && (
                     <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
-                      {e._event_name && (
-                        <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-500">
-                          <Icon name="calendar" size={11} />
-                          {e._event_name}
-                        </span>
-                      )}
+                      <span className="min-w-0 max-w-full inline-flex items-center gap-1.5 px-2.5 h-6 rounded-md bg-indigo-50 text-[10px] font-bold text-indigo-700" title={e._event_name}>
+                        <Icon name="tag" size={11} className="shrink-0" />
+                        <span className="truncate">{e._event_name}</span>
+                      </span>
                     </p>
                   )}
                   {/* Each field as its own unit, not one sentence with middots
@@ -5855,6 +6127,17 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                 🚫 Cancel
               </button>
             )}
+            {/* Drops a "Wallet Matched" checkpoint right after this specific
+                row instead of always at the top (see markBalancedUpToHere) —
+                only meaningful while the list is actually time-ordered, so
+                hidden under the Amount sort, where "next" isn't chronological. */}
+            {canMarkMatched && txnSort !== 'amount' && (
+              <button onClick={function (ev) { ev.stopPropagation(); markBalancedUpToHere(t) }} disabled={markerBusy}
+                title="Mark wallet as matched up to this entry"
+                className="mt-1.5 ml-1 px-2 py-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded hover:bg-emerald-100 disabled:opacity-60 transition-colors">
+                ✅ Balanced here
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -5864,11 +6147,25 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     // Four readings of one period. Both layouts print them, so they are worked
     // out once rather than inside whichever happens to be rendering.
     var stats = (function () {
+      // A pending credit's created_at is when it was REQUESTED, not when the
+      // balance actually moved -- confirm_wallet_receive updates the same
+      // row's balance_after_paise at confirm time (received_at), potentially
+      // days later, without touching created_at. Sorting by bare created_at
+      // put a just-confirmed transfer back among rows from weeks earlier,
+      // so "closing" picked up whichever row has the latest created_at --
+      // not actually the latest real balance movement -- understating the
+      // true current balance by exactly the pending amount until something
+      // with a later created_at came along.
       var chrono = walletTxns.slice().sort(function (a, b) {
-        return new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+        return new Date(a.received_at || a.created_at).getTime() - new Date(b.received_at || b.created_at).getTime()
       })
       var cr = 0, db = 0
       chrono.forEach(function (t) {
+        // A 'pending' credit (issue_money, unconfirmed) has not touched the
+        // balance yet -- confirm_wallet_receive is what actually applies it.
+        // Counting it here overstates Total Credits by exactly the
+        // outstanding amount even though the real balance hasn't moved.
+        if (t.status === 'pending') return
         if (t.type === 'credit') cr += (t.amount_paise || 0)
         else db += (t.amount_paise || 0)
       })
@@ -5903,38 +6200,14 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
       rows = rows.concat(walletMarkers.map(function (m) {
         return { _isMarker: true, id: m.id, created_by: m.created_by, created_at: m.created_at, _sortAt: m.created_at, amount_paise: 0, type: 'credit' }
       }))
-      var q = txnSearch.trim().toLowerCase()
-      if (q) {
-        var qNum = q.replace(/[,\s]/g, '').replace(/pts?$/, '')
-        rows = rows.filter(function (t) {
-          if (t._isMarker) return true
-          var isExp = (t.reference_type === 'expense' || t.reference_type === 'expense_refund') && t.reference_id
-          var xp = isExp ? expenseRefs[t.reference_id] : null
-          var text = [
-            t.description,
-            xp && xp.description,
-            xp && xp.expense_types?.name,
-            xp && xp.expense_sub_types?.name,
-          ].concat((xp && xp.expense_allocations || []).map(function (a) {
-            return (a.expense_types?.name || '') + ' ' + (a.expense_sub_types?.name || '')
-          })).filter(Boolean).join(' ').toLowerCase()
-          // A number is an amount: exact match, so 3000 doesn't pull in 33,000.
-          // "1500", "1,500" and "1500 pts" all work.
-          if (qNum && /^\d+(\.\d+)?$/.test(qNum)) {
-            if (Math.round(parseFloat(qNum) * 100) === (t.amount_paise || 0)) return true
-            // Still find it as a whole number written in the description.
-            return new RegExp('(^|[^\\d,.])' + qNum.replace('.', '\\.') + '([^\\d,.]|$)').test(text.replace(/(\d),(?=\d)/g, '$1'))
-          }
-          return text.indexOf(q) !== -1
-        })
-      }
+      rows = rows.filter(matchesTxnSearch)
       if (txnSort === 'oldest') {
-        return rows.sort(function (a, b) { return new Date(a._sortAt || a.created_at) - new Date(b._sortAt || b.created_at) })
+        return rows.sort(function (a, b) { return new Date(a._sortAt || a.received_at || a.created_at) - new Date(b._sortAt || b.received_at || b.created_at) })
       }
       if (txnSort === 'amount') {
         return rows.sort(function (a, b) { return (b.amount_paise || 0) - (a.amount_paise || 0) })
       }
-      return rows.sort(function (a, b) { return new Date(b._sortAt || b.created_at) - new Date(a._sortAt || a.created_at) })
+      return rows.sort(function (a, b) { return new Date(b._sortAt || b.received_at || b.created_at) - new Date(a._sortAt || a.received_at || a.created_at) })
     })()
 
     var txnTotalPages = Math.max(1, Math.ceil(sortedTxns.length / txnPageSize))
@@ -6048,7 +6321,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
             {(walletTxns.length > 0 || canMarkMatched) && (
               <div className="shrink-0 flex items-center gap-2 flex-wrap justify-end">
                 {canMarkMatched && (
-                  <button type="button" onClick={addWalletMatchedMarker} disabled={markerBusy}
+                  <button type="button" onClick={function () { addWalletMatchedMarker() }} disabled={markerBusy}
                     className="inline-flex items-center gap-2 h-10 px-3.5 rounded-xl text-[13px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 active:scale-[0.98] disabled:opacity-60 transition-all">
                     <Icon name={markerBusy ? 'refresh' : 'checkCircle'} size={15} />
                     {markerBusy ? 'Marking…' : 'Wallet Matched'}
@@ -6195,6 +6468,15 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                 value={formatPoints(stats.closing)}
                 valueClass={stats.closing < 0 ? 'text-red-600' : 'text-slate-900'} />
             </div>
+          )}
+          {/* These four always total the whole loaded period -- search only
+              narrows which rows the list below shows, so a search leaves
+              these unchanged on purpose (same reason a hidden deleted
+              expense still counts: the money already moved either way).
+              Said here explicitly so that gap reads as "search doesn't
+              affect totals" instead of "the totals are wrong". */}
+          {txnSearch.trim() && walletTxns.length > 0 && (
+            <p className="text-[11px] text-slate-400 -mt-1">Totals above are for the whole period shown — "{txnSearch.trim()}" only filters the list below.</p>
           )}
 
           {/* What is being asked of it. Apply re-runs the read; the controls
@@ -6395,7 +6677,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
             {(walletTxns.length > 0 || canMarkMatched) && (
               <div className="shrink-0 flex gap-2 flex-wrap justify-end">
                 {canMarkMatched && (
-                  <button type="button" onClick={addWalletMatchedMarker} disabled={markerBusy} title="Mark wallet as matched"
+                  <button type="button" onClick={function () { addWalletMatchedMarker() }} disabled={markerBusy} title="Mark wallet as matched"
                     className="inline-flex items-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-xl text-[12px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 active:scale-[0.98] disabled:opacity-60 transition-all">
                     <Icon name={markerBusy ? 'refresh' : 'checkCircle'} size={14} />
                     <span className="hidden sm:inline">{markerBusy ? 'Marking…' : 'Wallet Matched'}</span>
@@ -6531,6 +6813,9 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
             </div>
           )
         })()}
+        {txnSearch.trim() && walletTxns.length > 0 && (
+          <p className="text-[11px] text-slate-400">Totals above are for the whole period shown — "{txnSearch.trim()}" only filters the list below.</p>
+        )}
         {selectedWallet && selectedWallet.user_id === profile.id && pendingIncoming.length > 0 && (
           <div className="space-y-2">
             <p className="text-[10px] font-bold text-amber-600 uppercase tracking-wider">Incoming Transfers</p>

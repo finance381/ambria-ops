@@ -21,9 +21,18 @@ function emptyDeptRow(id) {
     // multi-page slip, the front and the itemized back). reqImages is the
     // same { id, file, path, previewUrl } shape as the top-level casualSlips.
     reqNo: '', reqImages: [],
-    showInventory: false, showCasual: false, showExpense: false,
+    showInventory: false, showCasual: false, showAddExpense: false, showExpense: false,
     invSearch: '', invResults: [], invSearching: false, invHlIdx: -1,
     inventoryRows: [], casualRows: [],
+    // One row's optional cost line against the Catering/Venue expense-type
+    // catalog — see "Add Expense" below. Adds to the row's cost the same
+    // direction items/casuals do; not the same thing as expenseRows just
+    // below (a credit, opposite sign, no qty/rate).
+    addExpenseRows: [],
+    // Which addExpenseRows line (by id) is shown expanded; every other line
+    // collapses to a one-line pill — same space-saving pattern the dept rows
+    // themselves use (see expandedRowId/toggleRowExpanded below).
+    expandedExpenseLineId: null,
     // One row's optional credit against an expense sub-type's own ledger —
     // see "Adjust Expense" below. expense_type_id/expense_sub_type_id/meta
     // use ExpenseTypeFields' own key names directly (it reads/writes value.*
@@ -78,6 +87,7 @@ function isEmptyDraftRow(r) {
   if ((r.reqImages || []).length > 0) return false
   if ((r.inventoryRows || []).length > 0) return false
   if ((r.casualRows || []).length > 0) return false
+  if ((r.addExpenseRows || []).length > 0) return false
   if ((r.expenseRows || []).length > 0) return false
   return true
 }
@@ -145,6 +155,8 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
   var [departments, setDepartments] = useState([])
   var [subDepartments, setSubDepartments] = useState([])
   var [casualRoster, setCasualRoster] = useState([])
+  // Month-to-date reference totals for "Add Expense" lines — [{ expense_type_id, expense_sub_type_id, amount_paise }], current calendar month only.
+  var [monthTotals, setMonthTotals] = useState([])
 
   var [deptRows, setDeptRows] = useState([emptyDeptRow(1)])
   // Accordion, not independent toggles — one dept row open at a time, every
@@ -289,6 +301,13 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
       .then(function (res) { setSubDepartments(res.data || []) })
     supabase.from('casual_roster').select('id, department_id, sub_department_id, casual_type, rate_type, rate_paise').eq('is_active', true).order('casual_type')
       .then(function (res) { setCasualRoster(res.data || []) })
+    // Plain local-date string math — date_from and the view's own `month`
+    // column are bare SQL dates with no time component, so there's no IST
+    // conversion to get right here.
+    var now = new Date()
+    var monthStart = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-01'
+    supabase.from('v_store_req_expense_month_totals').select('expense_type_id, expense_sub_type_id, amount_paise').eq('month', monthStart)
+      .then(function (res) { setMonthTotals(res.data || []) })
   }, [])
 
   // Editing loads the saved dept rows/items/casuals back into the exact same
@@ -340,10 +359,12 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
         supabase.from('store_requisition_items').select('*').in('dept_row_id', drIds),
         supabase.from('store_requisition_casuals').select('*').in('dept_row_id', drIds),
         supabase.from('store_requisition_expense_adjustments').select('*').in('dept_row_id', drIds),
+        supabase.from('store_requisition_expense_lines').select('*').in('dept_row_id', drIds),
       ]).then(function (res2) {
         var items = res2[0].data || []
         var casuals = res2[1].data || []
         var adjustments = res2[2].data || []
+        var expLines = res2[3].data || []
         var lineId = 1
         var rowId = 1
         var built = drRows.map(function (dr) {
@@ -363,6 +384,16 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
               remarks: a.remarks || '',
             }
           })
+          var rowAddExpenseRows = expLines.filter(function (l) { return l.dept_row_id === dr.id }).map(function (l) {
+            return {
+              id: lineId++,
+              expense_type_id: l.expense_type_id != null ? String(l.expense_type_id) : '',
+              expense_sub_type_id: l.expense_sub_type_id != null ? String(l.expense_sub_type_id) : '',
+              meta: l.meta || {},
+              qty: Number(l.qty), ratePaise: l.rate_paise, amountPaise: l.amount_paise,
+              remarks: l.remarks || '',
+            }
+          })
           var rowReqImages = (dr.req_image_paths || []).map(function (p) {
             return { id: lineId++, file: null, path: p, previewUrl: imagePublicUrl(p) }
           })
@@ -370,9 +401,9 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
             id: rowId++,
             departmentId: String(dr.department_id), subDepartmentId: String(dr.sub_department_id), section: dr.section || '', remarks: dr.remarks || '',
             reqNo: dr.req_no || '', reqImages: rowReqImages,
-            showInventory: rowItems.length > 0, showCasual: rowCasuals.length > 0, showExpense: rowExpenseRows.length > 0,
+            showInventory: rowItems.length > 0, showCasual: rowCasuals.length > 0, showAddExpense: rowAddExpenseRows.length > 0, showExpense: rowExpenseRows.length > 0,
             invSearch: '', invResults: [], invSearching: false, invHlIdx: -1,
-            inventoryRows: rowItems, casualRows: rowCasuals, expenseRows: rowExpenseRows,
+            inventoryRows: rowItems, casualRows: rowCasuals, addExpenseRows: rowAddExpenseRows, expandedExpenseLineId: null, expenseRows: rowExpenseRows,
           }
         })
         setDeptRows(built)
@@ -707,20 +738,74 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
   function rowAdjSubtotal(row) {
     return (row.expenseRows || []).reduce(function (s, l) { return s + Math.round((Number(l.amountRupees) || 0) * 100) }, 0)
   }
+
+  function addAddExpenseRow(row) {
+    var lineId = nextLineId
+    setNextLineId(function (n) { return n + 1 })
+    var newLine = { id: lineId, expense_type_id: '', expense_sub_type_id: '', meta: {}, qty: 1, ratePaise: 0, amountPaise: 0, remarks: '' }
+    // The new line is the one the user's about to fill in, so it opens; every
+    // previously-added line collapses to its pill to save space.
+    patchRow(row.id, { addExpenseRows: (row.addExpenseRows || []).concat([newLine]), expandedExpenseLineId: lineId })
+  }
+  function changeAddExpenseField(row, lineId, patch) {
+    patchRow(row.id, {
+      addExpenseRows: row.addExpenseRows.map(function (l) { return l.id === lineId ? Object.assign({}, l, patch) : l })
+    })
+  }
+  // qty/rate drive amount by default, but amount stays independently
+  // editable — changing qty or rate recomputes it, changing amount directly
+  // only touches amount (matches the "auto-fill, user can override" ask).
+  function changeAddExpenseQtyRate(row, lineId, patch) {
+    patchRow(row.id, {
+      addExpenseRows: row.addExpenseRows.map(function (l) {
+        if (l.id !== lineId) return l
+        var next = Object.assign({}, l, patch)
+        next.amountPaise = Math.round((Number(next.qty) || 0) * (Number(next.ratePaise) || 0))
+        return next
+      })
+    })
+  }
+  function changeAddExpenseAmount(row, lineId, amountPaise) {
+    patchRow(row.id, {
+      addExpenseRows: row.addExpenseRows.map(function (l) { return l.id === lineId ? Object.assign({}, l, { amountPaise: amountPaise }) : l })
+    })
+  }
+  function removeAddExpenseRow(row, lineId) {
+    patchRow(row.id, { addExpenseRows: row.addExpenseRows.filter(function (l) { return l.id !== lineId }) })
+  }
+  function rowAddExpenseSubtotal(row) {
+    return (row.addExpenseRows || []).reduce(function (s, l) { return s + (Number(l.amountPaise) || 0) }, 0)
+  }
+  function monthTotalFor(etId, subId) {
+    var et = Number(etId) || 0
+    var sub = subId ? Number(subId) : null
+    return monthTotals.filter(function (m) {
+      return m.expense_type_id === et && (m.expense_sub_type_id || null) === sub
+    }).reduce(function (s, m) { return s + (m.amount_paise || 0) }, 0)
+  }
+  function expenseLineLabel(l) {
+    var et = expenseTypes.find(function (t) { return String(t.id) === String(l.expense_type_id) })
+    if (!et) return 'Untitled expense'
+    var sub = l.expense_sub_type_id ? expenseSubTypes.find(function (s) { return String(s.id) === String(l.expense_sub_type_id) }) : null
+    return et.name + (sub ? ' · ' + sub.name : '')
+  }
+
   // The double entry: crediting an expense sub-type's own ledger (v_ledger)
   // is the other half of debiting it out of this requisition's own total —
   // the same recovered value can't count as cost here AND sit untouched on
-  // the sub-type's books, or it's just been invented twice.
-  function rowTotal(row) { return rowInvSubtotal(row) + rowCasSubtotal(row) - rowAdjSubtotal(row) }
+  // the sub-type's books, or it's just been invented twice. addExpenseRows
+  // is a plain cost line instead (same direction as items/casuals).
+  function rowTotal(row) { return rowInvSubtotal(row) + rowCasSubtotal(row) + rowAddExpenseSubtotal(row) - rowAdjSubtotal(row) }
 
   var grandTotal = deptRows.reduce(function (s, r) { return s + rowTotal(r) }, 0)
 
   var canSubmit = entryDate && deptRows.length > 0 &&
     deptRows.every(function (r) {
       return r.departmentId && r.subDepartmentId &&
-        (r.inventoryRows.length > 0 || r.casualRows.length > 0 || (r.expenseRows || []).length > 0) &&
+        (r.inventoryRows.length > 0 || r.casualRows.length > 0 || (r.addExpenseRows || []).length > 0 || (r.expenseRows || []).length > 0) &&
         r.inventoryRows.every(function (l) { return Number(l.qty) > 0 }) &&
         r.casualRows.every(function (l) { return Number(l.qty) > 0 }) &&
+        (r.addExpenseRows || []).every(function (l) { return l.expense_type_id && Number(l.qty) > 0 && Number(l.amountPaise) > 0 }) &&
         (r.expenseRows || []).every(function (l) { return l.expense_type_id && Number(l.amountRupees) > 0 })
     })
   // Why Submit is greyed out — the first thing still missing, said plainly
@@ -733,9 +818,10 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
       var tag = 'Dept Row ' + (i + 1) + ': '
       if (!r.departmentId) return tag + 'pick a department.'
       if (!r.subDepartmentId) return tag + 'pick a sub-department.'
-      if (r.inventoryRows.length === 0 && r.casualRows.length === 0 && (r.expenseRows || []).length === 0) return tag + 'add an item, a casual or a credit.'
+      if (r.inventoryRows.length === 0 && r.casualRows.length === 0 && (r.addExpenseRows || []).length === 0 && (r.expenseRows || []).length === 0) return tag + 'add an item, a casual, an expense or a credit.'
       if (!r.inventoryRows.every(function (l) { return Number(l.qty) > 0 })) return tag + 'every item needs a quantity.'
       if (!r.casualRows.every(function (l) { return Number(l.qty) > 0 })) return tag + 'every casual needs a quantity.'
+      if (!(r.addExpenseRows || []).every(function (l) { return l.expense_type_id && Number(l.qty) > 0 && Number(l.amountPaise) > 0 })) return tag + 'each added expense needs a type, a quantity and an amount.'
       if (!(r.expenseRows || []).every(function (l) { return l.expense_type_id && Number(l.amountRupees) > 0 })) return tag + 'each credit needs a type and an amount.'
     }
     return ''
@@ -780,6 +866,17 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
           casuals: r.casualRows.map(function (l) {
             var c = casualRoster.find(function (x) { return String(x.id) === String(l.casualRosterId) })
             return { casual_roster_id: l.casualRosterId || null, casual_type: c ? c.casual_type : '', qty: Number(l.qty) || 0, rate_paise: c ? c.rate_paise : 0 }
+          }),
+          expense_lines: (r.addExpenseRows || []).map(function (l) {
+            return {
+              expense_type_id: Number(l.expense_type_id),
+              expense_sub_type_id: l.expense_sub_type_id ? Number(l.expense_sub_type_id) : null,
+              qty: Number(l.qty) || 0,
+              rate_paise: Number(l.ratePaise) || 0,
+              amount_paise: Math.round(Number(l.amountPaise) || 0),
+              meta: l.meta || {},
+              remarks: l.remarks ? l.remarks.trim() : null,
+            }
           }),
           adjustments: (r.expenseRows || []).map(function (l) {
             return {
@@ -835,8 +932,24 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
   var TONES = {
     violet: { box: 'rounded-xl border border-slate-200 border-l-4 border-l-violet-500 bg-white', head: 'bg-violet-50 border-violet-100', icon: 'text-violet-600', name: 'box' },
     sky: { box: 'rounded-xl border border-slate-200 border-l-4 border-l-sky-500 bg-white', head: 'bg-sky-50 border-sky-100', icon: 'text-sky-600', name: 'users' },
+    amber: { box: 'rounded-xl border border-slate-200 border-l-4 border-l-amber-500 bg-white', head: 'bg-amber-50 border-amber-100', icon: 'text-amber-600', name: 'receipt' },
     emerald: { box: 'rounded-xl border border-slate-200 border-l-4 border-l-emerald-500 bg-white', head: 'bg-emerald-50 border-emerald-100', icon: 'text-emerald-600', name: 'filter' },
   }
+  // "Add Expense" lines are always scoped to Catering + Venue's own
+  // expense-type catalog, regardless of this dept row's own Department (same
+  // convention the contract-events query above already uses:
+  // .in('department', ['Venue', 'Catering'])).
+  var addExpenseDeptIds = departments.filter(function (d) { return d.name === 'Catering' || d.name === 'Venue' }).map(function (d) { return d.id })
+  // department_id isn't the only way an expense type resolves to a
+  // department — v_ledger (00166) falls back through sub_department_id the
+  // same way, so a type set up that way needs the same fallback here or it
+  // silently drops out of the Catering/Venue list.
+  var addExpenseTypes = expenseTypes.filter(function (t) {
+    if (addExpenseDeptIds.indexOf(t.department_id) !== -1) return true
+    if (!t.sub_department_id) return false
+    var sd = subDepartments.find(function (s) { return s.id === t.sub_department_id })
+    return !!sd && addExpenseDeptIds.indexOf(sd.department_id) !== -1
+  })
   function sectionHead(tone, title, countText, note) {
     var t = TONES[tone]
     return (
@@ -932,6 +1045,7 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
         var isOpen = expandedRowId === row.id
         var itemCount = row.inventoryRows.length
         var casualCount = row.casualRows.length
+        var addExpenseCount = (row.addExpenseRows || []).length
         var adjCount = (row.expenseRows || []).length
 
         // Collapsed: a one-line summary bar — department, what's on it, its
@@ -948,8 +1062,9 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
                 <div className="flex flex-wrap gap-1.5 mt-1">
                   {itemCount > 0 && <span className="text-[10px] font-bold text-gray-500 bg-gray-100 rounded-full px-2 py-0.5">{itemCount} item{itemCount === 1 ? '' : 's'}</span>}
                   {casualCount > 0 && <span className="text-[10px] font-bold text-gray-500 bg-gray-100 rounded-full px-2 py-0.5">{casualCount} casual{casualCount === 1 ? '' : 's'}</span>}
+                  {addExpenseCount > 0 && <span className="text-[10px] font-bold text-amber-700 bg-amber-50 rounded-full px-2 py-0.5">{addExpenseCount} expense{addExpenseCount === 1 ? '' : 's'}</span>}
                   {adjCount > 0 && <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 rounded-full px-2 py-0.5">{adjCount} adjustment{adjCount === 1 ? '' : 's'}</span>}
-                  {itemCount === 0 && casualCount === 0 && adjCount === 0 && <span className="text-[10px] text-gray-400">Empty — tap to fill in</span>}
+                  {itemCount === 0 && casualCount === 0 && addExpenseCount === 0 && adjCount === 0 && <span className="text-[10px] text-gray-400">Empty — tap to fill in</span>}
                 </div>
               </div>
               <div className="flex items-center gap-2 shrink-0">
@@ -1064,6 +1179,10 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
                     className={'inline-flex items-center gap-2 h-10 px-4 rounded-xl border text-[13px] font-semibold transition-colors ' + (row.showCasual ? 'bg-violet-50 border-violet-300 text-violet-700' : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50')}>
                     <Icon name="users" size={15} /> Add Casual
                   </button>
+                  <button onClick={function () { patchRow(row.id, { showAddExpense: !row.showAddExpense }) }}
+                    className={'inline-flex items-center gap-2 h-10 px-4 rounded-xl border text-[13px] font-semibold transition-colors ' + (row.showAddExpense ? 'bg-amber-50 border-amber-300 text-amber-700' : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50')}>
+                    <Icon name="receipt" size={15} /> Add Expense
+                  </button>
                   <button onClick={function () { patchRow(row.id, { showExpense: !row.showExpense }) }}
                     className={'inline-flex items-center gap-2 h-10 px-4 rounded-xl border text-[13px] font-semibold transition-colors ' + (row.showExpense ? 'bg-emerald-50 border-emerald-300 text-emerald-700' : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50')}>
                     <Icon name="filter" size={15} /> Adjust Expense
@@ -1072,7 +1191,7 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
                 <p className="ml-auto text-[14px] font-semibold text-slate-700">Row Total: <span className="text-[18px] font-bold text-violet-600 tabular-nums">{rupees(rowTotal(row))}</span></p>
               </div>
 
-            {(row.showInventory || row.showCasual || row.showExpense) && (
+            {(row.showInventory || row.showCasual || row.showAddExpense || row.showExpense) && (
             <div className="space-y-3">
 
             {row.showInventory && (
@@ -1199,6 +1318,90 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
                   </button>
                 </div>
                 {row.casualRows.length > 0 && subtotalLine('Casual subtotal', rupees(rowCasSubtotal(row)))}
+              </div>
+            )}
+
+            {row.showAddExpense && (
+              <div className={TONES.amber.box}>
+                {sectionHead('amber', 'Expenses added', (row.addExpenseRows || []).length ? plural(row.addExpenseRows.length, 'expense', 'expenses') : '',
+                  'Catering/Venue expense types only — adds to this requisition the same as items and casuals.')}
+                {(row.addExpenseRows || []).map(function (l) {
+                  var isLineOpen = row.expandedExpenseLineId === l.id
+                  // Every line but the one being actively edited collapses to
+                  // a one-line pill — the user asked for this to save space
+                  // once a row has more than one expense on it.
+                  if (!isLineOpen) {
+                    return (
+                      <div key={l.id} onClick={function () { patchRow(row.id, { expandedExpenseLineId: l.id }) }}
+                        className="mx-4 my-2 px-3 py-2 rounded-lg border border-amber-200 bg-amber-50/60 flex items-center justify-between gap-3 cursor-pointer hover:border-amber-300 transition-colors">
+                        <span className="min-w-0 text-[13px] font-semibold text-slate-800 truncate">{expenseLineLabel(l)}</span>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="text-[13px] font-bold text-slate-900">{rupees(l.amountPaise)}</span>
+                          <button onClick={function (e) { e.stopPropagation(); removeAddExpenseRow(row, l.id) }} aria-label="Remove expense" title="Remove" className={DEL_BTN}>
+                            <Icon name="trash" size={13} />
+                          </button>
+                          <Icon name="chevronDown" size={13} className="text-slate-400" />
+                        </div>
+                      </div>
+                    )
+                  }
+                  var monthSoFar = monthTotalFor(l.expense_type_id, l.expense_sub_type_id)
+                  return (
+                    <div key={l.id} className="px-4 py-3 border-b border-slate-100 space-y-2.5">
+                      <div className="flex items-start gap-2">
+                        <div className="flex-1 min-w-0 space-y-1.5">
+                          <ExpenseTypeFields value={l}
+                            onChange={function (patch) { changeAddExpenseField(row, l.id, patch) }}
+                            expTypes={addExpenseTypes} expSubTypes={expenseSubTypes}
+                            vendors={vendors} venues={venues} employees={employees} staff={staff} />
+                          {l.expense_type_id && monthSoFar > 0 && (
+                            <p className="text-[12px] text-slate-500">This month so far: <span className="font-semibold text-slate-700">{rupees(monthSoFar)}</span></p>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1 mt-1 shrink-0">
+                          {(row.addExpenseRows || []).length > 1 && (
+                            <button onClick={function () { patchRow(row.id, { expandedExpenseLineId: null }) }} aria-label="Collapse expense" title="Collapse"
+                              className={DEL_BTN + ' text-slate-400 hover:text-slate-600 hover:bg-slate-50'}>
+                              <Icon name="chevronUp" size={14} />
+                            </button>
+                          )}
+                          <button onClick={function () { removeAddExpenseRow(row, l.id) }} aria-label="Remove expense" title="Remove" className={DEL_BTN}>
+                            <Icon name="trash" size={14} />
+                          </button>
+                        </div>
+                      </div>
+                      <div className={LINE_GRID + ' gap-2.5 items-center sm:pr-10'}>
+                        <span className={TH}>Qty / Rate / Amount</span>
+                        <input type="number" value={l.qty} onChange={function (e) { changeAddExpenseQtyRate(row, l.id, { qty: Number(e.target.value) || 0 }) }} placeholder="0" aria-label="Quantity"
+                          className={NUM_IN} style={{ fontSize: '15px' }} />
+                        <span className="relative">
+                          <span aria-hidden="true" className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[13px] text-slate-400 pointer-events-none">₹</span>
+                          <input type="number" value={l.ratePaise === '' ? '' : l.ratePaise / 100} onChange={function (e) { changeAddExpenseQtyRate(row, l.id, { ratePaise: Math.round((Number(e.target.value) || 0) * 100) }) }} placeholder="0" aria-label="Rate"
+                            className={NUM_IN + ' pl-6'} style={{ fontSize: '15px' }} />
+                        </span>
+                        <span className="relative">
+                          <span aria-hidden="true" className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[13px] text-slate-400 pointer-events-none">₹</span>
+                          <input type="number" value={l.amountPaise === '' ? '' : l.amountPaise / 100} onChange={function (e) { changeAddExpenseAmount(row, l.id, Math.round((Number(e.target.value) || 0) * 100)) }} placeholder="0" aria-label="Amount"
+                            className={NUM_IN + ' pl-6 font-bold text-slate-900'} style={{ fontSize: '15px' }} />
+                        </span>
+                        <span></span>
+                      </div>
+                      <div className="sm:pr-10">
+                        <label className={LABEL}>Remarks (optional)</label>
+                        <input type="text" value={l.remarks} onChange={function (e) { changeAddExpenseField(row, l.id, { remarks: e.target.value }) }}
+                          className={CTRL} style={{ fontSize: '15px' }} />
+                      </div>
+                    </div>
+                  )
+                })}
+                <div className="px-4 py-2.5">
+                  <button onClick={function () { addAddExpenseRow(row) }}
+                    className={ADD_LINE + 'border-amber-300 bg-amber-50/30 text-amber-700 hover:bg-amber-50 hover:border-amber-400'}>
+                    <Icon name="plus" size={15} />
+                    {(row.addExpenseRows || []).length ? 'Add another expense' : 'Add an expense'}
+                  </button>
+                </div>
+                {(row.addExpenseRows || []).length > 0 && subtotalLine('Expense subtotal', rupees(rowAddExpenseSubtotal(row)))}
               </div>
             )}
 
