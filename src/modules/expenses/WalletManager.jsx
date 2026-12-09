@@ -1052,8 +1052,24 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
       // period but confirmed inside it (or vice versa) must filter the same
       // way it sorts, or the running balance jumps by that credit's amount
       // right at the period boundary with nothing on screen to explain it.
-      if (f) query = query.gte('received_at', f + 'T00:00:00+05:30')
-      if (t) query = query.lte('received_at', t + 'T23:59:59+05:30')
+      // BUT received_at is only ever set for collection/plate rows (set at
+      // insert) and pending credits (set later by confirm_wallet_receive) --
+      // an ordinary debit (issue_money/deduct_money, 00253; wallet_self_debit)
+      // never touches it, so it's NULL there. A plain .gte/.lte on received_at
+      // excludes every such row outright (Postgres never matches NULL against
+      // a range), which is exactly what the sort/display fallback
+      // (received_at || created_at) exists to avoid -- so the query needs the
+      // same fallback: match on received_at when it's set, else on created_at.
+      if (f || t) {
+        var fromIso = f ? f + 'T00:00:00+05:30' : null
+        var toIso = t ? t + 'T23:59:59+05:30' : null
+        var mainConds = []
+        var fallbackConds = ['received_at.is.null']
+        if (fromIso) { mainConds.push('received_at.gte.' + fromIso); fallbackConds.push('created_at.gte.' + fromIso) }
+        if (toIso) { mainConds.push('received_at.lte.' + toIso); fallbackConds.push('created_at.lte.' + toIso) }
+        var mainGroup = mainConds.length > 1 ? 'and(' + mainConds.join(',') + ')' : mainConds[0]
+        query = query.or(mainGroup + ',and(' + fallbackConds.join(',') + ')')
+      }
       // 'issued'/'deducted' aren't real reference_type values -- issue_money/
       // deduct_money (00253) always write reference_type NULL for an
       // admin-issued credit/debit, distinguished only by the `type` column.
