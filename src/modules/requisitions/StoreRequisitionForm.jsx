@@ -816,7 +816,11 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
   var REQ = <span className="text-red-500"> *</span>
   // Item / casual line tables: tight columns on a phone, roomier ones once
   // the rows column is wide.
-  var LINE_GRID = 'grid grid-cols-[minmax(0,1fr)_56px_68px_72px_30px] @3xl:grid-cols-[minmax(0,1fr)_110px_130px_120px_40px]'
+  // Phone: the name takes a full line of its own (LINE_NAME), and Qty /
+  // Rate / Total / delete share the line below, so long names never cut off.
+  var LINE_GRID = 'grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_32px] @3xl:grid-cols-[minmax(0,1fr)_110px_130px_120px_40px]'
+  var LINE_NAME = 'min-w-0 col-span-full @3xl:col-span-1'
+  var DESK_ONLY = 'hidden @3xl:block'
   // The open sections of a dept row read as one slip: a single box, each
   // section marked by a thin colour bar (violet stock, sky casuals, green
   // credits), every amount in one Total column so the eye runs straight down.
@@ -849,8 +853,8 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
   function subtotalLine(label, value, tone) {
     return (
       <div className={LINE_GRID + ' gap-2.5 items-baseline px-4 py-2.5 border-t border-dashed border-slate-200'}>
-        <span className="text-[12.5px] font-medium text-slate-500">{label}</span>
-        <span /><span />
+        <span className="col-span-2 @3xl:col-span-1 text-[12.5px] font-medium text-slate-500">{label}</span>
+        <span className={DESK_ONLY} /><span className={DESK_ONLY} />
         <span className={'text-right text-[14.5px] font-bold tabular-nums ' + (tone || 'text-slate-900')}>{value}</span>
         <span />
       </div>
@@ -938,7 +942,7 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
             <div key={row.id} onClick={function () { toggleRowExpanded(row.id) }}
               className="bg-white border border-gray-200 rounded-2xl px-4 py-3 flex items-center justify-between gap-3 cursor-pointer hover:border-indigo-300 transition-colors">
               <div className="min-w-0">
-                <p className="text-sm font-bold text-gray-900 truncate">
+                <p className="text-sm font-bold text-gray-900 wrap-break-word">
                   {deptName ? (deptName + (subDeptName ? ' · ' + subDeptName : '')) : ('Dept Row ' + (idx + 1))}
                 </p>
                 <div className="flex flex-wrap gap-1.5 mt-1">
@@ -965,7 +969,7 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
             <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-t-2xl bg-violet-50 border-b border-violet-100 cursor-pointer" onClick={function () { toggleRowExpanded(row.id) }}>
               <p className="min-w-0 flex items-center gap-2.5 text-[15px] font-bold text-slate-900">
                 <span className="shrink-0 w-8 h-8 rounded-lg bg-white border border-violet-100 text-violet-600 inline-flex items-center justify-center"><Icon name="list" size={16} /></span>
-                <span className="truncate">Dept Row {idx + 1}{deptName ? <span className="font-semibold text-slate-500">{' · ' + deptName}</span> : null}</span>
+                <span className="min-w-0 wrap-break-word">Dept Row {idx + 1}{deptName ? <span className="font-semibold text-slate-500">{' · ' + deptName}</span> : null}</span>
               </p>
               <div className="shrink-0 flex items-center gap-1.5">
                 <button onClick={function (e) { e.stopPropagation(); removeDeptRow(row.id) }} aria-label="Remove row"
@@ -1077,7 +1081,7 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
                 {row.inventoryRows.length > 0 && (
                   <>
                     <div className={LINE_GRID + ' gap-2.5 px-4 pt-2.5 pb-1.5 border-b border-slate-100'}>
-                      <span className={TH}>Item</span>
+                      <span className={TH + ' ' + DESK_ONLY}>Item</span>
                       <span className={TH + ' text-right'}>Qty</span>
                       <span className={TH + ' text-right'}>Rate</span>
                       <span className={TH + ' text-right'}>Total</span>
@@ -1086,8 +1090,8 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
                     {row.inventoryRows.map(function (l, i) {
                       return (
                         <div key={l.id} className={LINE_GRID + ' gap-2.5 items-center px-4 py-2 hover:bg-violet-50/30 ' + (i > 0 ? 'border-t border-slate-100' : '')}>
-                          <div className="min-w-0">
-                            <p className="font-semibold text-[13.5px] text-slate-900 truncate" title={l.name}>{l.name}</p>
+                          <div className={LINE_NAME}>
+                            <p className="font-semibold text-[13.5px] text-slate-900 wrap-break-word" title={l.name}>{l.name}</p>
                             <p className="text-[12px] text-slate-500">{l.unit}</p>
                           </div>
                           <input id={'inv-qty-' + row.id + '-' + l.id} type="number" value={l.qty} onChange={function (e) { changeInvQty(row, l.id, e) }} placeholder="0" aria-label="Quantity"
@@ -1138,9 +1142,9 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
                             ref={function (el) { if (el && rIdx === row.invHlIdx) el.scrollIntoView({ block: 'nearest' }) }}
                             onMouseEnter={function () { patchRow(row.id, { invHlIdx: rIdx }) }}
                             onClick={function () { addInventoryItem(row, r) }}
-                            className={'flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left text-[13.5px] border-b border-slate-100 last:border-0 ' +
+                            className={'flex w-full items-start justify-between gap-3 px-3.5 py-2.5 text-left text-[13.5px] border-b border-slate-100 last:border-0 ' +
                               (rIdx === row.invHlIdx ? 'bg-violet-50' : 'hover:bg-violet-50')}>
-                            <span className="min-w-0 truncate font-semibold text-slate-800">{r.name}</span>
+                            <span className="min-w-0 wrap-break-word font-semibold text-slate-800">{r.name}</span>
                             <span className="shrink-0 text-[12px] text-slate-500">{r.unit}</span>
                           </button>
                         )
@@ -1158,7 +1162,7 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
                 {row.casualRows.length > 0 && (
                   <>
                     <div className={LINE_GRID + ' gap-2.5 px-4 pt-2.5 pb-1.5 border-b border-slate-100'}>
-                      <span className={TH}>Role</span>
+                      <span className={TH + ' ' + DESK_ONLY}>Role</span>
                       <span className={TH + ' text-right'}>Qty</span>
                       <span className={TH + ' text-right'}>Rate</span>
                       <span className={TH + ' text-right'}>Total</span>
@@ -1168,11 +1172,13 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
                       var rate = casualRateFor(l.casualRosterId)
                       return (
                         <div key={l.id} className={LINE_GRID + ' gap-2.5 items-center px-4 py-2 hover:bg-sky-50/30 ' + (i > 0 ? 'border-t border-slate-100' : '')}>
-                          <SearchDropdown noVoice
-                            items={casualsFor(row.departmentId, row.subDepartmentId).map(function (c) { return { value: String(c.id), label: c.casual_type } })}
-                            value={l.casualRosterId}
-                            onChange={function (v) { changeCasualType(row, l.id, v) }}
-                            placeholder="Search role..." />
+                          <div className={LINE_NAME}>
+                            <SearchDropdown noVoice
+                              items={casualsFor(row.departmentId, row.subDepartmentId).map(function (c) { return { value: String(c.id), label: c.casual_type } })}
+                              value={l.casualRosterId}
+                              onChange={function (v) { changeCasualType(row, l.id, v) }}
+                              placeholder="Search role..." />
+                          </div>
                           <input type="number" value={l.qty} onChange={function (e) { changeCasualQty(row, l.id, e) }} aria-label="Quantity"
                             className={NUM_IN} style={{ fontSize: '15px' }} />
                           <p className="text-right text-[13px] font-medium text-slate-500 tabular-nums truncate">{rupees(rate)}</p>
@@ -1347,11 +1353,11 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
                       <span className={'shrink-0 w-[18px] h-[18px] rounded-full border-2 flex items-center justify-center ' + (isSel ? 'bg-indigo-600 border-indigo-600' : 'border-gray-300')}>
                         {isSel && <Icon name="check" size={11} className="text-white" />}
                       </span>
-                      <p className="min-w-0 flex-1 font-bold text-gray-900 text-sm truncate">{c.event}</p>
+                      <p className="min-w-0 flex-1 font-bold text-gray-900 text-sm wrap-break-word">{c.event}</p>
                       <p className="shrink-0 text-sm font-bold text-indigo-600 tabular-nums" title="Plates actually used so far (issued minus returned)">{c.actual}</p>
                     </div>
                     <div className="flex items-center justify-between gap-2 mt-0.5 pl-[26px]">
-                      <p className="text-[11px] text-gray-500 truncate">{c.venueDate}</p>
+                      <p className="min-w-0 text-[11px] text-gray-500 wrap-break-word">{c.venueDate}</p>
                       <p className="shrink-0 text-[11px] text-gray-400 tabular-nums" title={'Quota ' + c.booking + ' · Chargeable extras ' + c.extra + ' · Returned ' + c.balance}>{c.booking} · {c.extra} · {c.balance}</p>
                     </div>
                   </button>

@@ -161,6 +161,26 @@ async function fetchRequisitions(filters, range, includeDeptBadges) {
   return { rows: rows, count: count || 0, error: null }
 }
 
+// One line per department on a list card: a kitchen icon, the department
+// in bold, and its sections ("Chinese, Conti, ...") small beside it.
+function renderDeptGroups(groups) {
+  return (
+    <div className="space-y-1">
+      {groups.map(function (g) {
+        return (
+          <p key={g.base} className="flex items-start gap-2 text-[12.5px] leading-snug">
+            <Icon name="utensils" size={14} className="shrink-0 mt-px text-slate-400" />
+            <span className="min-w-0">
+              <span className="font-semibold text-slate-800">{g.base}</span>
+              {g.subs.length > 0 && <span className="ml-1.5 text-[11.5px] text-slate-500">{g.subs.join(', ')}</span>}
+            </span>
+          </p>
+        )
+      })}
+    </div>
+  )
+}
+
 function StoreRequisitions({ profile }) {
   var [view, setView] = useState('list')
   var [editId, setEditId] = useState(null)
@@ -479,43 +499,59 @@ function StoreRequisitions({ profile }) {
             var linkedText = linked ? r._linkedEvents.map(function (e) {
               return (e.event_name || e.client_name || 'Event #' + e.id) + (e.venue_name ? ' (' + e.venue_name + ')' : '')
             }).join(', ') : ''
+            // "Catering – Kitchen (Chinese)", "Catering – Kitchen (Conti)" ...
+            // read as one line: "Catering – Kitchen  Chinese · Conti".
+            var deptGroups = []
+            var deptGroupIdx = {}
+            ;(r._deptBadges || []).forEach(function (label) {
+              var m = /^(.*\S)\s*\(([^()]*)\)$/.exec(label)
+              var base = m ? m[1] : label
+              if (deptGroupIdx[base] == null) { deptGroupIdx[base] = deptGroups.length; deptGroups.push({ base: base, subs: [] }) }
+              if (m) deptGroups[deptGroupIdx[base]].subs.push(m[2])
+            })
             return (
               <div key={r.id} onClick={function () { openDetail(r.id) }}
                 className="group bg-white border border-slate-200 rounded-xl px-3.5 py-3 cursor-pointer transition-all duration-200 ease-out hover:border-violet-300 hover:shadow-[0_10px_24px_-12px_rgba(76,29,149,0.35)] motion-safe:hover:-translate-y-0.5 active:translate-y-0 active:shadow-sm">
-                <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] md:grid-cols-[auto_minmax(0,1fr)_180px_210px] items-center gap-x-4 gap-y-1">
-                  <div className="shrink-0 w-12 h-12 rounded-xl bg-violet-50 border border-violet-100 flex flex-col items-center justify-center leading-none transition-colors duration-200 group-hover:bg-violet-600 group-hover:border-violet-600" title={formatDate(r.date_from) + (isRange ? ' – ' + formatDate(r.date_to) : '')}>
-                    <span className="text-[18px] font-bold text-violet-800 tabular-nums transition-colors duration-200 group-hover:text-white">{hasDate ? d0.getDate() : '—'}</span>
+                <div className="grid grid-cols-[auto_minmax(0,1fr)] md:grid-cols-[auto_minmax(0,1fr)_180px_210px] items-start md:items-center gap-x-3 md:gap-x-4 gap-y-1">
+                  <div className="shrink-0 w-14 h-14 md:w-12 md:h-12 rounded-xl bg-violet-50 border border-violet-100 flex flex-col items-center justify-center leading-none transition-colors duration-200 group-hover:bg-violet-600 group-hover:border-violet-600" title={formatDate(r.date_from) + (isRange ? ' – ' + formatDate(r.date_to) : '')}>
+                    <span className="text-[22px] md:text-[18px] font-bold text-violet-800 tabular-nums transition-colors duration-200 group-hover:text-white">{hasDate ? d0.getDate() : '—'}</span>
                     <span className="mt-0.5 text-[11px] font-semibold text-violet-600 transition-colors duration-200 group-hover:text-violet-100">{hasDate ? d0.toLocaleString('en-IN', { month: 'short' }) : ''}</span>
                   </div>
 
                   <div className="min-w-0">
-                    <p className="flex items-center gap-1.5 min-w-0">
+                    <div className="flex items-start gap-2 min-w-0">
                       {linked
-                        ? <Icon name="link" size={13} className="shrink-0 text-emerald-600" />
-                        : <Icon name="link" size={13} className="shrink-0 text-slate-300" />}
-                      <span className={'truncate text-[13.5px] ' + (linked ? 'font-semibold text-slate-900' : 'font-medium text-slate-500')} title={linkedText}>
-                        {linked ? linkedText : 'Not linked to a function'}
-                      </span>
+                        ? <Icon name="link" size={14} className="shrink-0 mt-[5px] text-emerald-600" />
+                        : <Icon name="link" size={14} className="shrink-0 mt-[3px] text-slate-300" />}
+                      {linked ? (
+                        // every function on the card, one per line: its name as
+                        // a small tag, then the venue -- thin rules between lines
+                        <ul className="min-w-0 flex-1 divide-y divide-slate-100" title={linkedText}>
+                          {r._linkedEvents.map(function (e) {
+                            return (
+                              <li key={e.id} className="flex items-center gap-2 py-1 first:pt-0 last:pb-0 min-w-0">
+                                <span className="shrink-0 max-w-[55%] truncate text-[10.5px] font-bold uppercase tracking-wide text-slate-600 bg-slate-100 rounded-md px-1.5 py-0.5">{e.event_name || e.client_name || 'Event #' + e.id}</span>
+                                {e.venue_name && <span aria-hidden="true" className="shrink-0 text-slate-300">•</span>}
+                                {e.venue_name && <span className="min-w-0 wrap-break-word text-[13.5px] text-slate-800">{e.venue_name}</span>}
+                              </li>
+                            )
+                          })}
+                        </ul>
+                      ) : (
+                        <span className="min-w-0 flex-1 text-[13.5px] font-medium text-slate-500">Not linked to a function</span>
+                      )}
                       {r.requisition_no && (
                         <span className="shrink-0 text-[11px] font-semibold text-violet-700 bg-violet-50 rounded-md px-1.5 py-0.5">#{r.requisition_no}</span>
                       )}
-                    </p>
-                    {r._deptBadges && r._deptBadges.length > 0 && (
-                      <div className="flex items-center gap-1.5 flex-wrap mt-1.5">
-                        {r._deptBadges.map(function (label, bi) {
-                          return (
-                            <span key={bi} className="text-[11px] font-medium text-slate-600 bg-slate-100 rounded-md px-2 py-0.5">
-                              {label}
-                            </span>
-                          )
-                        })}
-                      </div>
-                    )}
-                    {/* phone: who logged it, under the rest (its own column on a wider screen) */}
-                    <p className="md:hidden mt-1 text-[11.5px] text-slate-500">
-                      {(r._createdByName || '—') + ', logged ' + formatDate(r.created_at)}{isRange ? ' · till ' + formatDate(r.date_to) : ''}
-                    </p>
+                    </div>
+                    {/* wide screen: departments under the functions */}
+                    {deptGroups.length > 0 && <div className="hidden md:block mt-2">{renderDeptGroups(deptGroups)}</div>}
                   </div>
+
+                  {/* phone: departments on their own full-width line */}
+                  {deptGroups.length > 0 && (
+                    <div className="md:hidden col-span-full mt-2 pt-2 border-t border-slate-100">{renderDeptGroups(deptGroups)}</div>
+                  )}
 
                   <div className="hidden md:block min-w-0">
                     <p className="text-[13px] font-semibold text-slate-800 truncate">{r._createdByName || '—'}</p>
@@ -523,8 +559,16 @@ function StoreRequisitions({ profile }) {
                     {isRange && <p className="text-[11.5px] text-slate-500">Till {formatDate(r.date_to)}</p>}
                   </div>
 
-                  <div className="flex flex-col items-end gap-1.5 md:flex-row md:items-center md:justify-end md:gap-3">
-                    <p className="text-[15px] font-bold text-slate-900 tabular-nums whitespace-nowrap transition-colors duration-200 group-hover:text-violet-700">{formatPoints(r.total_paise || 0)}</p>
+                  {/* phone: a footer line under the card -- who logged it on the left,
+                      points and actions on the right -- so the title and the
+                      department chips get the full width above it */}
+                  <div className="col-span-full md:col-span-1 flex items-center justify-between gap-3 mt-1.5 pt-2 border-t border-slate-100 md:mt-0 md:pt-0 md:border-0 md:justify-end">
+                    <div className="md:hidden min-w-0 flex-1 leading-tight">
+                      <p className="text-[13px] font-semibold text-slate-800 truncate">{r._createdByName || '—'}</p>
+                      <p className="mt-0.5 text-[11px] text-slate-400">Logged {formatDate(r.created_at)}{isRange ? ' · till ' + formatDate(r.date_to) : ''}</p>
+                    </div>
+                    <div className="shrink-0 flex items-center gap-1.5 md:gap-3">
+                    <p className="pl-3 border-l border-slate-200 md:pl-0 md:border-0 text-[15px] font-bold text-slate-900 tabular-nums whitespace-nowrap transition-colors duration-200 group-hover:text-violet-700">{formatPoints(r.total_paise || 0)}</p>
                     <div className="flex items-center gap-1">
                       <button onClick={function (ev) { ev.stopPropagation(); openForm(r.id) }} aria-label="Edit" title="Edit"
                         className="w-8 h-8 rounded-lg text-slate-400 flex items-center justify-center hover:bg-violet-50 hover:text-violet-700 transition-colors">
@@ -534,6 +578,7 @@ function StoreRequisitions({ profile }) {
                         className="w-8 h-8 rounded-lg text-slate-400 flex items-center justify-center hover:bg-red-50 hover:text-red-600 transition-colors">
                         <Icon name="trash" size={15} />
                       </button>
+                    </div>
                     </div>
                   </div>
                 </div>
