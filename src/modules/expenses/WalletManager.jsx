@@ -2770,9 +2770,19 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     // no UI to even take one, so it quietly bypassed a rule the app
     // otherwise always enforces for a wallet credit.
     if (!bulkImage) { alert('A cash photo is required for a bulk issue.'); return }
+    var amountRupees = Math.round(Number(bulkAmount) * 100)
+    // No hard cap (business call, QA audit MEDIUM #15) — just an extra
+    // confirmation above a large batch total, since this is still N
+    // independent issue_money calls with no single "undo the whole batch".
+    var BULK_CONFIRM_THRESHOLD_PAISE = 10000000 // ₹1,00,000
+    var batchTotalPaise = amountRupees * userIds.length
+    if (batchTotalPaise >= BULK_CONFIRM_THRESHOLD_PAISE) {
+      var confirmMsg = 'This will issue ' + formatPoints(amountRupees) + ' each to ' + userIds.length + ' users — '
+        + formatPoints(batchTotalPaise) + ' total. Continue?'
+      if (!(await appConfirm(confirmMsg))) return
+    }
     stopAllVoice()
     setBulkSaving(true)
-    var amountRupees = Math.round(Number(bulkAmount) * 100)
     var desc = bulkDesc.trim() || 'Bulk points issued by admin'
     var iF = await prepUpload(bulkImage, 100)
     var ext = iF.name.split('.').pop()
