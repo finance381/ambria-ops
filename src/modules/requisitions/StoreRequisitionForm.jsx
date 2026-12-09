@@ -29,6 +29,10 @@ function emptyDeptRow(id) {
     // direction items/casuals do; not the same thing as expenseRows just
     // below (a credit, opposite sign, no qty/rate).
     addExpenseRows: [],
+    // Which addExpenseRows line (by id) is shown expanded; every other line
+    // collapses to a one-line pill — same space-saving pattern the dept rows
+    // themselves use (see expandedRowId/toggleRowExpanded below).
+    expandedExpenseLineId: null,
     // One row's optional credit against an expense sub-type's own ledger —
     // see "Adjust Expense" below. expense_type_id/expense_sub_type_id/meta
     // use ExpenseTypeFields' own key names directly (it reads/writes value.*
@@ -399,7 +403,7 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
             reqNo: dr.req_no || '', reqImages: rowReqImages,
             showInventory: rowItems.length > 0, showCasual: rowCasuals.length > 0, showAddExpense: rowAddExpenseRows.length > 0, showExpense: rowExpenseRows.length > 0,
             invSearch: '', invResults: [], invSearching: false, invHlIdx: -1,
-            inventoryRows: rowItems, casualRows: rowCasuals, addExpenseRows: rowAddExpenseRows, expenseRows: rowExpenseRows,
+            inventoryRows: rowItems, casualRows: rowCasuals, addExpenseRows: rowAddExpenseRows, expandedExpenseLineId: null, expenseRows: rowExpenseRows,
           }
         })
         setDeptRows(built)
@@ -739,7 +743,9 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
     var lineId = nextLineId
     setNextLineId(function (n) { return n + 1 })
     var newLine = { id: lineId, expense_type_id: '', expense_sub_type_id: '', meta: {}, qty: 1, ratePaise: 0, amountPaise: 0, remarks: '' }
-    patchRow(row.id, { addExpenseRows: (row.addExpenseRows || []).concat([newLine]) })
+    // The new line is the one the user's about to fill in, so it opens; every
+    // previously-added line collapses to its pill to save space.
+    patchRow(row.id, { addExpenseRows: (row.addExpenseRows || []).concat([newLine]), expandedExpenseLineId: lineId })
   }
   function changeAddExpenseField(row, lineId, patch) {
     patchRow(row.id, {
@@ -776,6 +782,12 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
     return monthTotals.filter(function (m) {
       return m.expense_type_id === et && (m.expense_sub_type_id || null) === sub
     }).reduce(function (s, m) { return s + (m.amount_paise || 0) }, 0)
+  }
+  function expenseLineLabel(l) {
+    var et = expenseTypes.find(function (t) { return String(t.id) === String(l.expense_type_id) })
+    if (!et) return 'Untitled expense'
+    var sub = l.expense_sub_type_id ? expenseSubTypes.find(function (s) { return String(s.id) === String(l.expense_sub_type_id) }) : null
+    return et.name + (sub ? ' · ' + sub.name : '')
   }
 
   // The double entry: crediting an expense sub-type's own ledger (v_ledger)
@@ -1308,6 +1320,25 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
                 {sectionHead('amber', 'Expenses added', (row.addExpenseRows || []).length ? plural(row.addExpenseRows.length, 'expense', 'expenses') : '',
                   'Catering/Venue expense types only — adds to this requisition the same as items and casuals.')}
                 {(row.addExpenseRows || []).map(function (l) {
+                  var isLineOpen = row.expandedExpenseLineId === l.id
+                  // Every line but the one being actively edited collapses to
+                  // a one-line pill — the user asked for this to save space
+                  // once a row has more than one expense on it.
+                  if (!isLineOpen) {
+                    return (
+                      <div key={l.id} onClick={function () { patchRow(row.id, { expandedExpenseLineId: l.id }) }}
+                        className="mx-4 my-2 px-3 py-2 rounded-lg border border-amber-200 bg-amber-50/60 flex items-center justify-between gap-3 cursor-pointer hover:border-amber-300 transition-colors">
+                        <span className="min-w-0 text-[13px] font-semibold text-slate-800 truncate">{expenseLineLabel(l)}</span>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="text-[13px] font-bold text-slate-900">{rupees(l.amountPaise)}</span>
+                          <button onClick={function (e) { e.stopPropagation(); removeAddExpenseRow(row, l.id) }} aria-label="Remove expense" title="Remove" className={DEL_BTN}>
+                            <Icon name="trash" size={13} />
+                          </button>
+                          <Icon name="chevronDown" size={13} className="text-slate-400" />
+                        </div>
+                      </div>
+                    )
+                  }
                   var monthSoFar = monthTotalFor(l.expense_type_id, l.expense_sub_type_id)
                   return (
                     <div key={l.id} className="px-4 py-3 border-b border-slate-100 space-y-2.5">
@@ -1321,9 +1352,17 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
                             <p className="text-[12px] text-slate-500">This month so far: <span className="font-semibold text-slate-700">{rupees(monthSoFar)}</span></p>
                           )}
                         </div>
-                        <button onClick={function () { removeAddExpenseRow(row, l.id) }} aria-label="Remove expense" title="Remove" className={DEL_BTN + ' mt-1'}>
-                          <Icon name="trash" size={14} />
-                        </button>
+                        <div className="flex items-center gap-1 mt-1 shrink-0">
+                          {(row.addExpenseRows || []).length > 1 && (
+                            <button onClick={function () { patchRow(row.id, { expandedExpenseLineId: null }) }} aria-label="Collapse expense" title="Collapse"
+                              className={DEL_BTN + ' text-slate-400 hover:text-slate-600 hover:bg-slate-50'}>
+                              <Icon name="chevronUp" size={14} />
+                            </button>
+                          )}
+                          <button onClick={function () { removeAddExpenseRow(row, l.id) }} aria-label="Remove expense" title="Remove" className={DEL_BTN}>
+                            <Icon name="trash" size={14} />
+                          </button>
+                        </div>
                       </div>
                       <div className={LINE_GRID + ' gap-2.5 items-center sm:pr-10'}>
                         <span className={TH}>Qty / Rate / Amount</span>
