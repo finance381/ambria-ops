@@ -120,7 +120,7 @@ function netFunctionAddonCredit(pendingCashPaise, pendingBankPaise, functionAddo
 var CONTRACT_SELECT = 'id, lms_event_id, contract_no, contract_date, function_date, department, contract_type, ' +
   'venue_name, location, contact_person, contact_number, secondary_contact, event_name, client_name, session, ' +
   'catering, total_plates, complementary_plates, extra_plates_charge, balance_received, balance_bank, ' +
-  'balance_amount, status, synced_at, created_user_name, ppt_link, pdf_link, enquiry_mode, priority, address, ' +
+  'balance_amount, status, synced_at, created_user_name, created_by_lms_id, ppt_link, pdf_link, enquiry_mode, priority, address, ' +
   'is_tentative, pax, function_type, merged_into_id, tally_entered_by, tally_entered_at, ' +
   'menu_rate_paise, venue_rental_paise, decor_amount_paise, entertainment_amount_paise, tentative_created_at, ' +
   'venue_menu_paise, addons_json, total_amount_paise, net_amount_paise, tax_amount_paise, ' +
@@ -454,6 +454,7 @@ function ContractList({ profile, deepLinkContractId }) {
   var hasEventDeptFilter = !isAdmin && userEventDeptNames.length > 0
 
   var [enteredNames, setEnteredNames] = useState({})
+  var [salespersonNames, setSalespersonNames] = useState({})
   var [enteringId, setEnteringId] = useState(null)
   var [enteredFilter, setEnteredFilter] = useState('')
 
@@ -485,6 +486,7 @@ function ContractList({ profile, deepLinkContractId }) {
     var rows = res.data || []
     setContracts(rows)
     loadEnteredNames(rows)
+    loadSalespersonNames(rows)
     setLoading(false)
   }
 
@@ -500,6 +502,29 @@ function ContractList({ profile, deepLinkContractId }) {
       ;(res.data || []).forEach(function (p) { next[p.id] = p.name })
       setEnteredNames(function (prev) { return Object.assign({}, prev, next) })
     })
+  }
+
+  // Resolves the real salesperson through profiles.lms_user_id, same chain
+  // fn_analytics_contracts (00210) already uses -- created_user_name alone
+  // is the name frozen in at sync time, null whenever that LMS user id
+  // wasn't mapped to a profile yet (and never re-resolved afterwards), so a
+  // mapped profile name here can fill in contracts that badge would
+  // otherwise have shown nothing for.
+  function loadSalespersonNames(rows) {
+    var ids = []
+    rows.forEach(function (c) { if (c.created_by_lms_id && ids.indexOf(c.created_by_lms_id) === -1) ids.push(c.created_by_lms_id) })
+    if (ids.length === 0) return
+    supabase.rpc('fn_profile_names_by_lms_id', { p_lms_ids: ids }).then(function (res) {
+      var next = {}
+      ;(res.data || []).forEach(function (p) { next[p.lms_user_id] = p.name })
+      setSalespersonNames(function (prev) { return Object.assign({}, prev, next) })
+    })
+  }
+
+  function salespersonOf(c) {
+    if (c.created_by_lms_id && salespersonNames[c.created_by_lms_id]) return salespersonNames[c.created_by_lms_id]
+    if (c.created_user_name) return c.created_user_name
+    return c.created_by_lms_id ? 'LMS user #' + c.created_by_lms_id : null
   }
 
   async function toggleContractEntered(id) {
@@ -696,11 +721,21 @@ function ContractList({ profile, deepLinkContractId }) {
     : contracts
 
   var venueNames = [...new Set(contracts.map(function (c) { return c.venue_name }).filter(Boolean))]
-  var salesNames = [...new Set(contracts.map(function (c) { return c.created_user_name }).filter(Boolean))].sort()
+  var salesNames = [...new Set(contracts.map(function (c) { return salespersonOf(c) }).filter(Boolean))].sort()
   var sessionNames = [...new Set(contracts.map(function (c) { return c.session }).filter(Boolean))].sort()
 
   var searchLower = search.toLowerCase()
-  var filtered = visible.filter(function (c) {
+  // Row-level filter predicate -- applied per-row AFTER grouping/folding
+  // below, not here. Filtering rows before grouping used to mean a
+  // multi-function contract (e.g. a Wedding on the 9th + a Haldi on the 8th,
+  // same contract_no) lost whichever sibling function fell outside the
+  // active date/search/etc filters: plate/financial pooling already
+  // re-queries fresh regardless (see poolIdsFor), but the card's own `rows`
+  // -- and anything reading it, like the printed statement's own
+  // "FUNCTIONS (N)" table -- silently lost that sibling (confirmed live:
+  // filtering to one date of a two-function contract left only 1 function
+  // on the card and in the print, instead of both).
+  function rowMatchesFilters(c) {
     var matchSearch = !search ||
       (c.client_name || '').toLowerCase().indexOf(searchLower) !== -1 ||
       (c.event_name || '').toLowerCase().indexOf(searchLower) !== -1 ||
@@ -712,23 +747,27 @@ function ContractList({ profile, deepLinkContractId }) {
     var matchDept = !deptFilter || c.department === deptFilter
     var matchEntered = !enteredFilter || (enteredFilter === 'yes' ? !!c.tally_entered_by : !c.tally_entered_by)
     var matchVenueType = !venueTypeFilter || c.contract_type === (venueTypeFilter === 'outdoor' ? 'O' : 'I')
-    var matchSales = !salesFilter || c.created_user_name === salesFilter
+    var matchSales = !salesFilter || salespersonOf(c) === salesFilter
     var matchSession = !sessionFilter || c.session === sessionFilter
     var matchTentative = !tentativeFilter || (tentativeFilter === 'yes' ? !!c.is_tentative : !c.is_tentative)
     var cDate = (c.function_date || c.contract_date || '').slice(0, 10)
     var matchDate = (!dateFrom || !cDate || cDate >= dateFrom) && (!dateTo || !cDate || cDate <= dateTo)
     return matchSearch && matchVenue && matchDept && matchEntered && matchVenueType && matchSales && matchSession && matchTentative && matchDate
-  })
+  }
 
   // One group per contract (contract_no + department) rather than one row
   // per function — a multi-function contract (Lunch, Dinner, Sagan, all
   // under the same contract_no) used to show as N separate full-width
   // cards. A row with no contract_no yet (tentative, no LMS contract) is
   // its own singleton group, keyed by id so it never merges with anything.
+  // Built from every visible row (not a filtered subset) so a group always
+  // carries ALL of a contract's sibling functions no matter which filters
+  // are active -- filters decide whether the card shows at all (below,
+  // after add-on folding), never which of its own rows it keeps.
   function groupKeyOf(c) { return c.contract_no ? ((c.department || '') + '|' + c.contract_no) : ('single-' + c.id) }
   var groupsMap = {}
   var groupOrder = []
-  filtered.forEach(function (c) {
+  visible.forEach(function (c) {
     var k = groupKeyOf(c)
     if (!groupsMap[k]) { groupsMap[k] = []; groupOrder.push(k) }
     groupsMap[k].push(c)
@@ -826,6 +865,22 @@ function ContractList({ profile, deepLinkContractId }) {
     consumedKeys[g.key] = true
   })
   groups = groups.filter(function (g) { return !consumedKeys[g.key] })
+
+  // Filters narrow which CONTRACTS show, checked across every row folded
+  // into this card (its own sibling functions, any Decor/Entertainment
+  // add-ons, any linked Venue) -- a card shows if ANY of them matches, and
+  // once shown it still carries every one of its own sibling functions
+  // (see groupKeyOf above), not just whichever one happened to match.
+  function allRowsOf(g) {
+    var out = g.rows.slice()
+    if (g.addons) {
+      ;(g.addons.Decor || []).forEach(function (ag) { out = out.concat(ag.rows) })
+      ;(g.addons.Entertainment || []).forEach(function (ag) { out = out.concat(ag.rows) })
+    }
+    if (g.linkedVenue) out = out.concat(g.linkedVenue.rows)
+    return out
+  }
+  groups = groups.filter(function (g) { return allRowsOf(g).some(rowMatchesFilters) })
 
   var totalPages = Math.ceil(groups.length / perPage)
   var pagedGroups = groups.slice((page - 1) * perPage, page * perPage)
@@ -1314,9 +1369,9 @@ function ContractList({ profile, deepLinkContractId }) {
                     <div className="flex flex-wrap items-center gap-2">
                       {!multi && c.session && <span className="inline-flex items-center gap-1.5 font-semibold text-slate-600"><Icon name="clock" size={13} className="text-slate-500" />{c.session}</span>}
                       {multi && <span className="font-bold text-slate-600">{rows.length} functions</span>}
-                      {c.created_user_name && (
+                      {salespersonOf(c) && (
                         <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-indigo-50 border border-indigo-100 text-[11px] font-bold text-indigo-700">
-                          <Icon name="user" size={11} />{c.created_user_name}
+                          <Icon name="user" size={11} />{salespersonOf(c)}
                         </span>
                       )}
                     </div>
@@ -1325,9 +1380,9 @@ function ContractList({ profile, deepLinkContractId }) {
                 </div>
                 <div className="hidden xl:block min-w-0">
                   <span className="block font-mono text-[13px] font-bold text-slate-800">{c.contract_no ? '#' + c.contract_no : '—'}</span>
-                  {c.created_user_name && (
+                  {salespersonOf(c) && (
                     <span className="mt-1.5 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-indigo-50 border border-indigo-100 text-[10.5px] font-bold text-indigo-700 max-w-full">
-                      <Icon name="user" size={10} className="shrink-0" /><span className="truncate">{c.created_user_name}</span>
+                      <Icon name="user" size={10} className="shrink-0" /><span className="truncate">{salespersonOf(c)}</span>
                     </span>
                   )}
                 </div>
@@ -1569,11 +1624,40 @@ function ContractList({ profile, deepLinkContractId }) {
             return (a || 0) + (b || 0)
           })()
           var mergedTotalPlates = mergedSum('total_plates')
+          // Whole-contract plate quota for the print statement specifically --
+          // deliberately NOT mergedTotalPlates (which only ever covers the one
+          // function row the modal happened to be opened on, plus a linked
+          // Venue addon). The live per-function "Plates" panel is correctly
+          // per-function (mergedTotalPlates), but the printed statement's own
+          // "FUNCTIONS (N)" table already lists every sibling function's own
+          // Pax side by side -- its Total Plates stat tile has to be the sum
+          // of all of them, or it reads as just one function's count with no
+          // indication the other functions' plates were left out (confirmed
+          // live: a 2-function contract's print showed only the opened
+          // function's 200, not 200+80=280).
+          var groupTotalPlates = (function () {
+            var rowsForQuota = (selectedGroupRows && selectedGroupRows.length > 0) ? selectedGroupRows : [selected]
+            var sum = null
+            rowsForQuota.forEach(function (r) { if (r.total_plates != null) sum = (sum || 0) + Number(r.total_plates) })
+            if (linkedRow && linkedRow.total_plates != null) sum = (sum || 0) + Number(linkedRow.total_plates)
+            return sum
+          })()
           var mergedComplementary = mergedSum('complementary_plates')
           var mergedVenueRental = mergedSum('venue_rental_paise')
           var mergedVenueMenu = mergedSum('venue_menu_paise')
           var mergedDecorAmount = mergedSum('decor_amount_paise')
           var mergedEntAmount = mergedSum('entertainment_amount_paise')
+          // Other same-contract functions (e.g. a HALDI alongside the WEDDING
+          // being viewed) -- confirmed live: LMS's own total_amt_paise on a
+          // multi-function contract is the whole contract's total, not just
+          // this one function's slice, so addons_json's residual (totalAmtP
+          // minus just THIS row's own venue/decor/entertainment split) ends
+          // up equal to the sibling's entire package, mislabeled as a vague
+          // "Add-on" on whichever function happens to be open. Showing the
+          // sibling's own real package breakdown here (same shape as the
+          // Package card above) replaces that guesswork with its actual
+          // numbers -- see the addons_json gate below.
+          var siblingRows = (selectedGroupRows || []).filter(function (r) { return r.id !== selected.id })
 
           async function printStatement() {
             if (!liveBalance || printing) return
@@ -1637,7 +1721,17 @@ function ContractList({ profile, deepLinkContractId }) {
                 else epReturnedActive += returned
               })
               var plateReturnedTotal = epReturnedActive + epWasteActive
-              var plateActualUsed = epIssuedActive - plateReturnedTotal
+              var plateActualUsed = Math.max(0, epIssuedActive - plateReturnedTotal)
+              // "Extras" means plates actually used BEYOND the contracted
+              // quota -- same max(0, consumed - quota) formula plateInfo.js's
+              // computePlateSummary already gets right elsewhere. This was
+              // wrongly set to the raw issued count (epIssuedActive) instead,
+              // which double-counts: an event issued exactly at quota with
+              // some returned (e.g. 80 issued, 80 quota, 24 returned, 56
+              // actually used) showed Extras=80 -- the whole issued count --
+              // when nothing was actually over quota at all.
+              var plateQuotaForExtras = (selected.department === 'Venue' || selected.department === 'Catering') ? Number(groupTotalPlates || 0) : 0
+              var plateExtras = Math.max(0, plateActualUsed - plateQuotaForExtras)
 
               function addonPkgTax(dept) {
                 var list = (selectedAddons && selectedAddons[dept]) || []
@@ -1987,8 +2081,8 @@ function ContractList({ profile, deepLinkContractId }) {
                 venueType: venueTypeLabel(selected.contract_type),
                 location: selected.location || '—',
                 address: selected.address || '—',
-                totalPlates: (selected.department === 'Venue' || selected.department === 'Catering') ? mergedTotalPlates : null,
-                plateExtras: epIssuedActive,
+                totalPlates: (selected.department === 'Venue' || selected.department === 'Catering') ? groupTotalPlates : null,
+                plateExtras: plateExtras,
                 plateReturned: plateReturnedTotal,
                 plateActualUsed: plateActualUsed,
                 functions: functions,
@@ -2136,11 +2230,53 @@ function ContractList({ profile, deepLinkContractId }) {
               )
             })()}
 
+            {/* Each other function sharing this contract gets its own
+                Package card -- same fields, same shape, just scoped to that
+                one row instead of the merged/selected one above. */}
+            {siblingRows.length > 0 && (
+              <div className="grid gap-3 sm:grid-cols-2">
+                {siblingRows.map(function (r) {
+                  var rows = [
+                    ['Function date', r.function_date ? formatDate(r.function_date) : null],
+                    ['Total plates', r.total_plates],
+                    ['Menu rate', r.menu_rate_paise > 0 ? formatPaise(r.menu_rate_paise) : null],
+                    ['Venue rental', r.venue_rental_paise != null ? formatPaise(r.venue_rental_paise) : null],
+                    ['Venue + Menu', r.venue_menu_paise != null ? formatPaise(r.venue_menu_paise) : null],
+                    ['Decor amount', r.decor_amount_paise > 0 ? formatPaise(r.decor_amount_paise) : null],
+                    ['Entertainment amount', r.entertainment_amount_paise > 0 ? formatPaise(r.entertainment_amount_paise) : null],
+                  ].filter(function (row) { return row[1] != null && row[1] !== '' })
+                  if (rows.length === 0) return null
+                  return (
+                    <section key={'sib-' + r.id} className="rounded-2xl border border-slate-200 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)] overflow-hidden">
+                      <h4 className="flex items-center gap-2 px-4 py-2.5 bg-slate-50 border-b border-slate-100 text-[11px] font-extrabold uppercase tracking-[0.08em] text-slate-500">
+                        <span className="w-6 h-6 rounded-lg bg-indigo-100 text-indigo-600 inline-flex items-center justify-center"><Icon name="rupee" size={13} /></span>
+                        Package — {r.event_name || 'Other function'}
+                      </h4>
+                      <dl className="px-4 py-2 divide-y divide-slate-100">
+                        {rows.map(function (row) {
+                          return (
+                            <div key={row[0]} className="flex items-baseline justify-between gap-3 py-1.5">
+                              <dt className="text-[12.5px] font-semibold text-slate-500 shrink-0">{row[0]}</dt>
+                              <dd className="text-[13px] font-bold text-slate-900 text-right break-words min-w-0 tabular-nums">{row[1]}</dd>
+                            </div>
+                          )
+                        })}
+                      </dl>
+                    </section>
+                  )
+                })}
+              </div>
+            )}
+
             {/* LMS's own itemized Addons list on this Venue contract (e.g.
                 "L.L. ₹25,000") — distinct from Decor amount/Entertainment
                 amount above, which are each their own lumpsum split field,
-                not an itemized list. */}
-            {Array.isArray(selected.addons_json) && selected.addons_json.length > 0 && (
+                not an itemized list. Skipped once a sibling function's own
+                card (above) is showing instead -- on a multi-function
+                contract this residual is that sibling's package money, not a
+                real add-on, so showing both would put the same money on
+                screen twice under two different labels. */}
+            {siblingRows.length === 0 && Array.isArray(selected.addons_json) && selected.addons_json.length > 0 && (
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1.5">Add-ons</p>
                 <div className="space-y-1">

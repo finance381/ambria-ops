@@ -8,6 +8,7 @@ import PayVendorModal from './PayVendorModal'
 import PaymentProofThumbs from '../../components/ledger/PaymentProofThumbs'
 import SearchDropdown from '../../components/ui/SearchDropdown'
 import { useExpenseDetailModal } from '../../hooks/useExpenseDetailModal.jsx'
+import { venueLabel } from '../../components/ui/FunctionPickerGrid'
 import LedgerSourceMedia from '../../components/ledger/LedgerSourceMedia'
 import { filterVisibleVendors } from '../../lib/vendorGating'
 import { scrollToTopOf } from '../../lib/scrollToTop'
@@ -282,7 +283,7 @@ function Tile({ icon, tone, label, value, valueClass, wide, badge, active, onCli
   // across, and a left edge they all share is what makes that a row rather
   // than six separate things — centring gave each figure its own margin,
   // different on every tile because every number is a different length.
-  var box = 'h-full flex flex-col justify-center gap-1.5 sm:gap-2.5 border rounded-2xl px-3 py-2.5 sm:px-4 sm:py-4 text-left transition-colors duration-150 ' +
+  var box = 'h-full min-w-0 overflow-hidden flex flex-col justify-center gap-1.5 sm:gap-2.5 border rounded-2xl px-3 py-2.5 sm:px-4 sm:py-4 text-left transition-colors duration-150 ' +
     (wide ? 'col-span-2 ' : '') +
     'border-slate-200 ' +
     (active ? 'bg-indigo-50 ' : 'bg-white ') +
@@ -840,6 +841,7 @@ function VendorLedger({ profile, onNavigateToExpenses, inAdmin }) {
 
     setVendors(rows)
     setLoading(false)
+    return rows
   }
 
   // Ticketed, because "Show deleted" reloads the list and two quick presses
@@ -990,12 +992,28 @@ function VendorLedger({ profile, onNavigateToExpenses, inAdmin }) {
       })
     }
     // A function/event tagged on the source expense -- expenses.event_id
-    // actually points at an event_ledger row, not events directly (same
-    // resolution WalletManager's wallet statement already does).
+    // points at events.id (confirmed live: event_ledger has no event_name
+    // column at all -- that table is the per-event financial ledger, not
+    // the event master row; WalletManager's own copy of this query had the
+    // same wrong table name and was silently failing the same way).
     if (eventIdsWanted.length > 0) {
-      var { data: evData } = await supabase.from('event_ledger').select('id, event_name').in('id', eventIdsWanted)
+      var { data: evData } = await supabase.from('events')
+        .select('id, event_name, client_name, venue_name, location, session, function_date')
+        .in('id', eventIdsWanted)
       var evNameById = {}
-      ;(evData || []).forEach(function (ev) { evNameById[ev.id] = ev.event_name })
+      // event_name alone is just the function TYPE ("Wedding") -- not enough
+      // to tell which function. Same composed label ExpenseDetail.jsx already
+      // builds for the identical job (event_name — client · venue · date).
+      ;(evData || []).forEach(function (ev) {
+        var subline = [
+          venueLabel(ev.venue_name, refData.venues),
+          (ev.location && ev.location !== ev.venue_name) ? ev.location : null,
+          ev.session,
+        ].filter(Boolean).join(' · ')
+        evNameById[ev.id] = (ev.event_name ? ev.event_name + ' — ' : '') +
+          (ev.client_name || 'Unnamed') + (subline ? ' · ' + subline : '') +
+          (ev.function_date ? ' · ' + formatDate(ev.function_date) : '')
+      })
       Object.keys(breakdownByExpId).forEach(function (k) {
         var eid = breakdownByExpId[k].eventId
         if (eid && evNameById[eid]) breakdownByExpId[k].eventName = evNameById[eid]
@@ -1139,9 +1157,23 @@ function VendorLedger({ profile, onNavigateToExpenses, inAdmin }) {
     setShowPayModal(true)
   }
 
+  // selectedVendor is its own snapshot, taken once at openVendor() time --
+  // loadVendors()/loadEntries() refresh the list and the ledger rows but
+  // never touched it, so its balance fields (what the Pay modal defaults
+  // its amount from) stayed exactly as they were before this payment or
+  // reversal. Re-pulling the matching row out of the freshly-loaded list
+  // and merging it in is what made reopening Pay right after paying full
+  // dues still show the old pending amount.
+  function resyncSelectedVendor(freshRows) {
+    if (!selectedVendor) return
+    var fresh = (freshRows || []).find(function (r) { return r.vendor_id === selectedVendor.vendor_id })
+    if (fresh) setSelectedVendor(function (prev) { return prev ? Object.assign({}, prev, fresh) : prev })
+  }
+
   async function onPaymentSuccess() {
     setShowPayModal(false)
-    await loadVendors(true)
+    var freshRows = await loadVendors(true)
+    resyncSelectedVendor(freshRows)
     if (selectedVendor) await loadEntries(selectedVendor, showDeleted)
   }
 
@@ -1162,6 +1194,8 @@ function VendorLedger({ profile, onNavigateToExpenses, inAdmin }) {
     if (error) { alert('Reversal failed: ' + error.message); return }
     setReverseTarget(null)
     try { logActivity('LEDGER_REVERSE', 'entry #' + entryId) } catch (_) {}
+    var freshRows = await loadVendors(true)
+    resyncSelectedVendor(freshRows)
     if (selectedVendor) await loadEntries(selectedVendor, showDeleted)
   }
 
@@ -1775,9 +1809,11 @@ function VendorLedger({ profile, onNavigateToExpenses, inAdmin }) {
             lines.push({ kind: 'foot', text: 'GST', amount: fmtN(e._breakdown.tax_paise) })
           }
         }
-        // The function/event this bill is tagged against, if any.
+        // The function/event this bill is tagged against, if any -- a
+        // colored pill (kind 'tag'), not one more grey chip line, so it's
+        // spotted at a glance rather than read like every other fact here.
         if (e._breakdown && e._breakdown.eventName) {
-          lines.push({ kind: 'chip', text: 'Event: ' + e._breakdown.eventName })
+          lines.push({ kind: 'tag', text: e._breakdown.eventName })
         }
         return lines
       }
@@ -1867,7 +1903,13 @@ function VendorLedger({ profile, onNavigateToExpenses, inAdmin }) {
           3: { cellWidth: 24, halign: 'right', textColor: [16, 128, 60] },
           4: { cellWidth: 26, halign: 'right', fontStyle: 'bold' },
         },
-        margin: { left: 10, right: 10 },
+        // bottom margin, not just left/right -- without it autoTable packs
+        // body rows right up to the physical page edge, so the hand-drawn
+        // extra lines in a tall Particulars cell (allocations, the tagged
+        // event) can end up drawn right where didDrawPage's own fixed-
+        // position footer lands on that same page. This reserves real
+        // clearance so a page breaks before content gets that close.
+        margin: { left: 10, right: 10, bottom: 18 },
         didParseCell: statementHooks.didParseCell,
         willDrawCell: statementHooks.willDrawCell,
         didDrawCell: statementHooks.didDrawCell,
@@ -1993,7 +2035,7 @@ function VendorLedger({ profile, onNavigateToExpenses, inAdmin }) {
           do not need. They were a paragraph under the name — a 3xl figure, then
           two facts in one grey line, then a red strip — which is a lot of
           different shapes for six numbers. */}
-      <div className="grid grid-cols-2 lg:grid-cols-7 gap-3">
+      <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-7 gap-3">
         {/* White, like the five beside it. The amber face and the amber
             figure made this tile a warning, and an outstanding balance is
             the ordinary state of a vendor ledger — the thing that is
@@ -2458,9 +2500,26 @@ function VendorLedger({ profile, onNavigateToExpenses, inAdmin }) {
 
                         {b.allocations && b.allocations.length > 0 && (
                           <div className="lg:col-span-2 bg-slate-50 border border-slate-200/70 rounded-xl p-4">
-                            <p className="flex items-center gap-2 mb-3 text-[11.5px] font-bold uppercase tracking-[0.06em] text-slate-500">
-                              <Icon name="split" size={14} className="text-slate-400" />
-                              Allocation{b.allocations.length > 1 ? 's' : ''}
+                            <p className="flex items-center justify-between gap-2 mb-3 flex-wrap">
+                              <span className="shrink-0 flex items-center gap-2 text-[11.5px] font-bold uppercase tracking-[0.06em] text-slate-500">
+                                <Icon name="split" size={14} className="text-slate-400" />
+                                Allocation{b.allocations.length > 1 ? 's' : ''}
+                              </span>
+                              {/* The function this bill is tagged against -- same
+                                  expense_id, same expenses.event_id the PDF statement
+                                  already prints as "Event: ..." (particularsLinesFor
+                                  above), just missing from this on-screen panel. The
+                                  composed label (client/venue/date, not just the bare
+                                  "Wedding" category) can run long, so this truncates
+                                  with the full text on hover rather than overflowing
+                                  past the panel like the stat-tile bug just fixed. */}
+                              {b.eventName && (
+                                <span title={b.eventName}
+                                  className="min-w-0 max-w-full inline-flex items-center gap-1.5 px-2.5 h-6 rounded-md bg-indigo-50 text-[10.5px] font-bold text-indigo-700">
+                                  <Icon name="tag" size={12} className="shrink-0" />
+                                  <span className="truncate">{b.eventName}</span>
+                                </span>
+                              )}
                             </p>
                             <div className="space-y-2">
                               {b.allocations.map(function (a, ai) {

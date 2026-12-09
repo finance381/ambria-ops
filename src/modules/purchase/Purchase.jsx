@@ -517,79 +517,14 @@ function Purchase({ profile, mode }) {
     if (!item || item.status !== 'pending_return') return
     if (!(await appConfirm('Confirm this item has been returned? Wallet will be credited ' + formatPaise(item.actual_cost_paise) + '.'))) return
     setSaving(true)
-    // Update item status -- only from pending_return, so this flips once: a
-    // second run (double tap on Confirm, another tab) updates no row and stops
-    // here, before the wallet credit and the reversal expense below.
-    var { data: statusRows, error } = await supabase.from('purchase_order_items').update({ status: 'returned' }).eq('id', poItemId).eq('status', 'pending_return').select('id')
-    if (error) { alert('Failed: ' + error.message); setSaving(false); return }
-    if (!statusRows || statusRows.length === 0) { alert('Return not confirmed — it is already confirmed, or you are not permitted to confirm it.'); setSaving(false); return }
-    // Credit purchaser wallet
+    // Status flip + wallet credit + reversal expense/allocations + requisition
+    // unlink all happen inside record_po_return as one transaction now -- any
+    // failure anywhere rolls back the whole thing (including the status flip),
+    // so a failed return is always safe to just retry, and the permission
+    // check lives server-side instead of only gating the button.
+    var { error } = await supabase.rpc('record_po_return', { p_po_item_id: poItemId })
+    if (error) { alert('Return not confirmed: ' + error.message); setSaving(false); return }
     var returnWarnings = []
-    if (item.actual_cost_paise > 0 && item.purchased_by) {
-      var { error: wErr } = await supabase.rpc('wallet_admin_credit', {
-        p_user_id: item.purchased_by,
-        p_amount_paise: item.actual_cost_paise,
-        p_description: 'PO Return: ' + titleCase(item.item_name),
-        p_ref_type: 'po_return',
-        p_ref_id: String(poItemId),
-      })
-      if (wErr) returnWarnings.push('Wallet credit failed: ' + wErr.message + ' — balance may be out of sync.')
-    }
-
-    // ─── Reversal expense (negative amount + deduction_type='return') ───
-    if (item.expense_id) {
-      try {
-        var { data: origExp } = await supabase.from('expenses')
-          .select('id, expense_type_id, expense_sub_type_id, category_id, batch_id, receipt_path')
-          .eq('id', item.expense_id)
-          .single()
-        if (origExp) {
-          // department_id, not sub_department_id -- expense_allocations has no such
-          // column. That select used to fail silently (its error was never checked),
-          // which read as "no allocations" and left the reversal expense with none at
-          // all, breaking ledger traceability for every return.
-          var { data: origAllocs, error: origAllocsErr } = await supabase.from('expense_allocations')
-            .select('department, department_id, venue_id, amount_paise')
-            .eq('expense_id', origExp.id)
-          if (origAllocsErr) returnWarnings.push('Could not read original allocations: ' + origAllocsErr.message + ' — reversal expense has none.')
-
-          var { data: revExp, error: revErr } = await supabase.from('expenses').insert({
-            user_id: item.purchased_by,
-            expense_type_id: origExp.expense_type_id,
-            expense_sub_type_id: origExp.expense_sub_type_id,
-            category_id: origExp.category_id,
-            amount_paise: -item.actual_cost_paise,
-            deduction_type: 'return',
-            description: 'PO Return: ' + titleCase(item.item_name) + ' | reversal of expense #' + origExp.id,
-            expense_date: new Date().toISOString().split('T')[0],
-            status: 'recorded',
-            receipt_path: origExp.receipt_path,
-            batch_id: origExp.batch_id,
-          }).select('id').single()
-
-          if (revErr) {
-            returnWarnings.push('Reversal expense insert failed: ' + revErr.message)
-          } else if (revExp && (origAllocs || []).length > 0) {
-            var revAllocs = origAllocs.map(function (a) {
-              return {
-                expense_id: revExp.id,
-                department: a.department,
-                department_id: a.department_id,
-                venue_id: a.venue_id,
-                amount_paise: -a.amount_paise,
-              }
-            })
-            var { error: revAllocErr } = await supabase.from('expense_allocations').insert(revAllocs)
-            if (revAllocErr) returnWarnings.push('Reversal allocations failed: ' + revAllocErr.message)
-          }
-        }
-      } catch (err) {
-        returnWarnings.push('Return reversal error: ' + (err.message || err))
-      }
-    }
-
-    // Unlink requisition item so it can be re-ordered if needed
-    await supabase.from('requisition_items').update({ po_item_id: null }).match({ po_item_id: poItemId })
     // Update local state
     var updatedItems = activePoItems.map(function (it) {
       if (it.id === poItemId) return Object.assign({}, it, { status: 'returned' })

@@ -48,6 +48,7 @@ function StoreRequisitionDetail({ id, onBack }) {
         .select('id, section, remarks, sort_order, departments(name), sub_departments(name), ' +
           'store_requisition_items(id, item_name, item_source, unit, qty, rate_paise, amount_paise), ' +
           'store_requisition_casuals(id, casual_type, qty, rate_paise, amount_paise), ' +
+          'store_requisition_expense_lines(id, qty, rate_paise, amount_paise, remarks, expense_types(name), expense_sub_types(name)), ' +
           'store_requisition_expense_adjustments(id, amount_paise, remarks, expense_types(name), expense_sub_types(name))')
         .eq('store_requisition_id', id)
         .order('sort_order'),
@@ -87,14 +88,16 @@ function StoreRequisitionDetail({ id, onBack }) {
     var casuals = dr.store_requisition_casuals || []
     var itemsTotal = items.reduce(function (s, it) { return s + (it.amount_paise || 0) }, 0)
     var casualsTotal = casuals.reduce(function (s, c) { return s + (c.amount_paise || 0) }, 0)
+    var expenses = dr.store_requisition_expense_lines || []
+    var expensesTotal = expenses.reduce(function (s, l) { return s + (l.amount_paise || 0) }, 0)
     var credits = dr.store_requisition_expense_adjustments || []
     var creditsTotal = credits.reduce(function (s, a) { return s + (a.amount_paise || 0) }, 0)
     // a credit comes off the department's amount, as it does off the requisition total
     return Object.assign({}, dr, {
       label: deptRowLabel(dr),
-      items: items, casuals: casuals, credits: credits,
-      itemsTotal: itemsTotal, casualsTotal: casualsTotal, creditsTotal: creditsTotal,
-      rowTotal: itemsTotal + casualsTotal - creditsTotal,
+      items: items, casuals: casuals, expenses: expenses, credits: credits,
+      itemsTotal: itemsTotal, casualsTotal: casualsTotal, expensesTotal: expensesTotal, creditsTotal: creditsTotal,
+      rowTotal: itemsTotal + casualsTotal + expensesTotal - creditsTotal,
     })
   })
 
@@ -106,6 +109,7 @@ function StoreRequisitionDetail({ id, onBack }) {
   var TH = 'px-4 py-2.5 text-[12px] font-medium text-slate-500 whitespace-nowrap'
   var itemCount = enriched.reduce(function (s, d) { return s + d.items.length }, 0)
   var casualCount = enriched.reduce(function (s, d) { return s + d.casuals.length }, 0)
+  var expenseCount = enriched.reduce(function (s, d) { return s + d.expenses.length }, 0)
   var creditCount = enriched.reduce(function (s, d) { return s + d.credits.length }, 0)
 
   return (
@@ -178,7 +182,7 @@ function StoreRequisitionDetail({ id, onBack }) {
         <div className="rounded-2xl bg-gradient-to-br from-[#2A2550] to-[#3A3170] px-5 py-4 text-white flex flex-col justify-center shadow-[0_12px_30px_-14px_rgba(42,37,80,0.6)]">
           <p className="text-[12.5px] font-medium text-white/70">Total</p>
           <p className="text-[26px] font-bold tabular-nums leading-tight">{formatPoints(header.total_paise || 0)}</p>
-          <p className="mt-1 text-[12px] text-white/60">{enriched.length} dept{enriched.length === 1 ? '' : 's'}, {itemCount} item{itemCount === 1 ? '' : 's'}, {casualCount} casual{casualCount === 1 ? '' : 's'}</p>
+          <p className="mt-1 text-[12px] text-white/60">{enriched.length} dept{enriched.length === 1 ? '' : 's'}, {itemCount} item{itemCount === 1 ? '' : 's'}, {casualCount} casual{casualCount === 1 ? '' : 's'}, {expenseCount} expense{expenseCount === 1 ? '' : 's'}</p>
         </div>
       </div>
 
@@ -202,6 +206,7 @@ function StoreRequisitionDetail({ id, onBack }) {
                     <th className={TH + ' text-right'}>Per booked plate</th>
                     <th className={TH + ' text-right'}>Items</th>
                     <th className={TH + ' text-right'}>Casuals</th>
+                    <th className={TH + ' text-right'}>Expenses</th>
                     <th className={TH + ' text-right'}>Credits</th>
                   </tr>
                 </thead>
@@ -221,6 +226,7 @@ function StoreRequisitionDetail({ id, onBack }) {
                         <td className="px-4 py-3 text-right text-[13px] text-slate-600 tabular-nums">{plateSummary ? rateOrDash(dr.rowTotal, plateSummary.booking) : '—'}</td>
                         <td className="px-4 py-3 text-right text-[13px] font-semibold text-slate-700 tabular-nums">{dr.items.length}</td>
                         <td className="px-4 py-3 text-right text-[13px] font-semibold text-slate-700 tabular-nums">{dr.casuals.length}</td>
+                        <td className="px-4 py-3 text-right text-[13px] font-semibold text-slate-700 tabular-nums">{dr.expenses.length}</td>
                         <td className={'px-4 py-3 text-right text-[13px] font-semibold tabular-nums ' + (dr.credits.length ? 'text-emerald-700' : 'text-slate-700')}>{dr.credits.length}</td>
                       </tr>
                     )
@@ -234,6 +240,7 @@ function StoreRequisitionDetail({ id, onBack }) {
                     <td className="px-4 py-3 text-right text-[13px] font-bold text-slate-700 tabular-nums">{plateSummary ? rateOrDash(header.total_paise || 0, plateSummary.booking) : '—'}</td>
                     <td className="px-4 py-3 text-right text-[13px] font-bold text-slate-700 tabular-nums">{itemCount}</td>
                     <td className="px-4 py-3 text-right text-[13px] font-bold text-slate-700 tabular-nums">{casualCount}</td>
+                    <td className="px-4 py-3 text-right text-[13px] font-bold text-slate-700 tabular-nums">{expenseCount}</td>
                     <td className="px-4 py-3 text-right text-[13px] font-bold text-slate-700 tabular-nums">{creditCount}</td>
                   </tr>
                 </tfoot>
@@ -293,6 +300,50 @@ function StoreRequisitionDetail({ id, onBack }) {
                       <tr className="border-t border-dashed border-slate-300">
                         <td colSpan={4} className="px-4 py-2.5 text-[12.5px] font-medium text-slate-500">Inventory subtotal</td>
                         <td className="px-4 py-2.5 text-right text-[14px] font-bold text-slate-900 tabular-nums">{formatPointsPlain(selected.itemsTotal)}</td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                )}
+              </div>
+
+              <div className="overflow-x-auto border-t border-slate-200">
+                  <p className="relative mx-4 mt-3.5 mb-1.5 pl-2.5 text-[13.5px] font-bold text-slate-900">
+                    <span aria-hidden="true" className="absolute left-0 top-0.5 bottom-0.5 w-[3px] rounded-full bg-amber-500" />
+                    Expenses added {selected.expenses.length > 0 && <span className="font-medium text-slate-500">{selected.expenses.length}</span>}
+                  </p>
+                {selected.expenses.length === 0 ? (
+                  <p className="px-4 pb-3 text-[12.5px] text-slate-500">No expenses added on this department.</p>
+                ) : (
+                  <table className="w-full border-collapse">
+                    <thead>
+                      <tr className="border-y border-slate-100">
+                        <th className="px-4 py-2 text-[12px] font-medium text-slate-500 whitespace-nowrap text-left">Expense</th>
+                        <th className="px-4 py-2 text-[12px] font-medium text-slate-500 whitespace-nowrap text-left">Remarks</th>
+                        <th className="px-4 py-2 text-[12px] font-medium text-slate-500 whitespace-nowrap text-right w-28">Qty</th>
+                        <th className="px-4 py-2 text-[12px] font-medium text-slate-500 whitespace-nowrap text-right w-28">Rate</th>
+                        <th className="px-4 py-2 text-[12px] font-medium text-slate-500 whitespace-nowrap text-right w-32">Amount</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {selected.expenses.map(function (l) {
+                        return (
+                          <tr key={l.id} className="border-b border-slate-100 last:border-0">
+                            <td className="px-4 py-2.5">
+                              <p className="text-[13.5px] font-semibold text-slate-900">{(l.expense_types && l.expense_types.name) || 'Expense'}</p>
+                              {l.expense_sub_types && l.expense_sub_types.name && <p className="text-[12px] text-slate-500">{l.expense_sub_types.name}</p>}
+                            </td>
+                            <td className="px-4 py-2.5 text-[12.5px] text-slate-600">{l.remarks || '—'}</td>
+                            <td className="px-4 py-2.5 text-right text-[13px] text-slate-700 tabular-nums">{l.qty}</td>
+                            <td className="px-4 py-2.5 text-right text-[13px] text-slate-600 tabular-nums">{formatPointsPlain(l.rate_paise)}</td>
+                            <td className="px-4 py-2.5 text-right text-[14px] font-bold text-slate-900 tabular-nums">{formatPointsPlain(l.amount_paise)}</td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                    <tfoot>
+                      <tr className="border-t border-dashed border-slate-300">
+                        <td colSpan={4} className="px-4 py-2.5 text-[12.5px] font-medium text-slate-500">Expense subtotal</td>
+                        <td className="px-4 py-2.5 text-right text-[14px] font-bold text-slate-900 tabular-nums">{formatPointsPlain(selected.expensesTotal)}</td>
                       </tr>
                     </tfoot>
                   </table>

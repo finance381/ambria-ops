@@ -35,6 +35,9 @@ function SalaryPayouts(props) {
   var [saving, setSaving] = useState(false)
   var [error, setError] = useState('')
   var [saved, setSaved] = useState(null)
+  var [cancelingBatchId, setCancelingBatchId] = useState(null)
+  var [cancelReason, setCancelReason] = useState('')
+  var [cancelSaving, setCancelSaving] = useState(false)
 
   useEffect(function () {
     if (!canView) return
@@ -53,10 +56,56 @@ function SalaryPayouts(props) {
 
   async function loadRecent() {
     var res = await supabase.from('salary_payout_entries')
-      .select('id, payout_date, cash_paise, bank_paise, created_at, employees(full_name, employee_code)')
+      .select('id, batch_id, payout_date, cash_paise, bank_paise, created_at, employees(full_name, employee_code), ' +
+        'salary_payout_batches(id, cancelled_at, cancelled_by, cancel_reason, created_by)')
       .order('created_at', { ascending: false })
       .limit(100)
     setRecent(res.data || [])
+  }
+
+  // Entries only ever come in batches (one "Save Payout" click = one batch
+  // row covering every employee on it) -- grouping here is what lets a
+  // cancelled batch show as cancelled instead of still reading as paid, and
+  // lets one "Cancel" action cover the whole batch instead of per-entry.
+  var batches = useMemo(function () {
+    var byId = {}
+    var order = []
+    recent.forEach(function (r) {
+      var b = r.salary_payout_batches
+      var bid = r.batch_id
+      if (!byId[bid]) {
+        byId[bid] = {
+          batchId: bid,
+          payoutDate: r.payout_date,
+          createdAt: r.created_at,
+          cancelledAt: b && b.cancelled_at,
+          cancelReason: b && b.cancel_reason,
+          createdBy: b && b.created_by,
+          entries: [],
+          totalCash: 0,
+          totalBank: 0,
+        }
+        order.push(bid)
+      }
+      byId[bid].entries.push(r)
+      byId[bid].totalCash += r.cash_paise || 0
+      byId[bid].totalBank += r.bank_paise || 0
+    })
+    return order.map(function (bid) { return byId[bid] })
+  }, [recent])
+
+  async function cancelBatch(batchId) {
+    var reason = cancelReason.trim()
+    if (!reason) { alert('A reason is required'); return }
+    setCancelSaving(true)
+    var res = await supabase.rpc('fn_cancel_salary_payout_batch', { p_batch_id: batchId, p_reason: reason })
+    setCancelSaving(false)
+    if (res.error) { alert('Could not cancel: ' + res.error.message); return }
+    try { logActivity('SALARY_PAYOUT_CANCEL', 'Batch #' + batchId + ' — ' + reason) } catch (_) {}
+    setCancelingBatchId(null)
+    setCancelReason('')
+    loadWallet()
+    loadRecent()
   }
 
   var employeeItems = useMemo(function () {
@@ -252,19 +301,66 @@ function SalaryPayouts(props) {
           {recent.length === 0 ? (
             <p className="text-gray-400 text-sm text-center py-10">No payouts recorded yet. Click "Add Payout" to log the first one.</p>
           ) : (
-            <div className="max-h-[70vh] overflow-y-auto divide-y divide-gray-100">
-              {recent.map(function (r) {
-                var emp = r.employees || {}
+            <div className="max-h-[70vh] overflow-y-auto divide-y divide-gray-200">
+              {batches.map(function (b) {
+                var cancelled = !!b.cancelledAt
+                var isOwn = b.createdBy === (profile && profile.id)
                 return (
-                  <div key={r.id} className="px-4 py-2.5 flex items-center gap-3 text-sm">
-                    <span className="flex-1 min-w-0 truncate text-gray-800 font-semibold">{emp.full_name || '—'}</span>
-                    <span className="text-xs text-gray-500 flex-shrink-0">{formatDate(r.payout_date)}</span>
-                    <span className="w-24 text-right flex-shrink-0 font-semibold tabular-nums text-amber-800">
-                      {r.cash_paise > 0 ? formatPoints(r.cash_paise) : '—'}
-                    </span>
-                    <span className="w-24 text-right flex-shrink-0 font-semibold tabular-nums text-blue-800">
-                      {r.bank_paise > 0 ? formatPoints(r.bank_paise) : '—'}
-                    </span>
+                  <div key={b.batchId} className={cancelled ? 'bg-gray-50' : ''}>
+                    <div className="px-4 pt-2.5 pb-1.5 flex items-center gap-2">
+                      <span className="text-[11px] font-bold text-gray-400 flex-shrink-0">{formatDate(b.payoutDate)}</span>
+                      {cancelled ? (
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-red-600 bg-red-50 border border-red-200 rounded-full px-2 py-0.5">Cancelled</span>
+                      ) : (
+                        <span className="flex-1" />
+                      )}
+                      {!cancelled && canView && cancelingBatchId !== b.batchId && (
+                        isOwn ? (
+                          <span className="text-[11px] text-gray-400" title="Ask another admin/finance user to cancel a batch you created yourself">Cannot cancel own batch</span>
+                        ) : (
+                          <button onClick={function () { setCancelingBatchId(b.batchId); setCancelReason('') }}
+                            className="text-[11px] font-bold text-red-600 hover:underline flex-shrink-0">
+                            Cancel batch
+                          </button>
+                        )
+                      )}
+                    </div>
+                    {b.entries.map(function (r) {
+                      var emp = r.employees || {}
+                      return (
+                        <div key={r.id} className={'px-4 py-1.5 flex items-center gap-3 text-sm' + (cancelled ? ' opacity-60' : '')}>
+                          <span className={'flex-1 min-w-0 truncate font-semibold ' + (cancelled ? 'text-gray-500 line-through' : 'text-gray-800')}>{emp.full_name || '—'}</span>
+                          <span className="w-24 text-right flex-shrink-0 font-semibold tabular-nums text-amber-800">
+                            {r.cash_paise > 0 ? formatPoints(r.cash_paise) : '—'}
+                          </span>
+                          <span className="w-24 text-right flex-shrink-0 font-semibold tabular-nums text-blue-800">
+                            {r.bank_paise > 0 ? formatPoints(r.bank_paise) : '—'}
+                          </span>
+                        </div>
+                      )
+                    })}
+                    {cancelled && b.cancelReason && (
+                      <p className="px-4 pb-2 text-[11px] text-red-600">Reason: {b.cancelReason}</p>
+                    )}
+                    {cancelingBatchId === b.batchId && (
+                      <div className="mx-4 mb-2.5 p-2.5 bg-red-50 border border-red-200 rounded-lg space-y-2">
+                        <input type="text" value={cancelReason} autoFocus
+                          onChange={function (e) { setCancelReason(e.target.value) }}
+                          placeholder="Reason for cancelling this batch..."
+                          className="w-full px-2.5 py-1.5 border border-red-200 rounded-md text-sm"
+                          style={{ fontSize: '16px' }} />
+                        <div className="flex items-center gap-2">
+                          <button onClick={function () { cancelBatch(b.batchId) }} disabled={cancelSaving}
+                            className="px-3 py-1.5 text-xs font-bold text-white bg-red-600 rounded-lg hover:bg-red-700 disabled:opacity-50">
+                            {cancelSaving ? 'Cancelling...' : 'Confirm cancel, credit back ' + formatPoints(b.totalCash)}
+                          </button>
+                          <button onClick={function () { setCancelingBatchId(null); setCancelReason('') }} disabled={cancelSaving}
+                            className="px-3 py-1.5 text-xs font-bold text-gray-500 hover:bg-gray-100 rounded-lg">
+                            Dismiss
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )
               })}

@@ -1105,7 +1105,10 @@ function Ledgers({ profile, onNavigateToExpenses, inAdmin }) {
         0: { cellWidth: 26, fontSize: 6.3 }, 1: { cellWidth: 22 }, 2: { cellWidth: 18 }, 3: { cellWidth: 'auto' },
         4: { cellWidth: 18, halign: 'right' }, 5: { cellWidth: 18, halign: 'right' }, 6: { cellWidth: 20, halign: 'right' },
       },
-      margin: { left: 10, right: 10 },
+      // bottom margin reserves real clearance before the page edge, so a
+      // page breaks before content gets as close as didDrawPage's fixed-
+      // position footer (see pdfStatementTable.js's 'tag' kind comment).
+      margin: { left: 10, right: 10, bottom: 18 },
       didParseCell: statementHooks.didParseCell,
       willDrawCell: statementHooks.willDrawCell,
       didDrawCell: statementHooks.didDrawCell,

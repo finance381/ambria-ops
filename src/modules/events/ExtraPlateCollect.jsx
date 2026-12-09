@@ -289,13 +289,13 @@ function ExtraPlateCollect({ profile, onBalanceChange, inAdmin }) {
     setListLoading(true)
     var fromISO
     if (filterFrom) {
-      fromISO = filterFrom + 'T00:00:00'
+      fromISO = filterFrom + 'T00:00:00+05:30'
     } else {
       var since = new Date()
       since.setDate(since.getDate() - 30)
       fromISO = since.toISOString()
     }
-    var toISO = filterTo ? filterTo + 'T23:59:59' : null
+    var toISO = filterTo ? filterTo + 'T23:59:59+05:30' : null
 
     var iQ = supabase.from('extra_plate_issues')
       .select('id, event_id, plates_count, receipt_path, notes, status, cancelled_reason, cancelled_at, created_at, issued_by, events(event_name, venue_name, location, client_name, billing_name, function_date, total_plates, complementary_plates, extra_plates_charge, contract_no, created_user_name)')
