@@ -1430,15 +1430,45 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
   }
 
   // Button handler — adds a checkpoint for the currently open wallet.
-  async function addWalletMatchedMarker() {
+  // anchorIso: when given, the marker lands at that exact instant instead of
+  // now() — see markBalancedUpToHere, which computes it as the midpoint
+  // between a specific row and whichever one is chronologically next, so a
+  // checkpoint can be dropped at any point in the history, not just the top.
+  async function addWalletMatchedMarker(anchorIso) {
     if (!selectedWallet || markerBusy) return
     var uName = (walletProfiles[selectedWallet.user_id] && walletProfiles[selectedWallet.user_id].name) || 'this user'
-    if (!(await appConfirm('Mark ' + uName + '’s wallet as matched up to now? This adds a checkpoint row to the transaction history — it’s not a money movement, and can be removed later if added by mistake.'))) return
+    var msg = anchorIso
+      ? 'Mark ' + uName + '’s wallet as matched up to this entry? This adds a checkpoint row to the transaction history — it’s not a money movement, and can be removed later if added by mistake.'
+      : 'Mark ' + uName + '’s wallet as matched up to now? This adds a checkpoint row to the transaction history — it’s not a money movement, and can be removed later if added by mistake.'
+    if (!(await appConfirm(msg))) return
     setMarkerBusy(true)
-    var { error } = await supabase.rpc('fn_add_wallet_matched_marker', { p_user_id: selectedWallet.user_id })
+    var params = { p_user_id: selectedWallet.user_id }
+    if (anchorIso) params.p_anchor_at = anchorIso
+    var { error } = await supabase.rpc('fn_add_wallet_matched_marker', params)
     setMarkerBusy(false)
     if (error) { alert('Could not add marker: ' + error.message); return }
     loadWalletMarkers(selectedWallet.user_id)
+  }
+
+  // Finds where t sits in the already-sorted list (by reference — t is one
+  // of sortedTxns' own elements, merges included) and places the new marker
+  // at the midpoint between it and whichever row is chronologically next —
+  // so it lands in that exact gap regardless of real timestamp collisions,
+  // and regardless of which direction the list is currently sorted in.
+  function markBalancedUpToHere(t) {
+    if (!selectedWallet || markerBusy) return
+    var idx = sortedTxns.indexOf(t)
+    if (idx === -1) return
+    var anchorMs = new Date(t._sortAt || t.received_at || t.created_at).getTime()
+    var neighbor = txnSort === 'oldest' ? sortedTxns[idx - 1] : sortedTxns[idx + 1]
+    var anchorIso
+    if (neighbor) {
+      var neighborMs = new Date(neighbor._sortAt || neighbor.received_at || neighbor.created_at).getTime()
+      anchorIso = new Date(Math.floor((anchorMs + neighborMs) / 2)).toISOString()
+    } else {
+      anchorIso = new Date(anchorMs - 1).toISOString()
+    }
+    addWalletMatchedMarker(anchorIso)
   }
 
   // Row-level remove (×) — the RPC itself re-checks that this is either the
@@ -1718,12 +1748,20 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
         key: 'ops:' + r.id,
         date: r.created_at,
         isCash: r.payment_mode === 'cash',
-        amount_paise: r.amount_paise,
+        // wt_amount_paise is the real wallet_transactions amount. el.amount_paise
+        // (r.amount_paise) is cash-halved under event_ledger's own hidden-scale
+        // convention (see fn_wallet_collect) — showing it here understated every
+        // Ambria Ops cash collection to 1/10th what was actually collected.
+        amount_paise: r.wt_amount_paise != null ? r.wt_amount_paise : r.amount_paise,
         description: r.description,
         source: 'ops',
         enteredBy: r.creator_name || null,
         receiptUrl: r.wt_received_image_path ? getReceiptUrl(r.wt_received_image_path) : null,
         orderNo: null,
+        direction: r.direction,
+        // Only the original collection row is ever "cancelled" — the reversal
+        // itself (entry_type 'adjustment') is flagged via direction below instead.
+        isCancelled: r.entry_type === 'collection' && r.wt_status === 'cancelled',
       }
     })
   }
@@ -3643,8 +3681,13 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                                 <span className={p.source === 'lms' ? 'text-amber-700' : 'text-emerald-700'}>
                                   {p.source === 'lms' ? 'LMS' : 'Ambria Ops'}
                                 </span>
+                                {p.direction === 'out' && (
+                                  <span className="ml-1.5 inline-flex items-center px-1.5 rounded text-[10px] font-bold uppercase bg-rose-100 text-rose-700">
+                                    Reversal
+                                  </span>
+                                )}
                                 {p.isCancelled && (
-                                  <span title={p.cancelRemarks || 'Cancelled in LMS'} className="ml-1.5 inline-flex items-center px-1.5 rounded text-[10px] font-bold uppercase bg-rose-100 text-rose-700">
+                                  <span title={p.cancelRemarks || (p.source === 'lms' ? 'Cancelled in LMS' : 'Cancelled')} className="ml-1.5 inline-flex items-center px-1.5 rounded text-[10px] font-bold uppercase bg-rose-100 text-rose-700">
                                     Cancelled
                                   </span>
                                 )}
@@ -3670,10 +3713,13 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                                 )}
                               </div>
                             </div>
-                            <div className="shrink-0 font-bold text-slate-800 tabular-nums" data-notranslate>
+                            <div className={'shrink-0 font-bold tabular-nums ' + (p.direction === 'out' ? 'text-rose-700' : 'text-slate-800')} data-notranslate>
                               {/* LMS reports cash at 1/10th the real amount (the same
                                   quirk the Pending Balance "Cash ×10" dot works
-                                  around) — Ambria Ops' own cash rows are unaffected. */}
+                                  around) — Ambria Ops' own rows already carry the
+                                  real wallet amount (see loadOpsCollections), so
+                                  they're never re-scaled here regardless of mode. */}
+                              {p.direction === 'out' ? '−' : ''}
                               {formatPoints(p.amount_paise * (p.source === 'lms' && p.isCash && showActualCash ? 10 : 1))}
                             </div>
                           </div>
@@ -6043,6 +6089,17 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                 🚫 Cancel
               </button>
             )}
+            {/* Drops a "Wallet Matched" checkpoint right after this specific
+                row instead of always at the top (see markBalancedUpToHere) —
+                only meaningful while the list is actually time-ordered, so
+                hidden under the Amount sort, where "next" isn't chronological. */}
+            {canMarkMatched && txnSort !== 'amount' && (
+              <button onClick={function (ev) { ev.stopPropagation(); markBalancedUpToHere(t) }} disabled={markerBusy}
+                title="Mark wallet as matched up to this entry"
+                className="mt-1.5 ml-1 px-2 py-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded hover:bg-emerald-100 disabled:opacity-60 transition-colors">
+                ✅ Balanced here
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -6226,7 +6283,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
             {(walletTxns.length > 0 || canMarkMatched) && (
               <div className="shrink-0 flex items-center gap-2 flex-wrap justify-end">
                 {canMarkMatched && (
-                  <button type="button" onClick={addWalletMatchedMarker} disabled={markerBusy}
+                  <button type="button" onClick={function () { addWalletMatchedMarker() }} disabled={markerBusy}
                     className="inline-flex items-center gap-2 h-10 px-3.5 rounded-xl text-[13px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 active:scale-[0.98] disabled:opacity-60 transition-all">
                     <Icon name={markerBusy ? 'refresh' : 'checkCircle'} size={15} />
                     {markerBusy ? 'Marking…' : 'Wallet Matched'}
@@ -6582,7 +6639,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
             {(walletTxns.length > 0 || canMarkMatched) && (
               <div className="shrink-0 flex gap-2 flex-wrap justify-end">
                 {canMarkMatched && (
-                  <button type="button" onClick={addWalletMatchedMarker} disabled={markerBusy} title="Mark wallet as matched"
+                  <button type="button" onClick={function () { addWalletMatchedMarker() }} disabled={markerBusy} title="Mark wallet as matched"
                     className="inline-flex items-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-xl text-[12px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 active:scale-[0.98] disabled:opacity-60 transition-all">
                     <Icon name={markerBusy ? 'refresh' : 'checkCircle'} size={14} />
                     <span className="hidden sm:inline">{markerBusy ? 'Marking…' : 'Wallet Matched'}</span>
