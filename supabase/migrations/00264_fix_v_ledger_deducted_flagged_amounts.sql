@@ -39,7 +39,7 @@ CREATE OR REPLACE VIEW public.v_ledger AS
         CASE
             WHEN e.status = 'acknowledged'::text THEN ea.amount_paise
             WHEN e.status = 'deducted'::text THEN ea.amount_paise
-              - COALESCE(ROUND(COALESCE(e.penalty_paise, 0)::numeric * ea.amount_paise / NULLIF(e.amount_paise, 0)), 0)
+              - COALESCE(ROUND(COALESCE(e.penalty_paise, 0)::numeric * ea.amount_paise / NULLIF(e.amount_paise, 0))::bigint, 0)
             ELSE 0::bigint
         END AS committed_paise,
         CASE

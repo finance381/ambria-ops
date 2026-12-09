@@ -818,7 +818,11 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     var { data } = await supabase.from('wallet_transactions')
       .select('*')
       .eq('wallet_id', wallet.id)
-      .order('created_at', { ascending: false })
+      // received_at, not created_at: a credit confirmed today but issued
+      // earlier (confirm_wallet_receive updates received_at, not
+      // created_at) must still surface here, same column the main
+      // listing already sorts by (sortedTxns below).
+      .order('received_at', { ascending: false })
       .limit(5)
     var txns = data || []
     var tRefIds = txns.filter(function (t) { return t.reference_type === 'transfer' && t.reference_id }).map(function (t) { return t.reference_id })
@@ -1032,8 +1036,14 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
       // but a bare 'T00:00:00' literal is read by Postgres as UTC -- a transaction
       // timestamped 00:00-05:29 IST (still the previous UTC day) would otherwise
       // silently fall outside a filter that, on screen, looks like it should include it.
-      if (f) query = query.gte('created_at', f + 'T00:00:00+05:30')
-      if (t) query = query.lte('created_at', t + 'T23:59:59+05:30')
+      // received_at, not created_at: everything else in this file (the
+      // chrono sort, exportWalletPDF, sortedTxns) treats received_at as the
+      // real "when did this land" column -- a credit issued before the
+      // period but confirmed inside it (or vice versa) must filter the same
+      // way it sorts, or the running balance jumps by that credit's amount
+      // right at the period boundary with nothing on screen to explain it.
+      if (f) query = query.gte('received_at', f + 'T00:00:00+05:30')
+      if (t) query = query.lte('received_at', t + 'T23:59:59+05:30')
       if (rt) query = query.eq('reference_type', rt)
       var { data, error } = await query
       if (!current()) return
@@ -2757,14 +2767,15 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
       var xp = isExpRow ? expenseRefs[t.reference_id] : null
       return !(xp && xp.deleted_at)
     })
-    var rows = mergeExpenseWalletRows(visible).filter(matchesTxnSearch)
+    var merged = mergeExpenseWalletRows(visible)
+    var rows = merged.filter(matchesTxnSearch)
     // "Wallet Matched" checkpoints belong in the exported statement too --
     // that's the whole point of one (a reviewer re-matching this wallet
     // later shouldn't have to redo everything above a point someone already
     // confirmed). No amount/balance of their own, so both exports' gap/
     // continuity checks must skip them the same way they already skip a
     // merged row (see _isMarker checks in exportWalletPDF).
-    return rows.concat(walletMarkers.map(function (m) {
+    var result = rows.concat(walletMarkers.map(function (m) {
       return {
         _isMarker: true,
         id: 'marker_' + m.id,
@@ -2779,6 +2790,14 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
         reference_id: m.id,
       }
     }))
+    // .filter() and .concat() above each return a brand-new array, so the
+    // _trailingEdits marker mergeExpenseWalletRows stashed directly on its
+    // result (not a second return value -- see its own comment) never
+    // survives either call. Without it, exportWalletPDF's gap check always
+    // reads an empty list and prints a false "balance moved" warning on
+    // every row with a real, already-accounted-for trailing edit nearby.
+    result._trailingEdits = merged._trailingEdits
+    return result
   }
 
   // A transfer is logged (both sides) only once the recipient confirms it,
@@ -2792,7 +2811,15 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
   function displayDateFor(t) {
     var tr = t.reference_type === 'transfer' && t.reference_id ? transferParties[t.reference_id] : null
     if (tr && tr.transfer_date && tr.transfer_date !== String(t.created_at).slice(0, 10)) return tr.transfer_date
-    return t.created_at
+    // A credit confirmed later than it was issued (confirm_wallet_receive
+    // updates received_at, not created_at) sorts by received_at (see the
+    // chrono sort above and in exportWalletPDF/sortedTxns) but printed
+    // created_at here -- rows looked chronologically out of order on the
+    // statement even though the sort itself was correct. received_at
+    // equals created_at for every row that hasn't been confirmed later
+    // (collections, debits, already-confirmed credits), so this only
+    // changes anything for the pending-then-confirmed case.
+    return t.received_at || t.created_at
   }
 
   function exportWalletCSV() {
@@ -2867,6 +2894,10 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
 
       var totalCr = 0, totalDb = 0
       rawChrono.forEach(function (t) {
+        // A 'pending' credit hasn't touched the balance yet (see the stats
+        // tile fix above) -- counting it here would overstate Total Credits
+        // against a Closing Balance that hasn't actually moved for it.
+        if (t.status === 'pending') return
         if (t.type === 'credit') totalCr += (t.amount_paise || 0)
         else totalDb += (t.amount_paise || 0)
       })
@@ -2995,7 +3026,19 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
       var chronoTxnCount = chrono.filter(function (t) { return !t._isMarker }).length
       var chronoMarkerCount = chrono.length - chronoTxnCount
       doc.setFont(FONT, 'normal'); doc.text(fmtD(periodFrom) + '  to  ' + fmtD(periodTo) + '     (' + chronoTxnCount + ' transactions' + (chronoMarkerCount > 0 ? ', ' + chronoMarkerCount + ' matched checkpoint' + (chronoMarkerCount > 1 ? 's' : '') : '') + ')', 28, y)
-      y += 7
+      y += 5
+      // The summary strip below totals the WHOLE period regardless of the
+      // search box (same reason a hidden deleted expense still counts: the
+      // money already moved either way) -- the table only lists rows that
+      // matched. Printed explicitly so a search left active when exporting
+      // doesn't read as the totals not matching the table.
+      if (txnSearch.trim()) {
+        doc.setFontSize(7.5); doc.setTextColor(150)
+        doc.text('Totals below are for the whole period above -- "' + txnSearch.trim() + '" only filters which rows the table lists.', 10, y)
+        doc.setTextColor(0); doc.setFontSize(9)
+        y += 4
+      }
+      y += 2
 
       // Summary strip
       autoTable(doc, {
@@ -4390,7 +4433,13 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     var receiveCount = pendingIncoming.length + pendingIssues.length
     // Pending confirmations take priority over the Issue shortcut — otherwise an admin/
     // auditor's own incoming transfers never surface on their dashboard at all.
-    var showIssueTile = (isAdmin || isAuditor) && receiveCount === 0
+    // isAdmin here is hasPerm(finance.wallet.admin) (see Wallet.jsx), the
+    // exact permission issue_money/deduct_money require server-side --
+    // isAuditor can view this dashboard but was never granted that
+    // permission, so including it here showed Issue/Deduct to an auditor
+    // who would only get a permission-denied error after filling the form
+    // and uploading a photo.
+    var showIssueTile = isAdmin && receiveCount === 0
     return (
       <div className="@container">
       <div className="space-y-4 max-w-2xl mx-auto @3xl:max-w-none">
@@ -5046,7 +5095,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
               <Icon name="chevronRight" size={14} className="opacity-60" />
             </button>
           )}
-          {!bulkMode && (
+          {isAdmin && !bulkMode && (
             <button type="button" onClick={function () { setBulkMode(true); setBulkSelected({}) }}
               className="inline-flex items-center gap-1.5 h-9 px-3 rounded-full border border-indigo-200 bg-indigo-50 text-indigo-700 text-[13px] font-bold hover:bg-indigo-100 active:scale-95 transition-all">
               <Icon name="users" size={15} />
@@ -5941,6 +5990,11 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
       })
       var cr = 0, db = 0
       chrono.forEach(function (t) {
+        // A 'pending' credit (issue_money, unconfirmed) has not touched the
+        // balance yet -- confirm_wallet_receive is what actually applies it.
+        // Counting it here overstates Total Credits by exactly the
+        // outstanding amount even though the real balance hasn't moved.
+        if (t.status === 'pending') return
         if (t.type === 'credit') cr += (t.amount_paise || 0)
         else db += (t.amount_paise || 0)
       })
@@ -6243,6 +6297,15 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                 value={formatPoints(stats.closing)}
                 valueClass={stats.closing < 0 ? 'text-red-600' : 'text-slate-900'} />
             </div>
+          )}
+          {/* These four always total the whole loaded period -- search only
+              narrows which rows the list below shows, so a search leaves
+              these unchanged on purpose (same reason a hidden deleted
+              expense still counts: the money already moved either way).
+              Said here explicitly so that gap reads as "search doesn't
+              affect totals" instead of "the totals are wrong". */}
+          {txnSearch.trim() && walletTxns.length > 0 && (
+            <p className="text-[11px] text-slate-400 -mt-1">Totals above are for the whole period shown — "{txnSearch.trim()}" only filters the list below.</p>
           )}
 
           {/* What is being asked of it. Apply re-runs the read; the controls
@@ -6579,6 +6642,9 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
             </div>
           )
         })()}
+        {txnSearch.trim() && walletTxns.length > 0 && (
+          <p className="text-[11px] text-slate-400">Totals above are for the whole period shown — "{txnSearch.trim()}" only filters the list below.</p>
+        )}
         {selectedWallet && selectedWallet.user_id === profile.id && pendingIncoming.length > 0 && (
           <div className="space-y-2">
             <p className="text-[10px] font-bold text-amber-600 uppercase tracking-wider">Incoming Transfers</p>
