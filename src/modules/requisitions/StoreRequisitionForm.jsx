@@ -1371,7 +1371,7 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
                         </div>
                       </div>
                       <div className={LINE_GRID + ' gap-2.5 items-center sm:pr-10'}>
-                        <span className={TH}>Qty / Rate / Amount</span>
+                        <span className={TH + ' ' + LINE_NAME}>Qty / Rate / Amount</span>
                         <input type="number" value={l.qty} onChange={function (e) { changeAddExpenseQtyRate(row, l.id, { qty: Number(e.target.value) || 0 }) }} placeholder="0" aria-label="Quantity"
                           className={NUM_IN} style={{ fontSize: '15px' }} />
                         <span className="relative">
