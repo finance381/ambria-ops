@@ -408,6 +408,7 @@ function Events({ profile }) {
   // narrow) the floor, fixes "not seeing older events" for real instead of
   // just in the date-picker's own range.
   var didMountRef = useRef(false)
+  var loadEventsReqRef = useRef(0)
   useEffect(function () {
     loadEvents().then(function () {
       if (!didMountRef.current) {
@@ -420,6 +421,11 @@ function Events({ profile }) {
   }, [dateFrom])
 
   async function loadEvents() {
+    // A newer load (a changed "From" date, a fresh sync) can resolve before
+    // a slower, already-in-flight earlier one -- without this, whichever
+    // request happens to land LAST wins, even if it was the stale one,
+    // silently reverting the list back to an older floor/date range.
+    var ticket = ++loadEventsReqRef.current
     var defaultFloor = new Date()
     defaultFloor.setDate(defaultFloor.getDate() - 5)
     var defaultFloorStr = defaultFloor.toISOString().split('T')[0]
@@ -434,6 +440,7 @@ function Events({ profile }) {
         .limit(2000),
       fetchPickableDepartments(),
     ])
+    if (loadEventsReqRef.current !== ticket) return
     setDepartments(deptRes.data || [])
     setEvents(eventsRes.data || [])
     setLoading(false)
