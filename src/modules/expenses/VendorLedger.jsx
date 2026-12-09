@@ -841,6 +841,7 @@ function VendorLedger({ profile, onNavigateToExpenses, inAdmin }) {
 
     setVendors(rows)
     setLoading(false)
+    return rows
   }
 
   // Ticketed, because "Show deleted" reloads the list and two quick presses
@@ -1156,9 +1157,23 @@ function VendorLedger({ profile, onNavigateToExpenses, inAdmin }) {
     setShowPayModal(true)
   }
 
+  // selectedVendor is its own snapshot, taken once at openVendor() time --
+  // loadVendors()/loadEntries() refresh the list and the ledger rows but
+  // never touched it, so its balance fields (what the Pay modal defaults
+  // its amount from) stayed exactly as they were before this payment or
+  // reversal. Re-pulling the matching row out of the freshly-loaded list
+  // and merging it in is what made reopening Pay right after paying full
+  // dues still show the old pending amount.
+  function resyncSelectedVendor(freshRows) {
+    if (!selectedVendor) return
+    var fresh = (freshRows || []).find(function (r) { return r.vendor_id === selectedVendor.vendor_id })
+    if (fresh) setSelectedVendor(function (prev) { return prev ? Object.assign({}, prev, fresh) : prev })
+  }
+
   async function onPaymentSuccess() {
     setShowPayModal(false)
-    await loadVendors(true)
+    var freshRows = await loadVendors(true)
+    resyncSelectedVendor(freshRows)
     if (selectedVendor) await loadEntries(selectedVendor, showDeleted)
   }
 
@@ -1179,6 +1194,8 @@ function VendorLedger({ profile, onNavigateToExpenses, inAdmin }) {
     if (error) { alert('Reversal failed: ' + error.message); return }
     setReverseTarget(null)
     try { logActivity('LEDGER_REVERSE', 'entry #' + entryId) } catch (_) {}
+    var freshRows = await loadVendors(true)
+    resyncSelectedVendor(freshRows)
     if (selectedVendor) await loadEntries(selectedVendor, showDeleted)
   }
 

@@ -300,6 +300,9 @@ var REF_TYPE_LABELS = {
   vendor_deduction: 'Vendor Deduction',
   salary_payment: 'Salary Payment',
   salary_adjustment: 'Salary Adjustment',
+  po_return: 'PO Return',
+  ledger_reversal: 'Reversal',
+  salary_payout_cancel: 'Salary Payout Cancel',
 }
 
 // The shape is shared and the tone is the kind's own — written once each,
@@ -749,7 +752,13 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
 
   function refreshBalance() {
     supabase.from('wallets').select('balance_paise').eq('user_id', profile.id).maybeSingle()
-      .then(function (res) { onBalanceChange(res.data?.balance_paise || 0) })
+      .then(function (res) {
+        // A failed read (network, RLS) must not report a fabricated 0 --
+        // that reads as "your balance is zero", not "this refresh failed".
+        // Leave the last-known balance on screen and say so instead.
+        if (res.error) { console.error('refreshBalance failed:', res.error.message); return }
+        onBalanceChange(res.data?.balance_paise || 0)
+      })
   }
 
   function refreshView() {
@@ -1044,7 +1053,13 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
       // right at the period boundary with nothing on screen to explain it.
       if (f) query = query.gte('received_at', f + 'T00:00:00+05:30')
       if (t) query = query.lte('received_at', t + 'T23:59:59+05:30')
-      if (rt) query = query.eq('reference_type', rt)
+      // 'issued'/'deducted' aren't real reference_type values -- issue_money/
+      // deduct_money (00253) always write reference_type NULL for an
+      // admin-issued credit/debit, distinguished only by the `type` column.
+      // Filtering .eq('reference_type', 'issued') matched nothing, ever.
+      if (rt === 'issued') query = query.is('reference_type', null).eq('type', 'credit')
+      else if (rt === 'deducted') query = query.is('reference_type', null).eq('type', 'debit')
+      else if (rt) query = query.eq('reference_type', rt)
       var { data, error } = await query
       if (!current()) return
       if (error) { alert('Failed to load transactions: ' + error.message); setTxnsLoading(false); return }
@@ -1218,7 +1233,13 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     })
     if (error) { alert((issueType === 'debit' ? 'Deduct' : 'Issue') + ' failed: ' + error.message); setIssueSaving(false); return }
     if (imagePath && newTxnId) {
-      await supabase.from('wallet_transactions').update({ issued_image_path: imagePath }).eq('id', newTxnId)
+      var { error: imgLinkErr } = await supabase.from('wallet_transactions').update({ issued_image_path: imagePath }).eq('id', newTxnId)
+      // The money already moved (the RPC above succeeded) -- this only
+      // links the already-uploaded proof photo to that transaction, so a
+      // failure here can't roll back the issue/deduct. It silently left
+      // a "receipt required" transaction with no receipt attached, with
+      // nothing telling the admin to go back and fix it.
+      if (imgLinkErr) alert('Issued, but the receipt photo could not be attached: ' + imgLinkErr.message + ' — please attach it manually.')
     }
     var logAction = issueType === 'debit' ? 'WALLET_DEDUCT' : 'WALLET_ISSUE'
     try { await logActivity(logAction, (walletProfiles[issueModal.user_id]?.name || '—') + ' | ' + formatPoints(amountRupees) + ' | ' + (issueDesc.trim() || '—')) } catch (_) {}
@@ -2822,6 +2843,17 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     return t.received_at || t.created_at
   }
 
+  // Swapping commas for semicolons (the old approach) still breaks on a
+  // description containing a literal quote or a pasted newline. Proper
+  // RFC4180 quoting: wrap in quotes (doubling any embedded quote) whenever
+  // the field itself has a comma, quote, or newline -- otherwise leave it
+  // bare, so the common case stays readable.
+  function csvField(v) {
+    var s = String(v == null ? '' : v)
+    if (/[",\n\r]/.test(s)) return '"' + s.replace(/"/g, '""') + '"'
+    return s
+  }
+
   function exportWalletCSV() {
     if (!walletTxns.length || !selectedWallet) return
     var userName = walletProfiles[selectedWallet.user_id]?.name || 'user'
@@ -2842,7 +2874,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
           t.description + ' (by ' + (walletProfiles[t.performed_by]?.name || '—') + ')',
           walletProfiles[t.performed_by]?.name || '—',
           '',
-        ].join(',')
+        ].map(csvField).join(',')
       }
       var isExpRow = (t.reference_type === 'expense' || t.reference_type === 'expense_refund') && t.reference_id
       var isDeletedExp = isExpRow && !!expenseRefs[t.reference_id] && !!expenseRefs[t.reference_id].deleted_at
@@ -2852,12 +2884,12 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
         t.type || '',
         t.amount_paise ? (t.amount_paise / 100) : 0,
         t.balance_after_paise ? (t.balance_after_paise / 100) : 0,
-        (t.description || '').replace(/,/g, ';'),
+        t.description || '',
         walletProfiles[t.performed_by]?.name || '—',
         isDeletedExp ? 'Yes' : '',
-      ].join(',')
+      ].map(csvField).join(',')
     })
-    var csv = '\uFEFF' + headers.join(',') + '\n' + rows.join('\n')
+    var csv = '\uFEFF' + headers.map(csvField).join(',') + '\n' + rows.join('\n')
     var blob = new Blob([csv], { type: 'text/csv;charset=utf-8' })
     var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'wallet_' + userName + '_' + new Date().toISOString().split('T')[0] + '.csv'; a.click()
   }
