@@ -274,7 +274,10 @@ function Delta({ cur, prev, kind, downIsGood }) {
 
 // Tiny trend line for a tile; no axes, just the shape.
 function Spark({ values, color }) {
-  var v = (values || []).map(function (x) { return x || 0 })
+  // a plain loop, not .map(): .map() skips holes in a sparse array and the
+  // empty points broke the polyline
+  var src = values || [], v = []
+  for (var k = 0; k < src.length; k++) v.push(Number(src[k]) || 0)
   // a trend needs a few points: with 4 days into a month it drew a flat
   // slab or a corner sliver that said nothing. Also nothing to draw when
   // every point is the same.
@@ -1296,7 +1299,10 @@ function LeadLevel({ active }) {
   }).filter(function (p) { return p.value > 0 || p.name !== 'Other' })
 
   var buckets = bucketsFor(f.from, f.to)
-  var leadsB = [], doneB = [], wonB = [], visitB = [], realB = []
+  // zero-filled to the bucket count: a sparse array leaves holes that .map()
+  // skips, which broke the sparklines and charts on empty days
+  var zeros = function () { return buckets.list.map(function () { return 0 }) }
+  var leadsB = zeros(), doneB = zeros(), wonB = zeros(), visitB = zeros(), realB = zeros()
   var dow = [0, 0, 0, 0, 0, 0, 0]
   list.forEach(function (r) {
     var d = leadDate(r)
@@ -1317,7 +1323,7 @@ function LeadLevel({ active }) {
   var visitRateB = buckets.list.map(function (b, i) { return realB[i] ? pct(visitB[i] || 0, realB[i]) : 0 })
   // contracts signed, split by where their lead came from: a lead of this
   // period, or an older one (incl. Decor, where LMS keeps no lead date)
-  var newLeadB = [], oldLeadB = []
+  var newLeadB = zeros(), oldLeadB = zeros()
   cList.forEach(function (c) {
     var i = bucketOf(buckets.list, f.basis === 'function' ? c.first_function_date : c.contract_date)
     if (i < 0) return
@@ -1810,7 +1816,7 @@ function ContractLevel({ active }) {
   var fns = sum(list, 'function_count')
 
   var buckets = bucketsFor(f.from, f.to)
-  var cntB = [], valB = []
+  var cntB = buckets.list.map(function () { return 0 }), valB = buckets.list.map(function () { return 0 })
   list.forEach(function (r) {
     var i = bucketOf(buckets.list, f.basis === 'function' ? r.first_function_date : r.contract_date)
     if (i < 0) return
