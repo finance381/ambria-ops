@@ -693,15 +693,45 @@ serve(async (req) => {
       // Batch upsert — a pre-upsert existence check per chunk is what lets us
       // tell a genuinely new contract apart from an update to one we already
       // have (upsert's own response only reports a combined affected count).
+      // select("*") (not just lms_event_id) so the same read also lets us
+      // compare old vs incoming values below, to clear a live Entered mark
+      // when LMS actually changed something on a contract we'd already
+      // matched to Tally — see clearIds.
       for (var i = 0; i < uniqueRows.length; i += 200) {
         var chunk = uniqueRows.slice(i, i + 200)
         var chunkIds = chunk.map(function (r: any) { return r.lms_event_id })
 
         var { data: existingRows } = await supabase
           .from("events")
-          .select("lms_event_id")
+          .select("*")
           .in("lms_event_id", chunkIds)
-        var existingSet = new Set((existingRows || []).map(function (r: any) { return r.lms_event_id }))
+        var existingByLms: Record<string, any> = {}
+        ;(existingRows || []).forEach(function (r: any) { existingByLms[r.lms_event_id] = r })
+        var existingSet = new Set(Object.keys(existingByLms))
+
+        // Which mapRow fields actually changed vs what's already stored —
+        // only evaluated for rows that currently carry a live Entered mark,
+        // since there's nothing to clear otherwise. `synced_at` is always
+        // new so it's excluded; contract_date/function_date/lead_entry_date
+        // go through lmsDate() on both sides first since LMS's raw date
+        // string and whatever got stored on an earlier sync aren't
+        // guaranteed to be byte-identical even when they mean the same day.
+        var clearIds: number[] = []
+        for (var ci1 = 0; ci1 < chunk.length; ci1++) {
+          var incomingRow = chunk[ci1]
+          var ex = existingByLms[incomingRow.lms_event_id]
+          if (!ex || !ex.tally_entered_by) continue
+          var changed = Object.keys(incomingRow).some(function (k: string) {
+            if (k === "synced_at") return false
+            var a = incomingRow[k], b = ex[k]
+            if (k === "contract_date" || k === "function_date" || k === "lead_entry_date") {
+              return (lmsDate(a) || null) !== (lmsDate(b) || null)
+            }
+            if (a && typeof a === "object") return JSON.stringify(a) !== JSON.stringify(b || null)
+            return (a === undefined ? null : a) !== (b === undefined ? null : b)
+          })
+          if (changed) clearIds.push(ex.id)
+        }
 
         var { data: upsertedRows, error, count } = await supabase
           .from("events")
@@ -722,6 +752,19 @@ serve(async (req) => {
             if (!existingSet.has(chunk[ci2].lms_event_id)) {
               result.newRows.push(Object.assign({}, chunk[ci2], { id: idByLms[chunk[ci2].lms_event_id] }))
             }
+          }
+
+          if (clearIds.length > 0) {
+            // A plain follow-up update, deliberately not folded into the
+            // upsert's own payload: a batch upsert's generated SET clause
+            // covers every key present on ANY row in the array, so adding
+            // tally_entered_by only to the rows that need it would null it
+            // out on every other row in the same chunk too.
+            var clr = await supabase.from("events")
+              .update({ tally_entered_by: null, tally_entered_at: null })
+              .in("id", clearIds)
+            if (clr.error) console.log(dep.name + ": clear tally_entered on change failed: " + clr.error.message)
+            else console.log(dep.name + ": " + clearIds.length + " contract(s) changed in LMS, Entered mark cleared")
           }
         }
       }
