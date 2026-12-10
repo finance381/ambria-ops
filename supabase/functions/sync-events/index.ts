@@ -223,10 +223,18 @@ async function rekeyEditedFunctions(supa: any, depName: string, rows: any[]): Pr
       usedO.add(p.o.id); usedN.add(p.n.lms_event_id)
       // LMS has no stable function id, so a function deleted + another
       // added on the same contract looks just like an edit. When the
-      // function TYPE changed (SAGAN -> LAGAN) the Entered mark is cleared,
-      // so accounts re-check it in Tally rather than it riding along onto
-      // what may be a different function. Only a date / session change
-      // (same function) keeps it.
+      // function TYPE changed (SAGAN -> LAGAN) the Entered mark is cleared
+      // right here, so accounts re-check it in Tally rather than it riding
+      // along onto what may be a different function. A date/session-only
+      // change used to leave the mark alone -- it no longer does: this row
+      // keeps its OLD function_date/session until the main upsert loop below
+      // runs (only lms_event_id/lms_stale_exempt are touched here), so that
+      // loop's own value comparison now catches a pure date/session edit too
+      // (function_date/session are both in COMPARE_FIELDS) and clears it
+      // there instead. The explicit clear below is kept for the typeChanged
+      // case so it isn't solely dependent on that comparison also catching it
+      // (e.g. via event_name) -- redundant with the main loop when it does,
+      // harmless (idempotent) when it doesn't.
       var typeChanged = sig(p.o).code !== sig(p.n).code
       var patch: any = { lms_event_id: p.n.lms_event_id, lms_stale_exempt: false }
       if (typeChanged) { patch.tally_entered_by = null; patch.tally_entered_at = null }
@@ -709,24 +717,37 @@ serve(async (req) => {
         ;(existingRows || []).forEach(function (r: any) { existingByLms[r.lms_event_id] = r })
         var existingSet = new Set(Object.keys(existingByLms))
 
-        // Which mapRow fields actually changed vs what's already stored —
-        // only evaluated for rows that currently carry a live Entered mark,
-        // since there's nothing to clear otherwise. `synced_at` is always
-        // new so it's excluded; contract_date/function_date/lead_entry_date
-        // go through lmsDate() on both sides first since LMS's raw date
-        // string and whatever got stored on an earlier sync aren't
-        // guaranteed to be byte-identical even when they mean the same day.
+        // Only compare fields that are LMS's own raw money/quantity/date data
+        // -- deliberately NOT every mapRow key. Several mapRow fields are
+        // derived through Ops' own lookup tables (normalizeVenue, FUNC_NAMES,
+        // VENUE_LOCATION_NAMES, the lmsUserMap built from profiles above) --
+        // comparing those would mass-clear every Entered contract the moment
+        // one of those mappings changes (a code deploy, a venue rename, a
+        // profiles.lms_user_id edit), even though nothing on the actual
+        // contract moved. Only evaluated for rows that currently carry a
+        // live Entered mark, since there's nothing to clear otherwise.
+        // contract_date/function_date/lead_entry_date go through lmsDate()
+        // on both sides first since LMS's raw date string and whatever got
+        // stored on an earlier sync aren't guaranteed to be byte-identical
+        // even when they mean the same day.
+        var DATE_COMPARE_FIELDS: Record<string, boolean> = { contract_date: true, function_date: true, lead_entry_date: true }
+        var COMPARE_FIELDS = [
+          "contract_no", "contract_date", "lead_entry_date", "function_date", "session",
+          "total_plates", "complementary_plates", "extra_plates_charge",
+          "balance_received", "balance_amount", "agreed_cash_paise", "agreed_bank_paise",
+          "tax_amount_paise", "lms_advance_cash_paise", "lms_advance_bank_paise",
+          "total_amount_paise", "net_amount_paise", "menu_rate_paise", "venue_rental_paise",
+          "decor_amount_paise", "entertainment_amount_paise", "venue_menu_paise",
+          "addons_json", "lms_cancelled_at",
+        ]
         var clearIds: number[] = []
         for (var ci1 = 0; ci1 < chunk.length; ci1++) {
           var incomingRow = chunk[ci1]
           var ex = existingByLms[incomingRow.lms_event_id]
           if (!ex || !ex.tally_entered_by) continue
-          var changed = Object.keys(incomingRow).some(function (k: string) {
-            if (k === "synced_at") return false
+          var changed = COMPARE_FIELDS.some(function (k: string) {
             var a = incomingRow[k], b = ex[k]
-            if (k === "contract_date" || k === "function_date" || k === "lead_entry_date") {
-              return (lmsDate(a) || null) !== (lmsDate(b) || null)
-            }
+            if (DATE_COMPARE_FIELDS[k]) return (lmsDate(a) || null) !== (lmsDate(b) || null)
             if (a && typeof a === "object") return JSON.stringify(a) !== JSON.stringify(b || null)
             return (a === undefined ? null : a) !== (b === undefined ? null : b)
           })
