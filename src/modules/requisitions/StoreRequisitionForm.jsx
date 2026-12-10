@@ -611,11 +611,11 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
     var termLower = term.trim().toLowerCase()
     patchRow(rowId, { invSearching: true })
     Promise.all([
-      supabase.from('inventory_items').select('id, name, unit, rate_paise').ilike('name', '%' + term.trim() + '%').eq('status', 'approved').limit(20),
-      supabase.from('catering_store_items').select('id, name, unit, rate_paise').ilike('name', '%' + term.trim() + '%').eq('status', 'approved').limit(20),
+      supabase.from('inventory_items').select('id, name, unit, rate_paise, qty').ilike('name', '%' + term.trim() + '%').eq('status', 'approved').limit(20),
+      supabase.from('catering_store_items').select('id, name, unit, rate_paise, qty').ilike('name', '%' + term.trim() + '%').eq('status', 'approved').limit(20),
     ]).then(function (res) {
-      var inv = (res[0].data || []).map(function (it) { return { itemSource: 'inventory', itemId: it.id, name: it.name, unit: it.unit, ratePaise: it.rate_paise != null ? it.rate_paise : null } })
-      var cs = (res[1].data || []).map(function (it) { return { itemSource: 'catering_store', itemId: it.id, name: it.name, unit: it.unit, ratePaise: it.rate_paise != null ? it.rate_paise : null } })
+      var inv = (res[0].data || []).map(function (it) { return { itemSource: 'inventory', itemId: it.id, name: it.name, unit: it.unit, ratePaise: it.rate_paise != null ? it.rate_paise : null, stockQty: Number(it.qty) || 0 } })
+      var cs = (res[1].data || []).map(function (it) { return { itemSource: 'catering_store', itemId: it.id, name: it.name, unit: it.unit, ratePaise: it.rate_paise != null ? it.rate_paise : null, stockQty: Number(it.qty) || 0 } })
       // A name-anywhere ilike match returns rows in whatever order the table
       // happens to store them — "Golgappa Water Dispenser Glass" ahead of
       // "Water Glass" for a search of "water". Re-sorted so an exact/
@@ -626,6 +626,56 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
         return a.name.length - b.name.length
       }).slice(0, 12)
       patchRow(rowId, { invResults: combined, invSearching: false, invHlIdx: -1 })
+      fetchLastRatesFor(rowId, combined)
+    })
+  }
+  // Last purchase rate for the items currently shown in the search dropdown
+  // — same precedence fn_item_latest_rate uses for the real post-pick
+  // auto-fill (an actual purchase always wins; a stock_batches row — opening/
+  // audit stock with a cost-basis rate but never a real purchase — only
+  // counts as a fallback for an item with no purchase history at all), so
+  // the preview shown here can't disagree with what actually fills in once
+  // picked. Computed in one bulk pass over the visible results instead of a
+  // round trip per row.
+  function fetchLastRatesFor(rowId, results) {
+    var invIds = results.filter(function (r) { return r.itemSource === 'inventory' }).map(function (r) { return r.itemId })
+    var csIds = results.filter(function (r) { return r.itemSource === 'catering_store' }).map(function (r) { return r.itemId })
+    if (invIds.length === 0 && csIds.length === 0) return
+    Promise.all([
+      invIds.length ? supabase.from('v_item_purchase_history').select('item_id, rate_paise, txn_date').eq('item_source', 'inventory').in('item_id', invIds) : Promise.resolve({ data: [] }),
+      csIds.length ? supabase.from('v_item_purchase_history').select('item_id, rate_paise, txn_date').eq('item_source', 'catering_store').in('item_id', csIds) : Promise.resolve({ data: [] }),
+      invIds.length ? supabase.from('stock_batches').select('item_id, rate_paise, created_at').eq('item_source', 'inventory').in('item_id', invIds) : Promise.resolve({ data: [] }),
+      csIds.length ? supabase.from('stock_batches').select('item_id, rate_paise, created_at').eq('item_source', 'catering_store').in('item_id', csIds) : Promise.resolve({ data: [] }),
+    ]).then(function (res) {
+      var history = (res[0].data || []).map(function (r) { return { k: 'inventory|' + r.item_id, rate_paise: r.rate_paise, day: String(r.txn_date || '').slice(0, 10) } })
+        .concat((res[1].data || []).map(function (r) { return { k: 'catering_store|' + r.item_id, rate_paise: r.rate_paise, day: String(r.txn_date || '').slice(0, 10) } }))
+      var batches = (res[2].data || []).map(function (r) { return { k: 'inventory|' + r.item_id, rate_paise: r.rate_paise, day: String(r.created_at || '').slice(0, 10) } })
+        .concat((res[3].data || []).map(function (r) { return { k: 'catering_store|' + r.item_id, rate_paise: r.rate_paise, day: String(r.created_at || '').slice(0, 10) } }))
+      function newestByDay(rows) {
+        var newest = {}
+        rows.forEach(function (r) {
+          if (r.rate_paise == null || !r.day) return
+          if (!newest[r.k] || r.day >= newest[r.k].day) newest[r.k] = { rate: Number(r.rate_paise), day: r.day }
+        })
+        return newest
+      }
+      var newestHistory = newestByDay(history)
+      var newestBatch = newestByDay(batches)
+      var map = {}
+      Object.keys(newestHistory).forEach(function (k) { map[k] = newestHistory[k].rate })
+      Object.keys(newestBatch).forEach(function (k) { if (!(k in map)) map[k] = newestBatch[k].rate })
+      // Patched against whatever invResults holds right now (not the
+      // `results` snapshot this fetch started from) — if the user kept
+      // typing, this only fills in rates for rows still actually showing;
+      // a response for a search already replaced is a harmless no-op.
+      patchRowFn(rowId, function (r) {
+        return Object.assign({}, r, {
+          invResults: r.invResults.map(function (it) {
+            var k = it.itemSource + '|' + it.itemId
+            return (k in map) ? Object.assign({}, it, { lastRatePaise: map[k] }) : (it.lastRatePaise === undefined ? Object.assign({}, it, { lastRatePaise: null }) : it)
+          })
+        })
+      })
     })
   }
 
@@ -1381,10 +1431,22 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
                             ref={function (el) { if (el && rIdx === row.invHlIdx) el.scrollIntoView({ block: 'nearest' }) }}
                             onMouseEnter={function () { patchRow(row.id, { invHlIdx: rIdx }) }}
                             onClick={function () { addInventoryItem(row, r) }}
-                            className={'flex w-full items-start justify-between gap-3 px-3.5 py-2.5 text-left text-[13.5px] border-b border-slate-100 last:border-0 ' +
+                            className={'flex w-full flex-col gap-1 px-3.5 py-2.5 text-left text-[13.5px] border-b border-slate-100 last:border-0 ' +
                               (rIdx === row.invHlIdx ? 'bg-violet-50' : 'hover:bg-violet-50')}>
-                            <span className="min-w-0 wrap-break-word font-semibold text-slate-800">{r.name}</span>
-                            <span className="shrink-0 text-[12px] text-slate-500">{r.unit}</span>
+                            <div className="flex items-start justify-between gap-3">
+                              <span className="min-w-0 wrap-break-word font-semibold text-slate-800">{r.name}</span>
+                              <span className="shrink-0 text-[12px] text-slate-500">{r.unit}</span>
+                            </div>
+                            <div className="flex items-center justify-between gap-3 text-[11px]">
+                              <span className={r.stockQty > 0 ? 'text-slate-500' : 'font-semibold text-amber-600'}>
+                                {r.stockQty > 0 ? ('Stock: ' + r.stockQty + ' ' + r.unit) : 'Out of stock'}
+                              </span>
+                              {r.lastRatePaise !== undefined && (
+                                <span className="shrink-0 font-semibold text-slate-600">
+                                  {r.lastRatePaise != null ? ('Last: ' + rupees(r.lastRatePaise)) : 'No purchase yet'}
+                                </span>
+                              )}
+                            </div>
                           </button>
                         )
                       })}
