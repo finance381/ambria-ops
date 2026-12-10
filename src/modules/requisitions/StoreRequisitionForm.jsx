@@ -155,12 +155,20 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
   var [departments, setDepartments] = useState([])
   var [subDepartments, setSubDepartments] = useState([])
   var [casualRoster, setCasualRoster] = useState([])
-  // Full history of "Add Expense" lines — [{ expense_type_id, expense_sub_type_id, meta, amount_paise, date }] —
-  // fetched once and filtered/summed client-side (by type, sub-type, the
-  // current line's own extra-field values, and either the current month or
-  // a user-picked date range), since meta is arbitrary per sub-type and
-  // can't be pre-aggregated in a DB view.
-  var [expenseLineHistory, setExpenseLineHistory] = useState([])
+  // Reference totals for "Add Expense" lines pull from the real expenses
+  // ledger (expenses table), not from other Store Requisition Add Expense
+  // lines — that's the actual company-wide spend history; this feature's
+  // own table starts empty and would read ₹0 until it built up its own.
+  // Keyed by addExpenseRows line id -> the matching expenses rows (already
+  // narrowed server-side by type/sub-type/date window) still needing a
+  // client-side extra-field match and exact-date split (month vs a
+  // user-picked range), both of which are refetched whenever a line's type,
+  // sub-type, extra fields, or date-range inputs change.
+  var [expenseRefRows, setExpenseRefRows] = useState({})
+  // Per-line request sequence numbers, so a slower/stale fetch (e.g. for a
+  // type the user already changed away from) can't clobber a newer one that
+  // landed first — see refreshExpenseRef.
+  var expenseRefSeqRef = useRef({})
 
   var [deptRows, setDeptRows] = useState([emptyDeptRow(1)])
   // Accordion, not independent toggles — one dept row open at a time, every
@@ -266,6 +274,9 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
           reqImages: (r.reqImages || []).map(function (im) { return { id: im.id, file: null, path: im.path, previewUrl: imagePublicUrl(im.path) } }),
         })
       }))
+      rows.forEach(function (r) {
+        (r.addExpenseRows || []).forEach(function (l) { if (l.expense_type_id) refreshExpenseRef(l.id, l) })
+      })
       setNextRowId(draftRestorable.nextRowId || 2)
       setNextLineId(draftRestorable.nextLineId || 1)
       setCasualSlips((draftRestorable.casualSlips || []).map(function (cs) {
@@ -305,8 +316,6 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
       .then(function (res) { setSubDepartments(res.data || []) })
     supabase.from('casual_roster').select('id, department_id, sub_department_id, casual_type, rate_type, rate_paise').eq('is_active', true).order('casual_type')
       .then(function (res) { setCasualRoster(res.data || []) })
-    supabase.from('v_store_req_expense_lines_dated').select('expense_type_id, expense_sub_type_id, meta, amount_paise, date')
-      .then(function (res) { setExpenseLineHistory(res.data || []) })
   }, [])
 
   // Editing loads the saved dept rows/items/casuals back into the exact same
@@ -411,6 +420,9 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
         setNextReqImageId(lineId)
         setExpandedRowId(built.length > 0 ? built[0].id : null)
         setLoadingExisting(false)
+        built.forEach(function (r) {
+          (r.addExpenseRows || []).forEach(function (l) { if (l.expense_type_id) refreshExpenseRef(l.id, l) })
+        })
       })
     })
   }, [editId])
@@ -747,9 +759,18 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
     patchRow(row.id, { addExpenseRows: (row.addExpenseRows || []).concat([newLine]), expandedExpenseLineId: lineId })
   }
   function changeAddExpenseField(row, lineId, patch) {
+    var updatedLine = null
     patchRow(row.id, {
-      addExpenseRows: row.addExpenseRows.map(function (l) { return l.id === lineId ? Object.assign({}, l, patch) : l })
+      addExpenseRows: row.addExpenseRows.map(function (l) {
+        if (l.id !== lineId) return l
+        updatedLine = Object.assign({}, l, patch)
+        return updatedLine
+      })
     })
+    // Only refetch the reference total when something that actually changes
+    // what it should match on was touched — not on every remarks keystroke.
+    var refKeys = ['expense_type_id', 'expense_sub_type_id', 'meta', 'rangeFrom', 'rangeTo']
+    if (updatedLine && refKeys.some(function (k) { return k in patch })) refreshExpenseRef(lineId, updatedLine)
   }
   // qty/rate drive amount by default, but amount stays independently
   // editable — changing qty or rate recomputes it, changing amount directly
@@ -771,44 +792,97 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
   }
   function removeAddExpenseRow(row, lineId) {
     patchRow(row.id, { addExpenseRows: row.addExpenseRows.filter(function (l) { return l.id !== lineId }) })
+    setExpenseRefRows(function (m) { var n = Object.assign({}, m); delete n[lineId]; return n })
   }
   function rowAddExpenseSubtotal(row) {
     return (row.addExpenseRows || []).reduce(function (s, l) { return s + (Number(l.amountPaise) || 0) }, 0)
   }
-  // A line's own extra-field values (e.g. KIT-Purchase's "Purchase Type")
-  // narrow the match — a historical line only counts if every extra field
-  // the current line has actually filled in agrees. A blank/unset field on
-  // the current line doesn't narrow anything (same as today, before any
-  // extra field is picked).
-  function expenseMetaMatches(curMeta, histMeta) {
-    var cm = curMeta || {}, hm = histMeta || {}
-    for (var k in cm) {
+  // Only a categorical extra field (select/lookup — a closed set of
+  // choices, like KIT-Purchase's "Purchase Type") narrows the match. A
+  // free-text/number/date/textarea field (a bill no., a note, an amount)
+  // is different on basically every entry by design, so matching on it
+  // would make the reference total read ₹0 almost every time — it isn't
+  // "filterable" the way a category is, even though it also lives in meta.
+  function categoricalMetaKeys(l) {
+    var subId = l.expense_sub_type_id ? Number(l.expense_sub_type_id) : null
+    if (!subId) return []
+    var subType = expenseSubTypes.find(function (s) { return s.id === subId })
+    var fields = (subType && Array.isArray(subType.extra_fields)) ? subType.extra_fields : []
+    return fields.filter(function (f) { return f.type === 'select' || f.type === 'lookup' }).map(function (f) { return f.key })
+  }
+  function expenseMetaMatches(l, histMeta) {
+    var cm = l.meta || {}, hm = histMeta || {}
+    var keys = categoricalMetaKeys(l)
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i]
       if (!cm[k]) continue
       if (hm[k] !== cm[k]) return false
     }
     return true
   }
-  function expenseLineMatches(l, h) {
-    var et = Number(l.expense_type_id) || 0
-    var sub = l.expense_sub_type_id ? Number(l.expense_sub_type_id) : null
-    return h.expense_type_id === et && (h.expense_sub_type_id || null) === sub && expenseMetaMatches(l.meta, h.meta)
-  }
-  function monthTotalFor(l) {
-    // Plain local-date string math — date_from (surfaced here as `date`) is
-    // a bare SQL date with no time component, so there's no IST conversion
-    // to get right, and 'YYYY-MM-DD' strings compare chronologically as-is.
+  // Plain local-date string math throughout — expense_date is a bare SQL
+  // date with no time component, so 'YYYY-MM-DD' strings compare
+  // chronologically as-is; `today` has to come from local Y/M/D the same
+  // way monthStart does, not toISOString() (UTC), or the two drift apart
+  // for IST hours before 05:30 and the query's upper bound ends up before
+  // its own lower bound on the 1st of the month.
+  function expenseRefWindow(l) {
     var now = new Date()
     var monthStart = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-01'
-    return expenseLineHistory.filter(function (h) {
-      return expenseLineMatches(l, h) && h.date >= monthStart
+    var today = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0')
+    var from = monthStart, to = today
+    if (l.rangeFrom && l.rangeTo) {
+      if (l.rangeFrom < from) from = l.rangeFrom
+      if (l.rangeTo > to) to = l.rangeTo
+    }
+    return { from: from, to: to, monthStart: monthStart, today: today }
+  }
+  // Pulls the matching real expenses (company-wide expenses table, not this
+  // feature's own requisition lines) for this line's type/sub-type, narrowed
+  // server-side to the date window this line currently needs (this month,
+  // extended to cover a user-picked range too once one's set), excluding
+  // deleted/rejected entries the same way AllExpenses does — those didn't
+  // really happen, so they shouldn't count toward "spent so far". The
+  // extra-field match itself still happens client-side in monthTotalFor/
+  // rangeTotalFor, since which fields even apply is arbitrary per sub-type.
+  // expenseRefSeqRef guards against a slower, now-stale response (e.g. from
+  // the type picked a moment ago) overwriting a newer one that already
+  // landed — only the latest request issued for a given line id is allowed
+  // to write its result.
+  function refreshExpenseRef(lineId, l) {
+    var mySeq = (expenseRefSeqRef.current[lineId] || 0) + 1
+    expenseRefSeqRef.current[lineId] = mySeq
+    var et = Number(l.expense_type_id) || 0
+    if (!et) {
+      setExpenseRefRows(function (m) { var n = Object.assign({}, m); delete n[lineId]; return n })
+      return
+    }
+    var sub = l.expense_sub_type_id ? Number(l.expense_sub_type_id) : null
+    var win = expenseRefWindow(l)
+    var q = supabase.from('expenses').select('metadata, amount_paise, expense_date')
+      .eq('expense_type_id', et).gte('expense_date', win.from).lte('expense_date', win.to)
+      .is('deleted_at', null).neq('status', 'deleted').neq('status', 'rejected')
+    // No sub-type picked yet -> reference the whole type's spend (every real
+    // expense has a sub-type, so filtering to "sub-type is null" here would
+    // never match anything) rather than scoping to one specific sub-type.
+    if (sub) q = q.eq('expense_sub_type_id', sub)
+    q.then(function (res) {
+      if (expenseRefSeqRef.current[lineId] !== mySeq) return
+      setExpenseRefRows(function (m) { var n = Object.assign({}, m); n[lineId] = res.data || []; return n })
+    })
+  }
+  function monthTotalFor(l) {
+    var win = expenseRefWindow(l)
+    return (expenseRefRows[l.id] || []).filter(function (h) {
+      return h.expense_date >= win.monthStart && expenseMetaMatches(l, h.metadata)
     }).reduce(function (s, h) { return s + (h.amount_paise || 0) }, 0)
   }
   // The user-picked fallback period, once the current month has nothing to
   // show — null until both ends of the range are set.
   function rangeTotalFor(l) {
     if (!l.rangeFrom || !l.rangeTo) return null
-    return expenseLineHistory.filter(function (h) {
-      return expenseLineMatches(l, h) && h.date >= l.rangeFrom && h.date <= l.rangeTo
+    return (expenseRefRows[l.id] || []).filter(function (h) {
+      return h.expense_date >= l.rangeFrom && h.expense_date <= l.rangeTo && expenseMetaMatches(l, h.metadata)
     }).reduce(function (s, h) { return s + (h.amount_paise || 0) }, 0)
   }
   function expenseLineLabel(l) {
