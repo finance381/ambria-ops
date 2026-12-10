@@ -8,6 +8,7 @@ import { appConfirm } from '../../components/ui/AppDialog'
 import { useReferenceData } from '../../lib/referenceData.jsx'
 import ExpenseTypeFields from '../expenses/ExpenseTypeFields'
 import SearchDropdown from '../../components/ui/SearchDropdown'
+import VoiceInput from '../../components/ui/VoiceInput'
 
 var KITCHEN_SECTIONS = ['Indian', 'Chinese', 'Chaat', 'Tandoor', 'Conti', 'Halwai', 'Staff Food', 'KST']
 var VENUE_LOCATIONS = ['Pantry', 'Kitchen']
@@ -1052,7 +1053,17 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
     var sd = subDepartments.find(function (s) { return s.id === t.sub_department_id })
     return !!sd && addExpenseDeptIds.indexOf(sd.department_id) !== -1
   })
-  function sectionHead(tone, title, countText, note) {
+  // Closes a section and drops its lines, so nothing hidden still counts in
+  // the row total. Asks first only when there are lines to lose.
+  function closeSection(row, showKey, linesKey, what) {
+    var n = (row[linesKey] || []).length
+    if (n > 0 && !window.confirm('Remove ' + plural(n, what[0], what[1]) + ' from this row?')) return
+    var patch = {}
+    patch[showKey] = false
+    patch[linesKey] = []
+    patchRow(row.id, patch)
+  }
+  function sectionHead(tone, title, countText, note, onClose) {
     var t = TONES[tone]
     return (
       <div className={'px-4 py-2.5 border-b rounded-tr-[11px] ' + t.head}>
@@ -1060,6 +1071,12 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
           <Icon name={t.name} size={16} className={'shrink-0 ' + t.icon} />
           <span className="text-[14px] font-bold text-slate-900">{title}</span>
           {countText && <span className="text-[12px] font-medium text-slate-500">{countText}</span>}
+          {onClose && (
+            <button type="button" onClick={onClose} aria-label={'Close ' + title} title="Remove section"
+              className="ml-auto -mr-1.5 w-7 h-7 shrink-0 rounded-lg inline-flex items-center justify-center text-slate-400 hover:text-red-600 hover:bg-white/70 transition-colors">
+              <Icon name="close" size={14} />
+            </button>
+          )}
         </p>
         {note && <p className="mt-0.5 pl-6 text-[12px] text-slate-500">{note}</p>}
       </div>
@@ -1272,21 +1289,21 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
 
               {/* what to add to this row, and its total; a picked one opens just below */}
               <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100">
-                <div className="flex flex-wrap gap-2">
+                <div className="w-full sm:w-auto sm:flex-1 grid grid-cols-2 sm:grid-cols-4 gap-2">
                   <button onClick={function () { patchRow(row.id, { showInventory: !row.showInventory }) }}
-                    className={'inline-flex items-center gap-2 h-10 px-4 rounded-xl border text-[13px] font-semibold transition-colors ' + (row.showInventory ? 'bg-violet-50 border-violet-300 text-violet-700' : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50')}>
+                    className={'inline-flex items-center justify-center gap-2 h-10 px-3 sm:px-4 rounded-xl border text-[13px] font-semibold whitespace-nowrap transition-colors ' + (row.showInventory ? 'bg-violet-50 border-violet-300 text-violet-700' : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50')}>
                     <Icon name="box" size={15} /> Add Inventory
                   </button>
                   <button onClick={function () { patchRow(row.id, { showCasual: !row.showCasual }) }}
-                    className={'inline-flex items-center gap-2 h-10 px-4 rounded-xl border text-[13px] font-semibold transition-colors ' + (row.showCasual ? 'bg-violet-50 border-violet-300 text-violet-700' : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50')}>
+                    className={'inline-flex items-center justify-center gap-2 h-10 px-3 sm:px-4 rounded-xl border text-[13px] font-semibold whitespace-nowrap transition-colors ' + (row.showCasual ? 'bg-violet-50 border-violet-300 text-violet-700' : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50')}>
                     <Icon name="users" size={15} /> Add Casual
                   </button>
                   <button onClick={function () { patchRow(row.id, { showAddExpense: !row.showAddExpense }) }}
-                    className={'inline-flex items-center gap-2 h-10 px-4 rounded-xl border text-[13px] font-semibold transition-colors ' + (row.showAddExpense ? 'bg-amber-50 border-amber-300 text-amber-700' : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50')}>
+                    className={'inline-flex items-center justify-center gap-2 h-10 px-3 sm:px-4 rounded-xl border text-[13px] font-semibold whitespace-nowrap transition-colors ' + (row.showAddExpense ? 'bg-amber-50 border-amber-300 text-amber-700' : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50')}>
                     <Icon name="receipt" size={15} /> Add Expense
                   </button>
                   <button onClick={function () { patchRow(row.id, { showExpense: !row.showExpense }) }}
-                    className={'inline-flex items-center gap-2 h-10 px-4 rounded-xl border text-[13px] font-semibold transition-colors ' + (row.showExpense ? 'bg-emerald-50 border-emerald-300 text-emerald-700' : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50')}>
+                    className={'inline-flex items-center justify-center gap-2 h-10 px-3 sm:px-4 rounded-xl border text-[13px] font-semibold whitespace-nowrap transition-colors ' + (row.showExpense ? 'bg-emerald-50 border-emerald-300 text-emerald-700' : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50')}>
                     <Icon name="filter" size={15} /> Adjust Expense
                   </button>
                 </div>
@@ -1298,7 +1315,8 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
 
             {row.showInventory && (
               <div className={TONES.violet.box}>
-                {sectionHead('violet', 'Inventory used', row.inventoryRows.length ? plural(row.inventoryRows.length, 'item', 'items') : '')}
+                {sectionHead('violet', 'Inventory used', row.inventoryRows.length ? plural(row.inventoryRows.length, 'item', 'items') : '', null,
+                  function () { closeSection(row, 'showInventory', 'inventoryRows', ['item', 'items']) })}
                 {row.inventoryRows.length > 0 && (
                   <>
                     <div className={LINE_GRID + ' gap-2.5 px-4 pt-2.5 pb-1.5 border-b border-slate-100'}>
@@ -1379,7 +1397,8 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
 
             {row.showCasual && (
               <div className={TONES.sky.box}>
-                {sectionHead('sky', 'Casuals used', row.casualRows.length ? plural(row.casualRows.length, 'role', 'roles') : '')}
+                {sectionHead('sky', 'Casuals used', row.casualRows.length ? plural(row.casualRows.length, 'role', 'roles') : '', null,
+                  function () { closeSection(row, 'showCasual', 'casualRows', ['casual', 'casuals']) })}
                 {row.casualRows.length > 0 && (
                   <>
                     <div className={LINE_GRID + ' gap-2.5 px-4 pt-2.5 pb-1.5 border-b border-slate-100'}>
@@ -1426,7 +1445,8 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
             {row.showAddExpense && (
               <div className={TONES.amber.box}>
                 {sectionHead('amber', 'Expenses added', (row.addExpenseRows || []).length ? plural(row.addExpenseRows.length, 'expense', 'expenses') : '',
-                  'Catering/Venue expense types only — adds to this requisition the same as items and casuals.')}
+                  'Catering/Venue expense types only — adds to this requisition the same as items and casuals.',
+                  function () { closeSection(row, 'showAddExpense', 'addExpenseRows', ['expense', 'expenses']) })}
                 {(row.addExpenseRows || []).map(function (l) {
                   var isLineOpen = row.expandedExpenseLineId === l.id
                   // Every line but the one being actively edited collapses to
@@ -1450,66 +1470,65 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
                   var monthSoFar = l.expense_type_id ? monthTotalFor(l) : 0
                   var rangeTotal = l.expense_type_id ? rangeTotalFor(l) : null
                   return (
-                    <div key={l.id} className="px-4 py-3 border-b border-slate-100 space-y-2.5">
-                      <div className="flex items-start gap-2">
-                        <div className="flex-1 min-w-0 space-y-1.5">
-                          <ExpenseTypeFields value={l}
-                            onChange={function (patch) { changeAddExpenseField(row, l.id, patch) }}
-                            expTypes={addExpenseTypes} expSubTypes={expenseSubTypes}
-                            vendors={vendors} venues={venues} employees={employees} staff={staff} />
-                          {l.expense_type_id && (monthSoFar > 0 ? (
-                            <p className="text-[12px] text-slate-500">This month so far: <span className="font-semibold text-slate-700">{rupees(monthSoFar)}</span></p>
-                          ) : (
-                            <div className="text-[12px] text-slate-500 space-y-1">
-                              <p>No expenses recorded this month for this selection.</p>
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <span>Check a different period:</span>
-                                <input type="date" value={l.rangeFrom || ''} aria-label="Check from date"
-                                  onChange={function (e) { changeAddExpenseField(row, l.id, { rangeFrom: e.target.value }) }}
-                                  className="h-7 px-2 border border-slate-200 rounded-md text-[12px] text-slate-700" />
-                                <span>to</span>
-                                <input type="date" value={l.rangeTo || ''} aria-label="Check to date"
-                                  onChange={function (e) { changeAddExpenseField(row, l.id, { rangeTo: e.target.value }) }}
-                                  className="h-7 px-2 border border-slate-200 rounded-md text-[12px] text-slate-700" />
-                              </div>
-                              {rangeTotal !== null && (
-                                <p>Total in that period: <span className="font-semibold text-slate-700">{rupees(rangeTotal)}</span></p>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                        <div className="flex items-center gap-1 mt-1 shrink-0">
-                          {(row.addExpenseRows || []).length > 1 && (
-                            <button onClick={function () { patchRow(row.id, { expandedExpenseLineId: null }) }} aria-label="Collapse expense" title="Collapse"
-                              className={DEL_BTN + ' text-slate-400 hover:text-slate-600 hover:bg-slate-50'}>
-                              <Icon name="chevronUp" size={14} />
-                            </button>
+                    <div key={l.id} className="px-4 py-2.5 border-b border-slate-100 space-y-2">
+                      <ExpenseTypeFields value={l} noVoice pair
+                        onChange={function (patch) { changeAddExpenseField(row, l.id, patch) }}
+                        expTypes={addExpenseTypes} expSubTypes={expenseSubTypes}
+                        vendors={vendors} venues={venues} employees={employees} staff={staff} />
+                      {l.expense_type_id && (monthSoFar > 0 ? (
+                        <p className="text-[12px] text-slate-500">This month so far: <span className="font-semibold text-slate-700">{rupees(monthSoFar)}</span></p>
+                      ) : (l.showRange || l.rangeFrom || l.rangeTo) ? (
+                        <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-1.5">
+                          <input type="date" value={l.rangeFrom || ''} aria-label="Check from date"
+                            onChange={function (e) { changeAddExpenseField(row, l.id, { rangeFrom: e.target.value }) }}
+                            className="w-full min-w-0 h-8 px-1.5 bg-white border border-slate-200 rounded-md text-[12px] text-slate-700 focus:outline-none focus:border-violet-500" />
+                          <span className="text-[11px] text-slate-400">to</span>
+                          <input type="date" value={l.rangeTo || ''} aria-label="Check to date"
+                            onChange={function (e) { changeAddExpenseField(row, l.id, { rangeTo: e.target.value }) }}
+                            className="w-full min-w-0 h-8 px-1.5 bg-white border border-slate-200 rounded-md text-[12px] text-slate-700 focus:outline-none focus:border-violet-500" />
+                          {rangeTotal !== null && (
+                            <p className="col-span-3 text-[12px] text-slate-500">Period total <span className="font-bold text-slate-800">{rupees(rangeTotal)}</span></p>
                           )}
-                          <button onClick={function () { removeAddExpenseRow(row, l.id) }} aria-label="Remove expense" title="Remove" className={DEL_BTN}>
-                            <Icon name="trash" size={14} />
-                          </button>
                         </div>
-                      </div>
-                      <div className={LINE_GRID + ' gap-2.5 items-center sm:pr-10'}>
-                        <span className={TH + ' ' + LINE_NAME}>Qty / Rate / Amount</span>
-                        <input type="number" value={l.qty} onChange={function (e) { changeAddExpenseQtyRate(row, l.id, { qty: Number(e.target.value) || 0 }) }} placeholder="0" aria-label="Quantity"
-                          className={NUM_IN} style={{ fontSize: '15px' }} />
+                      ) : (
+                        <p className="text-[12px] text-slate-500">
+                          No expense this month ·{' '}
+                          <button type="button" onClick={function () { changeAddExpenseField(row, l.id, { showRange: true }) }}
+                            className="font-semibold text-violet-600 hover:text-violet-700">Check another period</button>
+                        </p>
+                      ))}
+                      <div className="grid grid-cols-[minmax(0,0.8fr)_minmax(0,1fr)_minmax(0,1.2fr)] gap-2">
                         <span className="relative">
-                          <span aria-hidden="true" className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[13px] text-slate-400 pointer-events-none">₹</span>
+                          <span aria-hidden="true" className="absolute left-2 top-1/2 -translate-y-1/2 text-[11px] font-medium text-slate-400 pointer-events-none">Qty</span>
+                          <input type="number" value={l.qty} onChange={function (e) { changeAddExpenseQtyRate(row, l.id, { qty: Number(e.target.value) || 0 }) }} placeholder="0" aria-label="Quantity"
+                            className={NUM_IN + ' pl-8'} style={{ fontSize: '15px' }} />
+                        </span>
+                        <span className="relative">
+                          <span aria-hidden="true" className="absolute left-2 top-1/2 -translate-y-1/2 text-[11px] font-medium text-slate-400 pointer-events-none">Rate</span>
                           <input type="number" value={l.ratePaise === '' ? '' : l.ratePaise / 100} onChange={function (e) { changeAddExpenseQtyRate(row, l.id, { ratePaise: Math.round((Number(e.target.value) || 0) * 100) }) }} placeholder="0" aria-label="Rate"
-                            className={NUM_IN + ' pl-6'} style={{ fontSize: '15px' }} />
+                            className={NUM_IN + ' pl-9'} style={{ fontSize: '15px' }} />
                         </span>
                         <span className="relative">
-                          <span aria-hidden="true" className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[13px] text-slate-400 pointer-events-none">₹</span>
+                          <span aria-hidden="true" className="absolute left-2 top-1/2 -translate-y-1/2 text-[11px] font-medium text-slate-400 pointer-events-none">Amt</span>
                           <input type="number" value={l.amountPaise === '' ? '' : l.amountPaise / 100} onChange={function (e) { changeAddExpenseAmount(row, l.id, Math.round((Number(e.target.value) || 0) * 100)) }} placeholder="0" aria-label="Amount"
-                            className={NUM_IN + ' pl-6 font-bold text-slate-900'} style={{ fontSize: '15px' }} />
+                            className={NUM_IN + ' pl-9 font-bold text-slate-900'} style={{ fontSize: '15px' }} />
                         </span>
-                        <span></span>
                       </div>
-                      <div className="sm:pr-10">
-                        <label className={LABEL}>Remarks (optional)</label>
-                        <input type="text" value={l.remarks} onChange={function (e) { changeAddExpenseField(row, l.id, { remarks: e.target.value }) }}
-                          className={CTRL} style={{ fontSize: '15px' }} />
+                      <div className="flex items-center gap-1">
+                        <div className="flex-1 min-w-0">
+                          <VoiceInput value={l.remarks} onChange={function (e) { changeAddExpenseField(row, l.id, { remarks: e.target.value }) }}
+                            placeholder="Remarks (optional)" aria-label="Remarks"
+                            className={CTRL.replace('h-10', 'h-9')} style={{ fontSize: '15px' }} />
+                        </div>
+                        {(row.addExpenseRows || []).length > 1 && (
+                          <button onClick={function () { patchRow(row.id, { expandedExpenseLineId: null }) }} aria-label="Collapse expense" title="Collapse"
+                            className={DEL_BTN + ' shrink-0 text-slate-400 hover:text-slate-600 hover:bg-slate-50'}>
+                            <Icon name="chevronUp" size={14} />
+                          </button>
+                        )}
+                        <button onClick={function () { removeAddExpenseRow(row, l.id) }} aria-label="Remove expense" title="Remove" className={DEL_BTN + ' shrink-0'}>
+                          <Icon name="trash" size={14} />
+                        </button>
                       </div>
                     </div>
                   )
@@ -1528,7 +1547,8 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
             {row.showExpense && (
               <div className={TONES.emerald.box}>
                 {sectionHead('emerald', 'Expense credits', row.expenseRows.length ? plural(row.expenseRows.length, 'credit', 'credits') : '',
-                  "Credits the chosen expense sub-type's ledger, and takes the same amount off this requisition.")}
+                  "Credits the chosen expense sub-type's ledger, and takes the same amount off this requisition.",
+                  function () { closeSection(row, 'showExpense', 'expenseRows', ['credit', 'credits']) })}
                 {row.expenseRows.map(function (l) {
                   return (
                     <div key={l.id} className="px-4 py-3 border-b border-slate-100 space-y-2.5">
