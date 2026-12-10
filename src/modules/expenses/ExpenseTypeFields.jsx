@@ -6,7 +6,11 @@ import SearchDropdown from '../../components/ui/SearchDropdown'
 // (both the From and To row) and the Store Requisition "Adjust Expense"
 // line, so the two can't drift into two different renderers for the same
 // sub-type definition.
-function ExpenseTypeFields({ value, onChange, expTypes, expSubTypes, stacked, quiet, vendors, venues, employees, staff }) {
+// noVoice: drop the mic buttons without changing the layout.
+// pair: Type and Sub-type stay side by side even on a phone, with short
+// placeholders, for forms that need to stay compact.
+function ExpenseTypeFields({ value, onChange, expTypes, expSubTypes, stacked, quiet, noVoice, pair, vendors, venues, employees, staff }) {
+  var nv = !!(noVoice || stacked)
   var etId = Number(value.expense_type_id) || 0
   var subId = Number(value.expense_sub_type_id) || 0
   var subs = expSubTypes.filter(function (s) { return s.expense_type_id === etId })
@@ -55,20 +59,30 @@ function ExpenseTypeFields({ value, onChange, expTypes, expSubTypes, stacked, qu
 
   function renderExtraField(field) {
     var val = (value.meta || {})[field.key] || ''
+    // pair: the field's name moves into the placeholder instead of a label
+    // line above it, which roughly halves each field's height.
+    var ph = field.label + (field.required ? ' *' : '')
     if (field.type === 'lookup') {
       return (
-        <SearchDropdown key={field.key} label={field.label + (field.required ? ' *' : '')}
+        <SearchDropdown key={field.key} label={pair ? undefined : ph}
           items={itemsForSource(field.source, field.allowed_dept_ids)}
           value={val} onChange={function (v) { setMeta(field.key, v) }}
-          placeholder={'Select ' + field.label + '...'} noVoice={stacked} inlineVoice={quiet} />
+          placeholder={pair ? ph : 'Select ' + field.label + '...'} noVoice={nv} inlineVoice={quiet} />
+      )
+    }
+    if (pair && (field.type === 'text' || field.type === 'number' || !field.type)) {
+      return (
+        <input key={field.key} type={field.type === 'number' ? 'number' : 'text'} inputMode={field.type === 'number' ? 'numeric' : undefined}
+          value={val} onChange={function (e) { setMeta(field.key, e.target.value) }}
+          placeholder={ph} aria-label={field.label} title={field.label} className={fieldCls} style={fieldSty} />
       )
     }
     if (field.type === 'select') {
       return (
         <div key={field.key}>
-          <label className="block text-[11px] font-semibold text-slate-600 mb-1">{field.label}{field.required && <span className="text-red-500"> *</span>}</label>
-          <select value={val} onChange={function (e) { setMeta(field.key, e.target.value) }} className={fieldCls + ' bg-white'} style={fieldSty}>
-            <option value="">Select...</option>
+          {!pair && <label className="block text-[11px] font-semibold text-slate-600 mb-1">{field.label}{field.required && <span className="text-red-500"> *</span>}</label>}
+          <select value={val} onChange={function (e) { setMeta(field.key, e.target.value) }} aria-label={field.label} className={fieldCls + ' bg-white'} style={fieldSty}>
+            <option value="">{pair ? ph : 'Select...'}</option>
             {(field.options || []).map(function (opt) { return <option key={opt} value={opt}>{opt}</option> })}
           </select>
         </div>
@@ -107,20 +121,28 @@ function ExpenseTypeFields({ value, onChange, expTypes, expSubTypes, stacked, qu
   }
 
   return (
-    <div className={stacked ? "space-y-2.5" : "grid grid-cols-1 sm:grid-cols-2 gap-2.5"}>
-      <SearchDropdown items={etItems} noVoice={stacked} inlineVoice={quiet}
+    <div className={stacked ? "space-y-2.5" : pair ? "grid grid-cols-2 gap-2" : "grid grid-cols-1 sm:grid-cols-2 gap-2.5"}>
+      <SearchDropdown items={etItems} noVoice={nv} inlineVoice={quiet}
         value={value.expense_type_id}
         onChange={function (v) { onChange({ expense_type_id: v, expense_sub_type_id: '', meta: {} }) }}
-        placeholder="Search expense type..." />
-      <SearchDropdown items={subItems} noVoice={stacked} inlineVoice={quiet}
+        placeholder={pair ? 'Expense type' : 'Search expense type...'} />
+      <SearchDropdown items={subItems} noVoice={nv} inlineVoice={quiet}
         value={value.expense_sub_type_id}
         onChange={function (v) { onChange({ expense_sub_type_id: v, meta: {} }) }}
-        placeholder={!etId ? 'Pick a type first' : (subs.length === 0 ? 'No sub-types' : 'Sub-type (optional)')} />
-      {extraFields.length > 0 && (
+        placeholder={pair ? (!etId ? 'Sub-type' : (subs.length === 0 ? 'No sub-types' : 'Sub-type')) : (!etId ? 'Pick a type first' : (subs.length === 0 ? 'No sub-types' : 'Sub-type (optional)'))} />
+      {extraFields.length > 0 && (pair ? (
+        <div className="col-span-2 grid grid-cols-2 gap-2">
+          {extraFields.map(function (f, i) {
+            // Textareas, and an odd last field, take the full width.
+            var full = f.type === 'textarea' || (i === extraFields.length - 1 && extraFields.length % 2 === 1)
+            return <div key={f.key} className={'min-w-0 ' + (full ? 'col-span-2' : '')}>{renderExtraField(f)}</div>
+          })}
+        </div>
+      ) : (
         <div className={(stacked ? "" : "sm:col-span-2") + " space-y-2.5"}>
           {extraFields.map(renderExtraField)}
         </div>
-      )}
+      ))}
     </div>
   )
 }
