@@ -155,8 +155,12 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
   var [departments, setDepartments] = useState([])
   var [subDepartments, setSubDepartments] = useState([])
   var [casualRoster, setCasualRoster] = useState([])
-  // Month-to-date reference totals for "Add Expense" lines — [{ expense_type_id, expense_sub_type_id, amount_paise }], current calendar month only.
-  var [monthTotals, setMonthTotals] = useState([])
+  // Full history of "Add Expense" lines — [{ expense_type_id, expense_sub_type_id, meta, amount_paise, date }] —
+  // fetched once and filtered/summed client-side (by type, sub-type, the
+  // current line's own extra-field values, and either the current month or
+  // a user-picked date range), since meta is arbitrary per sub-type and
+  // can't be pre-aggregated in a DB view.
+  var [expenseLineHistory, setExpenseLineHistory] = useState([])
 
   var [deptRows, setDeptRows] = useState([emptyDeptRow(1)])
   // Accordion, not independent toggles — one dept row open at a time, every
@@ -301,13 +305,8 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
       .then(function (res) { setSubDepartments(res.data || []) })
     supabase.from('casual_roster').select('id, department_id, sub_department_id, casual_type, rate_type, rate_paise').eq('is_active', true).order('casual_type')
       .then(function (res) { setCasualRoster(res.data || []) })
-    // Plain local-date string math — date_from and the view's own `month`
-    // column are bare SQL dates with no time component, so there's no IST
-    // conversion to get right here.
-    var now = new Date()
-    var monthStart = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-01'
-    supabase.from('v_store_req_expense_month_totals').select('expense_type_id, expense_sub_type_id, amount_paise').eq('month', monthStart)
-      .then(function (res) { setMonthTotals(res.data || []) })
+    supabase.from('v_store_req_expense_lines_dated').select('expense_type_id, expense_sub_type_id, meta, amount_paise, date')
+      .then(function (res) { setExpenseLineHistory(res.data || []) })
   }, [])
 
   // Editing loads the saved dept rows/items/casuals back into the exact same
@@ -391,7 +390,7 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
               expense_sub_type_id: l.expense_sub_type_id != null ? String(l.expense_sub_type_id) : '',
               meta: l.meta || {},
               qty: Number(l.qty), ratePaise: l.rate_paise, amountPaise: l.amount_paise,
-              remarks: l.remarks || '',
+              remarks: l.remarks || '', rangeFrom: '', rangeTo: '',
             }
           })
           var rowReqImages = (dr.req_image_paths || []).map(function (p) {
@@ -742,7 +741,7 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
   function addAddExpenseRow(row) {
     var lineId = nextLineId
     setNextLineId(function (n) { return n + 1 })
-    var newLine = { id: lineId, expense_type_id: '', expense_sub_type_id: '', meta: {}, qty: 1, ratePaise: 0, amountPaise: 0, remarks: '' }
+    var newLine = { id: lineId, expense_type_id: '', expense_sub_type_id: '', meta: {}, qty: 1, ratePaise: 0, amountPaise: 0, remarks: '', rangeFrom: '', rangeTo: '' }
     // The new line is the one the user's about to fill in, so it opens; every
     // previously-added line collapses to its pill to save space.
     patchRow(row.id, { addExpenseRows: (row.addExpenseRows || []).concat([newLine]), expandedExpenseLineId: lineId })
@@ -776,12 +775,41 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
   function rowAddExpenseSubtotal(row) {
     return (row.addExpenseRows || []).reduce(function (s, l) { return s + (Number(l.amountPaise) || 0) }, 0)
   }
-  function monthTotalFor(etId, subId) {
-    var et = Number(etId) || 0
-    var sub = subId ? Number(subId) : null
-    return monthTotals.filter(function (m) {
-      return m.expense_type_id === et && (m.expense_sub_type_id || null) === sub
-    }).reduce(function (s, m) { return s + (m.amount_paise || 0) }, 0)
+  // A line's own extra-field values (e.g. KIT-Purchase's "Purchase Type")
+  // narrow the match — a historical line only counts if every extra field
+  // the current line has actually filled in agrees. A blank/unset field on
+  // the current line doesn't narrow anything (same as today, before any
+  // extra field is picked).
+  function expenseMetaMatches(curMeta, histMeta) {
+    var cm = curMeta || {}, hm = histMeta || {}
+    for (var k in cm) {
+      if (!cm[k]) continue
+      if (hm[k] !== cm[k]) return false
+    }
+    return true
+  }
+  function expenseLineMatches(l, h) {
+    var et = Number(l.expense_type_id) || 0
+    var sub = l.expense_sub_type_id ? Number(l.expense_sub_type_id) : null
+    return h.expense_type_id === et && (h.expense_sub_type_id || null) === sub && expenseMetaMatches(l.meta, h.meta)
+  }
+  function monthTotalFor(l) {
+    // Plain local-date string math — date_from (surfaced here as `date`) is
+    // a bare SQL date with no time component, so there's no IST conversion
+    // to get right, and 'YYYY-MM-DD' strings compare chronologically as-is.
+    var now = new Date()
+    var monthStart = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-01'
+    return expenseLineHistory.filter(function (h) {
+      return expenseLineMatches(l, h) && h.date >= monthStart
+    }).reduce(function (s, h) { return s + (h.amount_paise || 0) }, 0)
+  }
+  // The user-picked fallback period, once the current month has nothing to
+  // show — null until both ends of the range are set.
+  function rangeTotalFor(l) {
+    if (!l.rangeFrom || !l.rangeTo) return null
+    return expenseLineHistory.filter(function (h) {
+      return expenseLineMatches(l, h) && h.date >= l.rangeFrom && h.date <= l.rangeTo
+    }).reduce(function (s, h) { return s + (h.amount_paise || 0) }, 0)
   }
   function expenseLineLabel(l) {
     var et = expenseTypes.find(function (t) { return String(t.id) === String(l.expense_type_id) })
@@ -1339,7 +1367,8 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
                       </div>
                     )
                   }
-                  var monthSoFar = monthTotalFor(l.expense_type_id, l.expense_sub_type_id)
+                  var monthSoFar = l.expense_type_id ? monthTotalFor(l) : 0
+                  var rangeTotal = l.expense_type_id ? rangeTotalFor(l) : null
                   return (
                     <div key={l.id} className="px-4 py-3 border-b border-slate-100 space-y-2.5">
                       <div className="flex items-start gap-2">
@@ -1348,9 +1377,26 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
                             onChange={function (patch) { changeAddExpenseField(row, l.id, patch) }}
                             expTypes={addExpenseTypes} expSubTypes={expenseSubTypes}
                             vendors={vendors} venues={venues} employees={employees} staff={staff} />
-                          {l.expense_type_id && monthSoFar > 0 && (
+                          {l.expense_type_id && (monthSoFar > 0 ? (
                             <p className="text-[12px] text-slate-500">This month so far: <span className="font-semibold text-slate-700">{rupees(monthSoFar)}</span></p>
-                          )}
+                          ) : (
+                            <div className="text-[12px] text-slate-500 space-y-1">
+                              <p>No expenses recorded this month for this selection.</p>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span>Check a different period:</span>
+                                <input type="date" value={l.rangeFrom || ''} aria-label="Check from date"
+                                  onChange={function (e) { changeAddExpenseField(row, l.id, { rangeFrom: e.target.value }) }}
+                                  className="h-7 px-2 border border-slate-200 rounded-md text-[12px] text-slate-700" />
+                                <span>to</span>
+                                <input type="date" value={l.rangeTo || ''} aria-label="Check to date"
+                                  onChange={function (e) { changeAddExpenseField(row, l.id, { rangeTo: e.target.value }) }}
+                                  className="h-7 px-2 border border-slate-200 rounded-md text-[12px] text-slate-700" />
+                              </div>
+                              {rangeTotal !== null && (
+                                <p>Total in that period: <span className="font-semibold text-slate-700">{rupees(rangeTotal)}</span></p>
+                              )}
+                            </div>
+                          ))}
                         </div>
                         <div className="flex items-center gap-1 mt-1 shrink-0">
                           {(row.addExpenseRows || []).length > 1 && (
