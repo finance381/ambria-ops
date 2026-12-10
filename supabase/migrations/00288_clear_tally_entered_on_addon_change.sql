@@ -28,11 +28,14 @@ BEGIN
   IF p_qty IS NULL OR p_qty <= 0 THEN
     RAISE EXCEPTION 'fn_add_event_addon: qty must be positive';
   END IF;
-  IF p_rate_paise IS NULL OR p_rate_paise < 0 THEN
-    RAISE EXCEPTION 'fn_add_event_addon: rate cannot be negative';
+  IF p_rate_paise IS NULL THEN
+    RAISE EXCEPTION 'fn_add_event_addon: rate is required';
   END IF;
-  IF p_amount_paise IS NULL OR p_amount_paise < 0 THEN
-    RAISE EXCEPTION 'fn_add_event_addon: amount cannot be negative';
+  IF p_amount_paise IS NULL THEN
+    RAISE EXCEPTION 'fn_add_event_addon: amount is required';
+  END IF;
+  IF p_description IS NULL OR btrim(p_description) = '' THEN
+    RAISE EXCEPTION 'fn_add_event_addon: description is required';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM public.events WHERE id = p_event_id) THEN
     RAISE EXCEPTION 'fn_add_event_addon: event % not found', p_event_id;
@@ -42,7 +45,7 @@ BEGIN
   END IF;
 
   INSERT INTO public.event_addons (event_id, name, qty, rate_paise, amount_paise, description, created_by)
-  VALUES (p_event_id, btrim(p_name), p_qty, p_rate_paise, p_amount_paise, NULLIF(btrim(COALESCE(p_description, '')), ''), auth.uid())
+  VALUES (p_event_id, btrim(p_name), p_qty, p_rate_paise, p_amount_paise, btrim(p_description), auth.uid())
   RETURNING id INTO v_id;
 
   UPDATE public.events SET tally_entered_by = NULL, tally_entered_at = NULL
