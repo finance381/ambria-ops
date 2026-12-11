@@ -745,14 +745,22 @@ function ContractList({ profile, deepLinkContractId }) {
       (c.venue_name || '').toLowerCase().indexOf(searchLower) !== -1
     var matchVenue = !venueFilter || c.venue_name === venueFilter
     var matchDept = !deptFilter || c.department === deptFilter
-    var matchEntered = !enteredFilter || (enteredFilter === 'yes' ? !!c.tally_entered_by : !c.tally_entered_by)
     var matchVenueType = !venueTypeFilter || c.contract_type === (venueTypeFilter === 'outdoor' ? 'O' : 'I')
     var matchSales = !salesFilter || salespersonOf(c) === salesFilter
     var matchSession = !sessionFilter || c.session === sessionFilter
     var matchTentative = !tentativeFilter || (tentativeFilter === 'yes' ? !!c.is_tentative : !c.is_tentative)
     var cDate = (c.function_date || c.contract_date || '').slice(0, 10)
     var matchDate = (!dateFrom || !cDate || cDate >= dateFrom) && (!dateTo || !cDate || cDate <= dateTo)
-    return matchSearch && matchVenue && matchDept && matchEntered && matchVenueType && matchSales && matchSession && matchTentative && matchDate
+    return matchSearch && matchVenue && matchDept && matchVenueType && matchSales && matchSession && matchTentative && matchDate
+  }
+
+  // Entered-in-Tally filter is checked against the card's OWN function rows
+  // only (g.rows) -- never folded-in add-on/linked-venue rows -- so a card
+  // whose own function(s) are all entered drops out of "Not entered" even
+  // when a linked add-on still needs entry; the add-on badge (see addonRows
+  // below) is what surfaces that instead.
+  function rowMatchesEntered(c) {
+    return !enteredFilter || (enteredFilter === 'yes' ? !!c.tally_entered_by : !c.tally_entered_by)
   }
 
   // One group per contract (contract_no + department) rather than one row
@@ -880,7 +888,7 @@ function ContractList({ profile, deepLinkContractId }) {
     if (g.linkedVenue) out = out.concat(g.linkedVenue.rows)
     return out
   }
-  groups = groups.filter(function (g) { return allRowsOf(g).some(rowMatchesFilters) })
+  groups = groups.filter(function (g) { return allRowsOf(g).some(rowMatchesFilters) && g.rows.some(rowMatchesEntered) })
 
   var totalPages = Math.ceil(groups.length / perPage)
   var pagedGroups = groups.slice((page - 1) * perPage, page * perPage)
