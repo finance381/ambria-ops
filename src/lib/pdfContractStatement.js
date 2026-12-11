@@ -456,14 +456,14 @@ async function drawTransactionsPage(doc, FONT, autoTable, d) {
     },
   })
 
-  // The summary strip needs ~34mm clear below the table (taller now that
-  // Total Pending sits in it as a second line) -- if the table's own
-  // pagination left its last page nearly full, this pushes the strip onto a
-  // fresh page instead of overlapping the footer.
+  // The summary strip needs ~44mm clear below the table (taller now that
+  // Total Package and Total Pending sit in it as two extra lines) -- if the
+  // table's own pagination left its last page nearly full, this pushes the
+  // strip onto a fresh page instead of overlapping the footer.
   var afterY = doc.lastAutoTable.finalY + 8
-  afterY = ensureSpace(doc, FONT, afterY, 34, d)
+  afterY = ensureSpace(doc, FONT, afterY, 44, d)
   doc.setDrawColor(238, 240, 243); doc.setFillColor(248, 249, 251)
-  doc.roundedRect(MARGIN, afterY, PAGE_RIGHT - MARGIN, 22, 1.5, 1.5, 'FD')
+  doc.roundedRect(MARGIN, afterY, PAGE_RIGHT - MARGIN, 30, 1.5, 1.5, 'FD')
   doc.setFont(FONT, 'normal'); doc.setFontSize(9); doc.setTextColor(GREEN[0], GREEN[1], GREEN[2])
   doc.text('In ' + fmt(d.totals.inPaise), MARGIN + 4, afterY + 9)
   doc.setTextColor(DARK[0], DARK[1], DARK[2])
@@ -473,15 +473,19 @@ async function drawTransactionsPage(doc, FONT, autoTable, d) {
   doc.setDrawColor(230, 231, 235); doc.setLineWidth(0.15)
   doc.line(MARGIN + 4, afterY + 12.5, PAGE_RIGHT - 4, afterY + 12.5)
   doc.setFont(FONT, 'normal'); doc.setFontSize(9); doc.setTextColor(GRAY[0], GRAY[1], GRAY[2])
-  doc.text('Total Pending', MARGIN + 4, afterY + 19)
+  doc.text('Total Package', MARGIN + 4, afterY + 19)
+  doc.setFont(FONT, 'bold'); doc.setFontSize(10); doc.setTextColor(DARK[0], DARK[1], DARK[2])
+  doc.text(fmt(d.totalDealPaise), PAGE_RIGHT - 4, afterY + 19, { align: 'right' })
+  doc.setFont(FONT, 'normal'); doc.setFontSize(9); doc.setTextColor(GRAY[0], GRAY[1], GRAY[2])
+  doc.text('Total Pending', MARGIN + 4, afterY + 26)
   doc.setFont(FONT, 'bold'); doc.setFontSize(10)
   var pendColor = d.totalPendingPaise > 0 ? DARK : GREEN
   doc.setTextColor(pendColor[0], pendColor[1], pendColor[2])
-  doc.text(fmt(d.totalPendingPaise), PAGE_RIGHT - 4, afterY + 19, { align: 'right' })
+  doc.text(fmt(d.totalPendingPaise), PAGE_RIGHT - 4, afterY + 26, { align: 'right' })
 
   doc.setFont(FONT, 'normal'); doc.setFontSize(7.5); doc.setTextColor(MUTED[0], MUTED[1], MUTED[2])
-  doc.text('In / Out / Net above are totalled from exactly the rows listed — a cancelled entry counts toward', MARGIN, afterY + 28)
-  doc.text('neither; its reversal (where one exists) counts toward Out.', MARGIN, afterY + 32)
+  doc.text('In / Out / Net above are totalled from exactly the rows listed — a cancelled entry counts toward', MARGIN, afterY + 36)
+  doc.text('neither; its reversal (where one exists) counts toward Out.', MARGIN, afterY + 40)
 }
 
 export async function generateContractStatementPdf(d) {
