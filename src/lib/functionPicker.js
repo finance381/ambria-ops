@@ -375,3 +375,158 @@ export async function loadFullContractPool(contractNo, department) {
     .is('merged_into_id', null)
   return res.data || []
 }
+
+var POOL_LINK_COLS = FUNC_PICKER_COLS + ', manual_addon_contract_no, manual_addon_department, manual_venue_link_contract_no, merged_into_id'
+
+// A Decor/Entertainment contract's own Venue anchor -- a manual link
+// (fn_link_addon_contract) always wins when present; otherwise the same
+// guest+venue auto-match ContractList.jsx's own consolidation pass applies,
+// confirmed by sharing at least one function date (or either side having
+// none). Mirrors ContractList.jsx's venueGroupsByKey/manualTarget logic
+// exactly, just resolved by direct query instead of off whatever page of
+// contracts that screen's own filters happened to have already loaded.
+async function findVenueAnchorForAddon(addon) {
+  if (!addon.contract_no) return null
+  if (addon.manual_addon_contract_no && (addon.manual_addon_department || 'Venue') === 'Venue') {
+    var linkedRes = await supabase.from('events').select(POOL_LINK_COLS)
+      .eq('contract_no', addon.manual_addon_contract_no).eq('department', 'Venue').is('merged_into_id', null)
+    var linked = (linkedRes.data || [])[0] || null
+    // Same fallthrough ContractList.jsx's own consolidation allows: a manual
+    // link pointing at a contract with no live rows left (e.g. the add-on
+    // was unlinked on the Venue side, or that contract itself was cancelled)
+    // shouldn't dead-end this lookup when a guest+venue auto-match can still
+    // find the real one.
+    if (linked) return linked
+  }
+  if (!addon.client_name || !addon.venue_name) return null
+  // Checked against every function date across the ADD-ON'S OWN pool (a
+  // multi-function Decor/Entertainment contract), not just the single row
+  // passed in -- a sibling function's date can be the one that actually
+  // overlaps the Venue contract's own dates even when this particular row's
+  // doesn't.
+  var addonPool = await loadFullContractPool(addon.contract_no, addon.department)
+  if (addonPool.length === 0) addonPool = [addon]
+  var addonDates = {}
+  var addonHasDate = false
+  addonPool.forEach(function (r) { if (r.function_date) { addonDates[r.function_date] = true; addonHasDate = true } })
+  var candRes = await supabase.from('events').select(POOL_LINK_COLS)
+    .eq('department', 'Venue').ilike('client_name', addon.client_name).ilike('venue_name', addon.venue_name)
+    .is('merged_into_id', null)
+  var byContract = {}
+  ;(candRes.data || []).forEach(function (r) { (byContract[r.contract_no] = byContract[r.contract_no] || []).push(r) })
+  var matchNo = Object.keys(byContract).find(function (cno) {
+    var grp = byContract[cno]
+    return !addonHasDate || grp.some(function (r) { return addonDates[r.function_date] })
+  })
+  return matchNo ? byContract[matchNo][0] : null
+}
+
+// Every Decor/Entertainment contract linked to this Venue contract — either
+// explicitly (manual_addon_contract_no) or by the same automatic guest+venue
+// match, sharing at least one of the Venue contract's own function dates
+// (venueDates, already pooled across every function under it). A contract
+// manually linked elsewhere never also auto-matches here (explicit always
+// wins, same as ContractList.jsx's "first match sticks" rule).
+async function addonsForVenue(venueContractNo, clientName, venueName, venueDates) {
+  var manualRes = await supabase.from('events').select(POOL_LINK_COLS)
+    .in('department', ['Decor', 'Entertainment'])
+    .eq('manual_addon_contract_no', venueContractNo)
+    .is('merged_into_id', null)
+  var autoRes = (clientName && venueName)
+    ? await supabase.from('events').select(POOL_LINK_COLS)
+        .in('department', ['Decor', 'Entertainment'])
+        .ilike('client_name', clientName).ilike('venue_name', venueName)
+        .is('merged_into_id', null)
+    : { data: [] }
+  var picked = {}
+  ;(manualRes.data || []).forEach(function (r) {
+    if ((r.manual_addon_department || 'Venue') === 'Venue') picked[r.department + '|' + r.contract_no] = r
+  })
+  ;(autoRes.data || []).forEach(function (r) {
+    var key = r.department + '|' + r.contract_no
+    if (picked[key] || r.manual_addon_contract_no) return
+    if (!r.function_date || venueDates[r.function_date]) picked[key] = r
+  })
+  return Object.keys(picked).map(function (k) { return picked[k] })
+}
+
+// Resolves every contract genuinely linked to the one function a Wallet
+// Collect / balance screen is acting against -- the same consolidation
+// ContractList.jsx already applies when it folds a Venue card's Decor/
+// Entertainment add-ons and a manually-linked second Venue contract into one
+// combined deal (see its venueGroupsByKey/addon-fold/linkedVenue-fold pass),
+// but resolved directly against the DB for just this one function, not off
+// whatever page of contracts ContractList.jsx's own date/search filters
+// happened to have already loaded -- that pass has its own blind spot (a
+// linked add-on outside the current list's date-range filter doesn't resolve
+// there either, see its own "not showing here because that contract isn't in
+// the current list" note). Confirmed live (contract #00295's sibling case):
+// Wallet Collect's own "Contract collection history" was missing 3 of 4 real
+// collections, all logged against a linked contract this screen never knew
+// to look for.
+//
+// Returns "primaries" -- one representative row per linked contract, the
+// exact shape fetchConsolidatedContractBalance (contractBalance.js) already
+// expects, and loadFullContractPool/loadLmsPayments can each be called with
+// (one per entry) to build the full flattened event-id / LMS-history pool.
+// A non-Venue, non-linked pick (or one with no contract_no at all, e.g. a
+// tentative event) just returns itself, same as every narrower caller today.
+export async function resolveContractPool(primaryId) {
+  if (!primaryId) return []
+  var primaryRes = await supabase.from('events').select(POOL_LINK_COLS).eq('id', Number(primaryId)).maybeSingle()
+  var primary = primaryRes.data
+  if (!primary || !primary.contract_no) return primary ? [primary] : []
+
+  var venueAnchor = primary.department === 'Venue' ? primary : await findVenueAnchorForAddon(primary)
+  if (!venueAnchor) return [primary]
+
+  async function venueWithAddons(venueRow) {
+    var pool = await loadFullContractPool(venueRow.contract_no, 'Venue')
+    if (pool.length === 0) pool = [venueRow]
+    var dates = {}
+    pool.forEach(function (r) { if (r.function_date) dates[r.function_date] = true })
+    var addons = await addonsForVenue(venueRow.contract_no, venueRow.client_name, venueRow.venue_name, dates)
+    return [venueRow].concat(addons)
+  }
+
+  var primaries = await venueWithAddons(venueAnchor)
+
+  // A second Venue contract manually linked either direction (fn_link_venue_
+  // contracts) -- its own add-ons fold in too, same as ContractList.jsx's
+  // linkedVenue fold. Only one level deep, same as that fold -- a chain is
+  // refused at the RPC level (00227) and never expected here either.
+  //
+  // Needs POOL_LINK_COLS specifically, not loadFullContractPool's plain
+  // FUNC_PICKER_COLS -- fn_link_venue_contracts (00227) only ever writes
+  // manual_venue_link_contract_no onto the SECONDARY contract's own rows, so
+  // when venueAnchor IS the secondary, this column has to come off its own
+  // pool read, not off a column list that never carried it (which always
+  // left linkNo undefined, silently skipping straight to the reverse lookup
+  // below -- correct only when venueAnchor is the PRIMARY side).
+  var venuePoolRes = await supabase.from('events').select(POOL_LINK_COLS)
+    .eq('contract_no', venueAnchor.contract_no).eq('department', 'Venue').is('merged_into_id', null)
+  var venuePool = venuePoolRes.data || []
+  var linkNo = venuePool.map(function (r) { return r.manual_venue_link_contract_no }).filter(Boolean)[0]
+  var linkedVenue = null
+  if (linkNo && linkNo !== venueAnchor.contract_no) {
+    var linkedRes = await supabase.from('events').select(POOL_LINK_COLS)
+      .eq('contract_no', linkNo).eq('department', 'Venue').is('merged_into_id', null)
+    linkedVenue = (linkedRes.data || [])[0] || null
+  } else {
+    var reverseRes = await supabase.from('events').select(POOL_LINK_COLS)
+      .eq('department', 'Venue').eq('manual_venue_link_contract_no', venueAnchor.contract_no).is('merged_into_id', null)
+    linkedVenue = (reverseRes.data || [])[0] || null
+  }
+  if (linkedVenue && linkedVenue.contract_no !== venueAnchor.contract_no) {
+    primaries = primaries.concat(await venueWithAddons(linkedVenue))
+  }
+
+  // The original pick is always included, even if it somehow fell outside
+  // every match above (should never happen once a venueAnchor was found,
+  // but a missing primary here would silently drop real money from the
+  // screen that started this whole lookup).
+  var byKey = {}
+  primaries.forEach(function (r) { byKey[r.department + '|' + r.contract_no] = r })
+  byKey[primary.department + '|' + primary.contract_no] = primary
+  return Object.keys(byKey).map(function (k) { return byKey[k] })
+}

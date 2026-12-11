@@ -14,8 +14,8 @@ import { scrollToTopOf } from '../../lib/scrollToTop'
 import { useVoice } from '../../hooks/useVoice'
 import { useAudioRecorder } from '../../hooks/useAudioRecorder'
 import { generateCollectionReceiptPdf } from '../../lib/pdfReceipt'
-import { loadFunctionPickerPool, buildDeptContractBuckets, computeContractBalance, loadFullContractPool } from '../../lib/functionPicker'
-import { isLmsRowCancelled } from '../../lib/contractBalance'
+import { loadFunctionPickerPool, buildDeptContractBuckets, loadFullContractPool, resolveContractPool } from '../../lib/functionPicker'
+import { isLmsRowCancelled, fetchConsolidatedContractBalance, rememberLmsCollected } from '../../lib/contractBalance'
 // Imported rather than read out of public/, for the same reasons PageBackdrop
 // gives: the base path is handled for us, and the content hash means a new
 // backdrop is never served from a stale cache. It was a 1.05MB PNG; as WebP at
@@ -641,20 +641,20 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
   var [collectBankPaymentType, setCollectBankPaymentType] = useState('')
   var [collectBalance, setCollectBalance] = useState(null)
   var [collectBalanceLoading, setCollectBalanceLoading] = useState(false)
-  // What LMS itself has on record for this contract — computeContractBalance
-  // above only ever reflects collections made through Ambria Ops' own
-  // wallet, so a payment entered straight into LMS by someone else is
+  // What LMS itself has on record across every linked contract — a payment
+  // entered straight into LMS by someone else, against ANY of them, is
   // otherwise invisible here. Fetched live (not synced/stored) since it's
   // only needed at the moment someone's about to collect against a specific
-  // contract.
+  // contract. Not read directly anywhere below — loadLmsPayments' own return
+  // value (the local lmsRows) is what feeds collection history; this state
+  // just mirrors it.
   var [lmsPayments, setLmsPayments] = useState(null)
   var [lmsPaymentsLoading, setLmsPaymentsLoading] = useState(false)
   var [lmsPaymentsError, setLmsPaymentsError] = useState('')
   // The combined LMS + Ambria Ops collection history for whichever
-  // event_id(s) are in play (the whole pooled contract when one is open) —
-  // same idea as the Event Financials screen's merged Transactions list,
-  // scaled down for this sheet. lmsPayments above stays the raw LMS fetch,
-  // kept only because computeContractBalance needs it in that shape.
+  // event_id(s) are in play (the whole linked-contract pool when one is
+  // open, see resolveContractPool) — same idea as the Event Financials
+  // screen's merged Transactions list, scaled down for this sheet.
   var [collectHistory, setCollectHistory] = useState(null)
   var [collectHistoryLoading, setCollectHistoryLoading] = useState(false)
   var [collectHistoryError, setCollectHistoryError] = useState('')
@@ -699,6 +699,11 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
   // otherwise race — the slower first reply landing on top of the second — so
   // every open takes a ticket and only the current one is allowed to write.
   var txnReqRef = useRef(0)
+  // Same ticket pattern, for selectCollectFunction below — picking a
+  // multi-linked-contract function then a plain single-contract one in quick
+  // succession can otherwise let the slower first pick's balance/history
+  // land on top of the second, faster one.
+  var collectReqRef = useRef(0)
   var [txnsLoading, setTxnsLoading] = useState(false)
   useEffect(function () {
     var DEPTH = { wallets: 0, dashboard: 1, transactions: 2 }
@@ -1711,6 +1716,18 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     setCollectHistoryError('')
     setCollectHistoryOpen(false)
     if (!fid) return
+    // Ticket guard: resolveContractPool/fetchConsolidatedContractBalance now
+    // run several sequential/parallel DB + LMS reads whose total time varies
+    // a lot with how many contracts are linked, so a function with many
+    // linked contracts picked just before a plain single-contract one can
+    // finish LAST and overwrite the balance/history for whichever function
+    // is actually still selected. Same pattern as openWalletTxns' txnReqRef.
+    var ticket = ++collectReqRef.current
+    function current() { return collectReqRef.current === ticket }
+    // Resolved by id directly (not off collectAllEventRows, which can still
+    // hold the PREVIOUS selection's rows the moment a single function gets
+    // auto-selected — see loadFunctionsForDate/submitTentativeEvent) so this
+    // never silently runs against a stale/undefined row.
     var evt = collectAllEventRows.find(function (e) { return String(e.id) === String(fid) })
     // Collecting against a multi-function contract (same department, pooled
     // across dates — see buildDeptContractBuckets) has to show the whole
@@ -1720,35 +1737,58 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     // what the guest actually still owes across the whole booking. The
     // collection history below is pooled the same way, for the same reason.
     //
-    // Always goes through computeContractBalance (fn_event_group_balance) —
-    // a solo function is just a pool of one here — the same RPC the Events
-    // tab's Event Financials (EventLedger.jsx's loadBalance/
-    // loadContractBalance) always uses, for both solo and pooled functions.
-    // This used to call a separate, single-event fn_event_balance RPC for
-    // the solo case, which could disagree with it: a function Event
-    // Financials showed as fully settled could still show pending here.
+    // resolveContractPool resolves the FULL linked-contract graph for this
+    // one function — same contract_no+department (loadFullContractPool,
+    // includes LMS-resync-superseded duplicate ids — see below), plus any
+    // Decor/Entertainment add-on and any manually-linked second Venue
+    // contract, same consolidation ContractList.jsx/EventLedger.jsx's own
+    // "Transactions" tab already apply. Confirmed live (contract #00738):
+    // this screen's own narrower contract_no+department-only pool silently
+    // missed 3 of 4 real collections, all logged against a linked contract
+    // it never knew to look for, while Events/Contracts tab showed all 4.
     //
-    // The pool fed into that balance/history math has to be the FULL
-    // contract pool (loadFullContractPool — includes LMS-resync-superseded
-    // duplicate ids), not collectAllEventRows/buildDeptContractBuckets
-    // (picker-only, deliberately live-only so a stale duplicate never shows
-    // as something new to select). Using the picker's live-only pool here
-    // silently dropped any collection logged against an id a later resync
-    // marked cancelled — exactly what happened for a real Venue contract:
-    // its first several cash collections landed on two ids a resync later
-    // superseded, so this screen's balance and history both skipped them
-    // while Event Financials (which already pools this way) showed it
-    // correctly settled.
-    var functions = evt && evt.contract_no ? await loadFullContractPool(evt.contract_no, evt.department) : []
-    if (functions.length === 0 && evt) functions = [evt]
-    var historyIds = functions.length > 0 ? functions.map(function (f) { return f.id }) : [Number(fid)]
+    // Each linked contract is reconciled on its OWN pool and only the
+    // already-reconciled totals are summed (fetchConsolidatedContractBalance,
+    // same math EventLedger.jsx's applyBalance/reconcileContractPool already
+    // use) — pooling every id together into one combined fn_event_group_balance
+    // read would instead derive Agreed cash/bank/tax from whichever single
+    // row happens to be picked as canonical across ALL of them, discarding
+    // every other linked contract's own agreed amount entirely.
+    //
+    // historyIds/lmsPairs still flatten everything together: event_ledger
+    // rows and LMS payment rows are genuinely disjoint, additive money with
+    // no "one canonical row" concept, unlike Agreed cash/bank/tax above.
+    var primaries = await resolveContractPool(fid)
+    if (primaries.length === 0 && evt) primaries = [evt]
+    if (!current()) return
+
+    var poolsByPrimary = await Promise.all(primaries.map(function (p) {
+      return p.contract_no ? loadFullContractPool(p.contract_no, p.department) : Promise.resolve([p])
+    }))
+    if (!current()) return
+    var historyIds = []
+    poolsByPrimary.forEach(function (pool) {
+      (pool.length > 0 ? pool : []).forEach(function (f) { if (historyIds.indexOf(f.id) === -1) historyIds.push(f.id) })
+    })
+    if (historyIds.length === 0) historyIds = [Number(fid)]
 
     setCollectBalanceLoading(true)
-    var lmsRows = evt && evt.contract_no ? await loadLmsPayments(evt.contract_no, evt.department) : []
-    var result = await computeContractBalance(functions, lmsRows)
-    setCollectBalance(result.balance)
+    var lmsPairs = []
+    var seenPair = {}
+    primaries.forEach(function (p) {
+      if (!p.contract_no) return
+      var key = p.department + '|' + p.contract_no
+      if (seenPair[key]) return
+      seenPair[key] = true
+      lmsPairs.push({ contractNo: p.contract_no, department: p.department })
+    })
+    var lmsRows = lmsPairs.length > 0 ? await loadLmsPayments(lmsPairs) : []
+    if (!current()) return
+    var result = await fetchConsolidatedContractBalance(primaries)
+    if (!current()) return
+    setCollectBalance(result ? result.total : null)
     setCollectBalanceLoading(false)
-    loadCollectHistory(historyIds, lmsRows)
+    loadCollectHistory(historyIds, lmsRows, current)
   }
 
   // Ambria Ops' own collection rows for the event_id(s) in play — merged
@@ -1789,11 +1829,15 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     })
   }
 
-  async function loadCollectHistory(ids, lmsRows) {
+  // isCurrent: selectCollectFunction's own ticket check, passed through since
+  // this isn't awaited there — a slower, earlier-started selection finishing
+  // after a faster, later one must not overwrite that later one's history.
+  async function loadCollectHistory(ids, lmsRows, isCurrent) {
     setCollectHistoryLoading(true)
     setCollectHistoryError('')
     try {
       var opsRows = await loadOpsCollections(ids)
+      if (isCurrent && !isCurrent()) return
       var lmsNormalized = (lmsRows || []).map(function (p) {
         var isCash = p.pay_mode && String(p.pay_mode).toLowerCase().indexOf('cash') !== -1
         return {
@@ -1808,8 +1852,8 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
           orderNo: p.order_no || null,
           // A cancelled LMS row (mis-entered amount, corrected elsewhere) is
           // kept visible here, struck through, rather than hidden — the
-          // amount itself is excluded from computeContractBalance's totals
-          // above regardless (see isLmsRowCancelled).
+          // amount itself is excluded from the Balance box's own totals
+          // regardless (fetchConsolidatedContractBalance, see isLmsRowCancelled).
           isCancelled: isLmsRowCancelled(p),
           cancelRemarks: p.cancel_remarks || null,
         }
@@ -1821,19 +1865,48 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     setCollectHistoryLoading(false)
   }
 
-  async function loadLmsPayments(contractNo, department) {
+  // pairs: [{ contractNo, department }, ...] -- one call per linked contract
+  // in the resolved pool (resolveContractPool), not just the one the user
+  // picked, so a collection logged against a linked Decor/Entertainment or
+  // second Venue contract's own LMS id still shows up here. All-or-nothing
+  // on error, same as the single-pair call this replaced -- a partial failure
+  // showing only some linked contracts' LMS history would be more confusing
+  // than a flat error.
+  //
+  // Each pair's own live rows are also handed straight to contractBalance.js's
+  // shared 30-min LMS cache (rememberLmsCollected) as they come in. Without
+  // this, fetchConsolidatedContractBalance (called right after this returns)
+  // would read that cache's OWN last answer for these contracts -- up to 30
+  // min stale, shared with ContractList -- while this screen's own history
+  // list shows the live figures fetched here: a payment just entered in LMS
+  // would show in the history but not yet be subtracted from Pending,
+  // leaving it collectable a second time until the cache naturally refreshed.
+  async function loadLmsPayments(pairs) {
     setLmsPaymentsLoading(true)
     setLmsPaymentsError('')
     var rows = []
     try {
       var sessionRes = await supabase.auth.getSession()
       var token = sessionRes.data && sessionRes.data.session ? sessionRes.data.session.access_token : null
-      var res = await supabase.functions.invoke('lms-payment-collections', {
-        body: { contract_no: contractNo, department: department || '' },
-        headers: token ? { Authorization: 'Bearer ' + token } : {},
-      })
-      if (res.error) throw new Error(await edgeFnErrorMessage(res.error))
-      rows = (res.data && res.data.data) || []
+      var results = await Promise.all(pairs.map(function (p) {
+        return supabase.functions.invoke('lms-payment-collections', {
+          body: { contract_no: p.contractNo, department: p.department || '' },
+          headers: token ? { Authorization: 'Bearer ' + token } : {},
+        })
+      }))
+      for (var i = 0; i < results.length; i++) {
+        if (results[i].error) throw new Error(await edgeFnErrorMessage(results[i].error))
+        var pairRows = (results[i].data && results[i].data.data) || []
+        rows = rows.concat(pairRows)
+        var cash = 0, bank = 0
+        pairRows.forEach(function (r) {
+          if (isLmsRowCancelled(r)) return
+          var isCash = String(r.pay_mode || '').toLowerCase().indexOf('cash') !== -1
+          if (isCash) cash += Number(r.net_amount_paise || 0)
+          else bank += Number(r.net_amount_paise || 0)
+        })
+        rememberLmsCollected(pairs[i].contractNo, pairs[i].department, { cash: cash, bank: bank })
+      }
       setLmsPayments(rows)
     } catch (err) {
       setLmsPaymentsError(err.message || 'Could not load LMS payment history')
