@@ -18,7 +18,7 @@
 -- through the SECURITY DEFINER RPCs below, each gated on
 -- finance.wallet.manage_lock.
 CREATE TABLE public.wallet_locks (
-  wallet_id bigint PRIMARY KEY REFERENCES public.wallets(id) ON DELETE CASCADE,
+  wallet_id uuid PRIMARY KEY REFERENCES public.wallets(id) ON DELETE CASCADE,
   pin text NOT NULL,
   set_by uuid NOT NULL REFERENCES public.profiles(id),
   set_at timestamptz NOT NULL DEFAULT now(),
@@ -38,7 +38,7 @@ REVOKE ALL ON public.wallet_locks FROM authenticated, anon;
 -- wallet.
 CREATE TABLE public.wallet_unlock_sessions (
   id bigserial PRIMARY KEY,
-  wallet_id bigint NOT NULL REFERENCES public.wallets(id) ON DELETE CASCADE,
+  wallet_id uuid NOT NULL REFERENCES public.wallets(id) ON DELETE CASCADE,
   unlocked_by uuid NOT NULL REFERENCES public.profiles(id),
   unlocked_until timestamptz NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
@@ -68,7 +68,7 @@ GRANT SELECT ON public.v_wallet_lock_status TO authenticated;
 -- SECURITY DEFINER wrapper is what fn_can_view_user already has to be for
 -- the exact same reason, and is what actually gets called from inside the
 -- policies and from the collect/cancel RPCs patched further down.
-CREATE OR REPLACE FUNCTION public.fn_wallet_lock_visible(p_wallet_id bigint)
+CREATE OR REPLACE FUNCTION public.fn_wallet_lock_visible(p_wallet_id uuid)
 RETURNS boolean
 LANGUAGE sql SECURITY DEFINER STABLE SET search_path TO 'public' AS $$
   SELECT
@@ -79,9 +79,9 @@ LANGUAGE sql SECURITY DEFINER STABLE SET search_path TO 'public' AS $$
       WHERE us.wallet_id = p_wallet_id AND us.unlocked_by = auth.uid() AND us.unlocked_until > now()
     )
 $$;
-GRANT EXECUTE ON FUNCTION public.fn_wallet_lock_visible(bigint) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.fn_wallet_lock_visible(uuid) TO authenticated;
 
-CREATE OR REPLACE FUNCTION public.fn_set_wallet_pin(p_wallet_id bigint, p_pin text)
+CREATE OR REPLACE FUNCTION public.fn_set_wallet_pin(p_wallet_id uuid, p_pin text)
 RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public' AS $$
 BEGIN
@@ -101,7 +101,7 @@ BEGIN
 END;
 $$;
 
-CREATE OR REPLACE FUNCTION public.fn_get_wallet_pin(p_wallet_id bigint)
+CREATE OR REPLACE FUNCTION public.fn_get_wallet_pin(p_wallet_id uuid)
 RETURNS text
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public' AS $$
 DECLARE v_pin text;
@@ -114,7 +114,7 @@ BEGIN
 END;
 $$;
 
-CREATE OR REPLACE FUNCTION public.fn_remove_wallet_lock(p_wallet_id bigint)
+CREATE OR REPLACE FUNCTION public.fn_remove_wallet_lock(p_wallet_id uuid)
 RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public' AS $$
 BEGIN
@@ -132,7 +132,7 @@ $$;
 -- check below mirrors wallets_select's own base condition exactly, so this
 -- can't be used to probe PINs for a wallet the caller has no business
 -- looking at in the first place, locked or not.
-CREATE OR REPLACE FUNCTION public.fn_unlock_wallet(p_wallet_id bigint, p_pin text)
+CREATE OR REPLACE FUNCTION public.fn_unlock_wallet(p_wallet_id uuid, p_pin text)
 RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public' AS $$
 DECLARE
@@ -189,10 +189,10 @@ BEGIN
 END;
 $$;
 
-GRANT EXECUTE ON FUNCTION public.fn_set_wallet_pin(bigint, text) TO authenticated;
-GRANT EXECUTE ON FUNCTION public.fn_get_wallet_pin(bigint) TO authenticated;
-GRANT EXECUTE ON FUNCTION public.fn_remove_wallet_lock(bigint) TO authenticated;
-GRANT EXECUTE ON FUNCTION public.fn_unlock_wallet(bigint, text) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.fn_set_wallet_pin(uuid, text) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.fn_get_wallet_pin(uuid) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.fn_remove_wallet_lock(uuid) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.fn_unlock_wallet(uuid, text) TO authenticated;
 
 -- wallets_select / wt_select, exactly as pg_policies reported them live,
 -- each with one new AND clause: a row whose wallet is locked is hidden
@@ -965,7 +965,7 @@ DECLARE
   v_wallet    public.wallets%rowtype;
   v_ct        public.cost_transfers%rowtype;
   v_new_bal   bigint;
-  v_wallet_id bigint;
+  v_wallet_id uuid;
   v_cash_rev_tx_id uuid;
   v_new_ct_id bigint;
   v_is_admin  boolean;
