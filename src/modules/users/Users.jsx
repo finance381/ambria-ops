@@ -1,9 +1,9 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { supabase } from '../../lib/supabase'
 import Modal from '../../components/ui/Modal'
 import { logActivity } from '../../lib/logger'
 import { prepUpload } from '../../lib/uploadHelper'
-import { DEFAULT_ROLES } from '../../lib/permissions'
+import { DEFAULT_ROLES, hasPerm } from '../../lib/permissions'
 import { useReferenceData } from '../../lib/referenceData.jsx'
 import PermMatrix from '../../components/PermMatrix'
 import { generateUsersListPdf } from '../../lib/pdf'
@@ -17,6 +17,19 @@ function Users({ profile }) {
   var [exportingPdf, setExportingPdf] = useState(false)
   var [saving, setSaving] = useState(false)
   var [error, setError] = useState('')
+
+  // Only Rajnish (or whoever else is granted this) can set/change/reveal/
+  // remove a wallet PIN lock -- see migration 00296. Every actual read/write
+  // of the PIN itself goes through an RPC gated on this same permission
+  // server-side too, so this is just what decides whether the tab shows up.
+  var canManageWalletLock = hasPerm(profile?.permsNew, 'finance.wallet.manage_lock')
+  var walletLockReqRef = useRef(0)
+  var [editWalletId, setEditWalletId] = useState(null)
+  var [editWalletLocked, setEditWalletLocked] = useState(false)
+  var [editPinInput, setEditPinInput] = useState('')
+  var [editPinRevealed, setEditPinRevealed] = useState(null)
+  var [editPinBusy, setEditPinBusy] = useState(false)
+  var [editPinMsg, setEditPinMsg] = useState('')
 
   // Edit user state
   var [editUser, setEditUser] = useState(null)
@@ -213,6 +226,71 @@ function Users({ profile }) {
     }
     setDeleteConfirm(null)
     setSaving(false)
+
+    setEditWalletId(null)
+    setEditWalletLocked(false)
+    setEditPinInput('')
+    setEditPinRevealed(null)
+    setEditPinMsg('')
+    setEditPinBusy(false)
+    // Bumped unconditionally (even for a pending invite, or when this viewer
+    // can't manage locks) so a slower response for whichever user was open
+    // before this call can never land after and overwrite this one's state.
+    var walletLockTicket = ++walletLockReqRef.current
+    // 'approved' marks a pending invite (no profile row, no wallet, a
+    // synthetic '__pending__'+email id) -- only a real signed-in user
+    // (_source === 'profile') can have a wallet to lock.
+    if (canManageWalletLock && user._source !== 'approved') {
+      supabase.from('v_wallet_lock_status').select('wallet_id, is_locked').eq('user_id', user.id).maybeSingle()
+        .then(function (res) {
+          // A newer openEdit (switching to a different user before this
+          // resolved) must not have its wallet state overwritten by a
+          // slower, now-stale response for the previous one.
+          if (walletLockTicket !== walletLockReqRef.current) return
+          if (res.error) { console.error('WALLET_LOCK_STATUS_FETCH_FAIL', res.error); return }
+          if (res.data) { setEditWalletId(res.data.wallet_id); setEditWalletLocked(res.data.is_locked) }
+        })
+    }
+  }
+
+  async function saveWalletPin() {
+    if (!editWalletId || !editPinInput.trim() || editPinBusy) return
+    setEditPinBusy(true)
+    setEditPinMsg('')
+    var { error: err } = await supabase.rpc('fn_set_wallet_pin', { p_wallet_id: editWalletId, p_pin: editPinInput.trim() })
+    setEditPinBusy(false)
+    if (err) { setEditPinMsg(err.message); return }
+    setEditWalletLocked(true)
+    setEditPinInput('')
+    setEditPinRevealed(null)
+    setEditPinMsg('PIN saved.')
+    try { await logActivity('WALLET_PIN_SET', editUser?.name || editUser?.id) } catch (_) {}
+  }
+
+  async function revealWalletPin() {
+    if (!editWalletId || editPinBusy) return
+    setEditPinBusy(true)
+    setEditPinMsg('')
+    var { data, error: err } = await supabase.rpc('fn_get_wallet_pin', { p_wallet_id: editWalletId })
+    setEditPinBusy(false)
+    if (err) { setEditPinMsg(err.message); return }
+    setEditPinRevealed(data || '(no PIN on record)')
+    try { await logActivity('WALLET_PIN_REVEAL', editUser?.name || editUser?.id) } catch (_) {}
+  }
+
+  async function removeWalletLock() {
+    if (!editWalletId || editPinBusy) return
+    var ok = await appConfirm('Remove the PIN lock on this wallet? Its balance and history go back to being visible to everyone who normally has access.')
+    if (!ok) return
+    setEditPinBusy(true)
+    setEditPinMsg('')
+    var { error: err } = await supabase.rpc('fn_remove_wallet_lock', { p_wallet_id: editWalletId })
+    setEditPinBusy(false)
+    if (err) { setEditPinMsg(err.message); return }
+    setEditWalletLocked(false)
+    setEditPinRevealed(null)
+    setEditPinMsg('Lock removed.')
+    try { await logActivity('WALLET_PIN_REMOVE', editUser?.name || editUser?.id) } catch (_) {}
   }
 
   async function uploadSignature(file) {
@@ -796,7 +874,9 @@ function Users({ profile }) {
                 { key: 'inventory', label: 'Inventory', icon: '📦', count: editCatIds.length + editSubCatIds.length },
                 { key: 'reviewScopes', label: 'Review Scopes', icon: '🔍', count: (editReviewScopes.expense_types.length + editReviewScopes.categories.length + editReviewScopes.departments.length + editReviewScopes.vendor_ids.length) },
                 { key: 'permissions', label: 'Permissions', icon: '🔑', count: (editValue.mobile.length + editValue.desktop.length) },
-              ].map(function (nav) {
+              ].concat(canManageWalletLock ? [
+                { key: 'walletLock', label: 'Wallet Lock', icon: '🔒', count: editWalletLocked ? 1 : null },
+              ] : []).map(function (nav) {
                 var isActive = activePanel === nav.key
                 return (
                   <button key={nav.key} type="button" onClick={function () { setActivePanel(nav.key) }}
@@ -1469,6 +1549,55 @@ function Users({ profile }) {
               <PermMatrix value={editValue} onChange={setEditValue} />
             </div>
             </div>)}
+
+                {activePanel === 'walletLock' && canManageWalletLock && (<div className="space-y-4">
+                  <div className="bg-gray-50 rounded-lg p-3">
+                    <p className="text-sm font-medium text-gray-800">
+                      {editWalletLocked ? '🔒 This wallet is PIN-locked' : 'This wallet is not locked'}
+                    </p>
+                    <p className="text-xs text-gray-500 mt-1">
+                      {editWalletLocked
+                        ? 'Nobody — including ' + (editUser.name || 'this user') + ' — can see the balance or transaction history without entering this PIN. Once entered, it stays unlocked for 10 minutes.'
+                        : 'Setting a PIN hides this wallet’s balance and transaction history from everyone, including ' + (editUser.name || 'this user') + ', until the right PIN is entered.'}
+                    </p>
+                  </div>
+                  {!editWalletId && (
+                    <p className="text-sm text-gray-400">This user has no wallet yet — nothing to lock.</p>
+                  )}
+                  {editWalletId && (<>
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-1">{editWalletLocked ? 'Change PIN' : 'Set PIN'}</label>
+                      <div className="flex gap-2">
+                        <input type="text" inputMode="numeric" value={editPinInput}
+                          onChange={function (e) { setEditPinInput(e.target.value) }}
+                          placeholder="New PIN (min 4 characters)"
+                          className="flex-1 border border-gray-300 rounded-md px-3 py-2 text-sm" style={{ fontSize: '16px' }} />
+                        <button type="button" disabled={editPinBusy || !editPinInput.trim()} onClick={saveWalletPin}
+                          className="px-3 py-2 rounded-md text-sm font-medium bg-indigo-600 text-white disabled:opacity-50 hover:bg-indigo-700 transition-colors">
+                          Save
+                        </button>
+                      </div>
+                    </div>
+                    {editWalletLocked && (
+                      <div className="flex items-center gap-2">
+                        <button type="button" disabled={editPinBusy} onClick={revealWalletPin}
+                          className="px-3 py-2 rounded-md text-sm font-medium bg-gray-100 text-gray-700 hover:bg-gray-200 transition-colors disabled:opacity-50">
+                          Reveal current PIN
+                        </button>
+                        <button type="button" disabled={editPinBusy} onClick={removeWalletLock}
+                          className="px-3 py-2 rounded-md text-sm font-medium text-red-600 hover:bg-red-50 transition-colors disabled:opacity-50">
+                          Remove lock
+                        </button>
+                      </div>
+                    )}
+                    {editPinRevealed && (
+                      <p className="text-sm font-mono bg-amber-50 border border-amber-200 rounded-md px-3 py-2 text-amber-800">
+                        Current PIN: <span className="font-bold tracking-widest">{editPinRevealed}</span>
+                      </p>
+                    )}
+                    {editPinMsg && <p className="text-sm text-gray-600">{editPinMsg}</p>}
+                  </>)}
+                </div>)}
               </div>
               {/* Universal bottom */}
               <div className="border-t border-gray-200 bg-white p-3 space-y-3 flex-shrink-0">
