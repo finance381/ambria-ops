@@ -1802,8 +1802,11 @@ function ContractLevel({ active }) {
   }
   var rowsX = useMemo(function () {
     if (!double) return rows
-    var x2 = function (v) { return v == null ? v : Number(v) * 2 }
     return rows.map(function (r) {
+      // A contract LMS itself flags as entered at full value isn't halved
+      // to begin with -- the switch must leave it alone, not double it too.
+      if (r.lms_full_value) return r
+      var x2 = function (v) { return v == null ? v : Number(v) * 2 }
       return Object.assign({}, r, { package_paise: x2(r.package_paise), advance_paise: x2(r.advance_paise), venue_rental_paise: x2(r.venue_rental_paise), venue_revenue_paise: x2(r.venue_revenue_paise) })
     })
   }, [rows, double])
