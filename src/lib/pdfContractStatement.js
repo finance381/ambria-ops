@@ -251,7 +251,6 @@ async function drawOverviewBalancePage(doc, FONT, autoTable, d) {
     + (d.functionAddonsTotalPaise ? 7.5 : 0)
     + 7.5 + 1 + 7.5 + 7.5 + 1
     + (showCashRow ? 7.5 : 0) + (showBankRow ? 7.5 : 0) + (hasFuncAddonDue ? 7.5 : 0)
-    + 1 + 7.5
     + (hasSurplus ? 1 + 7.5 : 0)
     + 18
   y = ensureSpace(doc, FONT, y, neededBalance, d)
@@ -299,12 +298,9 @@ async function drawOverviewBalancePage(doc, FONT, autoTable, d) {
   if (d.functionAddonsTotalPaise > 0) {
     y = row(doc, FONT, y, 'Pending — Function Add-ons', fmt(Math.max(d.functionAddonsDuePaise || 0, 0)), { color: GREEN, noRule: d.surplusPaise <= 0 })
   }
-  // All three pending lines above summed -- same totalPendingPaise
-  // ContractList.jsx's own live Balance box shows, each clamped to 0 first
-  // so a genuine over-collection on one channel never offsets a real due
-  // amount on another here (that's what Surplus below is for instead).
-  y += 1
-  y = row(doc, FONT, y, 'Total Pending', fmt(d.totalPendingPaise), { bold: true, color: d.totalPendingPaise > 0 ? undefined : GREEN, noRule: d.surplusPaise <= 0 })
+  // Total Pending itself is shown on the Collections & Adjustments page
+  // instead (drawTransactionsPage, next to that page's own In/Out/Net
+  // collection summary) -- not duplicated here.
   if (d.surplusPaise > 0) {
     y += 1
     y = row(doc, FONT, y, 'Surplus (over LMS total)', fmt(d.surplusPaise), { bold: true, color: AMBER, noRule: true })
@@ -460,23 +456,32 @@ async function drawTransactionsPage(doc, FONT, autoTable, d) {
     },
   })
 
-  // The summary strip needs ~24mm clear below the table -- if the table's
-  // own pagination left its last page nearly full, this pushes the strip
-  // onto a fresh page instead of overlapping the footer.
+  // The summary strip needs ~34mm clear below the table (taller now that
+  // Total Pending sits in it as a second line) -- if the table's own
+  // pagination left its last page nearly full, this pushes the strip onto a
+  // fresh page instead of overlapping the footer.
   var afterY = doc.lastAutoTable.finalY + 8
-  afterY = ensureSpace(doc, FONT, afterY, 24, d)
+  afterY = ensureSpace(doc, FONT, afterY, 34, d)
   doc.setDrawColor(238, 240, 243); doc.setFillColor(248, 249, 251)
-  doc.roundedRect(MARGIN, afterY, PAGE_RIGHT - MARGIN, 14, 1.5, 1.5, 'FD')
+  doc.roundedRect(MARGIN, afterY, PAGE_RIGHT - MARGIN, 22, 1.5, 1.5, 'FD')
   doc.setFont(FONT, 'normal'); doc.setFontSize(9); doc.setTextColor(GREEN[0], GREEN[1], GREEN[2])
   doc.text('In ' + fmt(d.totals.inPaise), MARGIN + 4, afterY + 9)
   doc.setTextColor(DARK[0], DARK[1], DARK[2])
   doc.text('Out ' + fmt(d.totals.outPaise), MARGIN + 44, afterY + 9)
   doc.setFont(FONT, 'bold'); doc.setFontSize(10)
   doc.text('Net ' + fmt(d.totals.netPaise), PAGE_RIGHT - 4, afterY + 9, { align: 'right' })
+  doc.setDrawColor(230, 231, 235); doc.setLineWidth(0.15)
+  doc.line(MARGIN + 4, afterY + 12.5, PAGE_RIGHT - 4, afterY + 12.5)
+  doc.setFont(FONT, 'normal'); doc.setFontSize(9); doc.setTextColor(GRAY[0], GRAY[1], GRAY[2])
+  doc.text('Total Pending', MARGIN + 4, afterY + 19)
+  doc.setFont(FONT, 'bold'); doc.setFontSize(10)
+  var pendColor = d.totalPendingPaise > 0 ? DARK : GREEN
+  doc.setTextColor(pendColor[0], pendColor[1], pendColor[2])
+  doc.text(fmt(d.totalPendingPaise), PAGE_RIGHT - 4, afterY + 19, { align: 'right' })
 
   doc.setFont(FONT, 'normal'); doc.setFontSize(7.5); doc.setTextColor(MUTED[0], MUTED[1], MUTED[2])
-  doc.text('In / Out / Net above are totalled from exactly the rows listed — a cancelled entry counts toward', MARGIN, afterY + 20)
-  doc.text('neither; its reversal (where one exists) counts toward Out.', MARGIN, afterY + 24)
+  doc.text('In / Out / Net above are totalled from exactly the rows listed — a cancelled entry counts toward', MARGIN, afterY + 28)
+  doc.text('neither; its reversal (where one exists) counts toward Out.', MARGIN, afterY + 32)
 }
 
 export async function generateContractStatementPdf(d) {
