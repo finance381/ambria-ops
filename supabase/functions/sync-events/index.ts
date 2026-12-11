@@ -361,6 +361,23 @@ function mapRow(e: any, dep: typeof DEPARTMENTS[0], lmsUserMap: Record<string, s
     contract_type: e[dep.d + "lead_type"] || null,
     venue_name: normalizeVenue(e.venue1 || "", dep.name),
     location: location,
+    // Raw LMS values behind venue_name/location above, kept only so a later
+    // sync can diff a real contract-level venue/location change (see
+    // COMPARE_FIELDS below) without comparing the resolved display text,
+    // which is derived through our own lookup tables and would false-flag on
+    // a mapping-table edit instead of an actual LMS change. Venue contracts
+    // key location by a stable numeric id; the other three departments
+    // already have no lookup for location at all (location above is already
+    // raw venue2+address2 text for them), so reuse that same value here.
+    //
+    // Deliberately NOT "|| null" -- an empty string here means "LMS has no
+    // value, confirmed by a real sync", distinct from the column simply not
+    // existing yet on a row synced before migration 00290. Collapsing both
+    // to null would make the RAW_BASELINE_FIELDS skip below permanently treat
+    // "LMS had nothing, then added a location" as "no baseline yet" and never
+    // clear the mark for that case.
+    lms_raw_venue1: (e.venue1 || "").trim(),
+    lms_raw_location: dep.name === "Venue" ? String(e.fiscd_location_id || "").trim() : (location || ""),
     contact_person: null,
     contact_number: e[dep.contactNo] || null,
     event_name: (e.functionname || FUNC_NAMES[String(e[dep.funcCode])] || "").trim(),
@@ -731,6 +748,16 @@ serve(async (req) => {
         // stored on an earlier sync aren't guaranteed to be byte-identical
         // even when they mean the same day.
         var DATE_COMPARE_FIELDS: Record<string, boolean> = { contract_date: true, function_date: true, lead_entry_date: true }
+        // lms_raw_venue1/lms_raw_location are new columns (00290) -- an
+        // existing row synced before that migration has them null with no
+        // real baseline yet. Comparing straight away would read every row's
+        // very first null -> non-null transition as "LMS changed this", mass-
+        // clearing every Entered contract on the first sync after deploy.
+        // RAW_BASELINE_FIELDS skips the comparison (but not the write -- the
+        // upsert below still stores the value) until a prior sync has
+        // actually recorded one, same deploy-safety the exclusion of
+        // venue_name/location itself is already relying on elsewhere.
+        var RAW_BASELINE_FIELDS: Record<string, boolean> = { lms_raw_venue1: true, lms_raw_location: true }
         var COMPARE_FIELDS = [
           "contract_no", "contract_date", "lead_entry_date", "function_date", "session",
           "total_plates", "complementary_plates", "extra_plates_charge",
@@ -738,7 +765,7 @@ serve(async (req) => {
           "tax_amount_paise", "lms_advance_cash_paise", "lms_advance_bank_paise",
           "total_amount_paise", "net_amount_paise", "menu_rate_paise", "venue_rental_paise",
           "decor_amount_paise", "entertainment_amount_paise", "venue_menu_paise",
-          "addons_json", "lms_cancelled_at",
+          "addons_json", "lms_cancelled_at", "lms_raw_venue1", "lms_raw_location",
         ]
         var clearIds: number[] = []
         for (var ci1 = 0; ci1 < chunk.length; ci1++) {
@@ -747,6 +774,7 @@ serve(async (req) => {
           if (!ex || !ex.tally_entered_by) continue
           var changed = COMPARE_FIELDS.some(function (k: string) {
             var a = incomingRow[k], b = ex[k]
+            if (RAW_BASELINE_FIELDS[k] && (b === undefined || b === null)) return false
             if (DATE_COMPARE_FIELDS[k]) return (lmsDate(a) || null) !== (lmsDate(b) || null)
             if (a && typeof a === "object") return JSON.stringify(a) !== JSON.stringify(b || null)
             return (a === undefined ? null : a) !== (b === undefined ? null : b)
