@@ -454,6 +454,13 @@ function mapRow(e: any, dep: typeof DEPARTMENTS[0], lmsUserMap: Record<string, s
     // not cancelled -- clears a flag a previous run may have set if LMS
     // un-cancelled it since.
     lms_cancelled_at: null,
+    // LMS's own "entered at full value" indicator -- when set, this
+    // contract's package/total figures are NOT the usual half-value entry,
+    // so Ambria Ops' own x2 reveal logic must skip doubling it (see
+    // contractBalance.js's deriveAgreedCash and ContractList.jsx's package
+    // breakdown). Confirmed present under every department's own header (h)
+    // prefix: fisc_factor_0 / chc_factor_0 / dhc_factor_0 / ehc_factor_0.
+    lms_full_value: e[h + "factor_0"] === "Y",
   }
 }
 
@@ -766,6 +773,7 @@ serve(async (req) => {
           "total_amount_paise", "net_amount_paise", "menu_rate_paise", "venue_rental_paise",
           "decor_amount_paise", "entertainment_amount_paise", "venue_menu_paise",
           "addons_json", "lms_cancelled_at", "lms_raw_venue1", "lms_raw_location",
+          "lms_full_value",
         ]
         var clearIds: number[] = []
         for (var ci1 = 0; ci1 < chunk.length; ci1++) {

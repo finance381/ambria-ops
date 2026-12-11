@@ -38,7 +38,7 @@ function pickOneCanonical(rows) {
   return best
 }
 
-var EVT_COLS = 'id, event_name, function_date, venue_name, location, client_name, session, department, contract_no, lms_cancelled_at, total_amount_paise, net_amount_paise, agreed_cash_paise'
+var EVT_COLS = 'id, event_name, function_date, venue_name, location, client_name, session, department, contract_no, lms_cancelled_at, total_amount_paise, net_amount_paise, agreed_cash_paise, lms_full_value'
 
 // LMS's own synced agreed_cash_paise ("cash_part") isn't reliable -- confirmed
 // live on Entertainment contract #00107: Total Package is cash + bank only
@@ -51,12 +51,17 @@ var EVT_COLS = 'id, event_name, function_date, venue_name, location, client_name
 // the deal is actually structured everywhere else in this app (package =
 // cash + bank, tax always additional on top -- see settleAcrossChannels).
 // total_amount_paise carries LMS's own half-value package habit (needs *2,
-// same as every other package figure this app shows); net_amount_paise is
-// the fallback when a contract has no total_amount_paise entered at all.
+// same as every other package figure this app shows) UNLESS LMS itself
+// flags this specific contract as already entered at full value
+// (lms_full_value, synced from LMS's own per-department "factor_0"
+// indicator -- see sync-events' mapRow) -- that contract's total_amount_paise
+// is already the real figure and doubling it would overstate the deal by 2x.
+// net_amount_paise is the fallback when a contract has no total_amount_paise
+// entered at all.
 function deriveAgreedCash(canonicalRow, agreedBankReal) {
   if (!canonicalRow) return 0
   var pkgFromTotal = Number(canonicalRow.total_amount_paise || 0) > 0
-  var packageReal = (pkgFromTotal ? Number(canonicalRow.total_amount_paise || 0) : Number(canonicalRow.net_amount_paise || 0)) * 2
+  var packageReal = (pkgFromTotal ? Number(canonicalRow.total_amount_paise || 0) : Number(canonicalRow.net_amount_paise || 0)) * (canonicalRow.lms_full_value ? 1 : 2)
   if (packageReal <= 0) return Number(canonicalRow.agreed_cash_paise || 0)
   return Math.round((packageReal - agreedBankReal) / 10)
 }

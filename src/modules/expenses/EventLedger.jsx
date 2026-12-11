@@ -55,7 +55,7 @@ var TABS = [
   { key: 'documents',    label: 'Documents',    short: 'Docs',     icon: 'paperclip' },
 ]
 
-var EVT_COLS = 'id, event_name, function_date, contract_date, venue_name, location, client_name, billing_name, contact_person, session, catering, department, created_user_name, contract_no, is_tentative, pax, total_plates, complementary_plates, synced_at, pdf_link, ppt_link, agreed_cash_paise, agreed_bank_paise, total_amount_paise, net_amount_paise'
+var EVT_COLS = 'id, event_name, function_date, contract_date, venue_name, location, client_name, billing_name, contact_person, session, catering, department, created_user_name, contract_no, is_tentative, pax, total_plates, complementary_plates, synced_at, pdf_link, ppt_link, agreed_cash_paise, agreed_bank_paise, total_amount_paise, net_amount_paise, lms_full_value'
 
 var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July',
   'August', 'September', 'October', 'November', 'December']
@@ -224,10 +224,13 @@ function _pickOneCanonical(rows) {
 // cash + bank, tax always additional on top -- see _settleAcrossChannels).
 // (Mirrors contractBalance.js's deriveAgreedCash -- kept as its own copy,
 // same reason as _pickOneCanonical above. Change one, change the other.)
+// total_amount_paise needs *2 to reveal LMS's own half-value package habit,
+// UNLESS lms_full_value says this specific contract was already entered at
+// full value (synced from LMS's per-department "factor_0" indicator).
 function _deriveAgreedCash(canonicalRow, agreedBankReal) {
   if (!canonicalRow) return 0
   var pkgFromTotal = Number(canonicalRow.total_amount_paise || 0) > 0
-  var packageReal = (pkgFromTotal ? Number(canonicalRow.total_amount_paise || 0) : Number(canonicalRow.net_amount_paise || 0)) * 2
+  var packageReal = (pkgFromTotal ? Number(canonicalRow.total_amount_paise || 0) : Number(canonicalRow.net_amount_paise || 0)) * (canonicalRow.lms_full_value ? 1 : 2)
   if (packageReal <= 0) return Number(canonicalRow.agreed_cash_paise || 0)
   return Math.round((packageReal - agreedBankReal) / 10)
 }
