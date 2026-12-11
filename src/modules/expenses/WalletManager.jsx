@@ -830,16 +830,26 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
 
   async function loadRecentTxns(wallet) {
     if (!wallet) return
+    // received_at is only ever set by confirm_wallet_receive -- NULL for
+    // every transfer/expense/issue row. Ordering by it directly at the DB
+    // level (as this used to) sorts every one of those NULLs ahead of any
+    // real received_at (Postgres's default NULLS FIRST for DESC), so the
+    // LIMIT 5 below the old .order() call cut the page off on an
+    // essentially arbitrary 5 rows instead of the 5 most recent -- exactly
+    // the rows this dashboard preview (previewTxns, fed by this function's
+    // own setWalletTxns) is supposed to show. Fetch a wider page ordered by
+    // the always-set created_at, then apply the real received_at||
+    // created_at fallback ordering client-side (same pattern as
+    // sortedTxns/previewTxns elsewhere in this file) before trimming to 5,
+    // so a credit confirmed today but created earlier still surfaces.
     var { data } = await supabase.from('wallet_transactions')
       .select('*')
       .eq('wallet_id', wallet.id)
-      // received_at, not created_at: a credit confirmed today but issued
-      // earlier (confirm_wallet_receive updates received_at, not
-      // created_at) must still surface here, same column the main
-      // listing already sorts by (sortedTxns below).
-      .order('received_at', { ascending: false })
-      .limit(5)
-    var txns = data || []
+      .order('created_at', { ascending: false })
+      .limit(30)
+    var txns = (data || [])
+      .sort(function (a, b) { return new Date(b.received_at || b.created_at) - new Date(a.received_at || a.created_at) })
+      .slice(0, 5)
     var tRefIds = txns.filter(function (t) { return t.reference_type === 'transfer' && t.reference_id }).map(function (t) { return t.reference_id })
     if (tRefIds.length > 0) {
       var { data: tData } = await supabase.from('wallet_transfers').select('*').in('id', tRefIds)
