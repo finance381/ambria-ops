@@ -335,14 +335,18 @@ function drawAddonsPage(doc, FONT, d) {
     doc.text(a.chipLabel, MARGIN + 4, y + 8)
     y += 14
     y = row(doc, FONT, y, a.department + ' contract #', a.contractNo)
-    // "Linked Venue contract" means this card's own HOST contract (the
-    // primary, d.contractNo) -- for a Decor/Ent add-on that's unambiguous,
-    // but this same card shape is also used for a linked Venue SIBLING
-    // (chipLabel 'Linked Venue', department 'Venue'), where the line right
+    // "Linked <dept> contract" means this card's own HOST contract (the
+    // primary, d.contractNo, whose own department is d.department -- not
+    // always 'Venue': outdoor work can anchor on a Decor/Entertainment
+    // contract instead). This same card shape is also used for a linked
+    // Venue SIBLING (chipLabel 'Linked Venue' specifically, set only for
+    // that case -- NOT a.department === d.department, which a genuine
+    // add-on-to-add-on link, e.g. an Entertainment add-on anchored on a
+    // Decor host, could also satisfy by coincidence), where the line right
     // above it already says "Venue contract #<this card's own number>" --
-    // "Primary Venue contract" here instead of repeating "Linked Venue"
+    // "Primary <dept> contract" here instead of repeating "Linked <dept>"
     // keeps the two lines from reading as the same fact twice.
-    y = row(doc, FONT, y, a.department === 'Venue' ? 'Primary Venue contract' : 'Linked Venue contract', '#' + d.contractNo)
+    y = row(doc, FONT, y, a.chipLabel === 'Linked Venue' ? 'Primary ' + d.department + ' contract' : 'Linked ' + d.department + ' contract', '#' + d.contractNo)
     // A multi-function add-on (its own Wedding+Haldi+Sangeet, say) has no
     // single Function date/Session to show -- functionDate/session are only
     // ever its first row's, so every sibling function gets its own line
