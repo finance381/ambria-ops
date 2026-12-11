@@ -611,64 +611,81 @@ function ContractList({ profile, deepLinkContractId }) {
     })
   }
 
-  // Picked from the list's own checkboxes. Two different merges share this
-  // button, told apart by whether a tentative placeholder is in the
-  // selection:
-  //  - a tentative (no LMS contract yet) + one real contract -> fn_merge_events
-  //    (Events.jsx's existing "Merge into a real LMS event" path, just
-  //    triggered from here too) -- moves every real operational record
-  //    (ledger, requisitions, manpower, challans...) onto the target.
-  //    Irreversible.
-  //  - Venue + one or more Decor/Entertainment contracts, none tentative ->
-  //    fn_link_addon_contract -- no history moves, reversible (Unlink).
-  // Mixing the two shapes in one selection is rejected rather than guessed at.
+  // Earliest date across EACH contract's own pool, not just whichever single
+  // function row happened to be rows[0] -- the list sorts a multi-function
+  // group's rows newest-first, so rows[0] is routinely that contract's LAST
+  // date, not its first.
+  function earliestDate(rows) {
+    var dates = rows.map(function (r) { return r.function_date }).filter(Boolean).sort()
+    return dates[0] || null
+  }
+
+  // Picked from the list's own checkboxes. Three shapes share this button:
+  //  - a tentative (no LMS contract yet) + one or more real contracts ->
+  //    fn_merge_events per tentative (Events.jsx's existing "Merge into a
+  //    real LMS event" path, just triggered from here too) -- moves every
+  //    real operational record (ledger, requisitions, manpower,
+  //    challans...) onto a single picked anchor. Irreversible.
+  //  - exactly two real Venue contracts, no Decor/Entertainment, no
+  //    tentative -> fn_link_venue_contracts -- a second real booking for the
+  //    same deal (e.g. a Sagan at one venue + a Wedding at another, same
+  //    weekend), not an add-on.
+  //  - one real Venue/Decor/Entertainment contract as anchor + one or more
+  //    other real Decor/Entertainment contracts, none tentative ->
+  //    fn_link_addon_contract per add-on -- no history moves, reversible
+  //    (Unlink). The anchor does NOT have to be a Venue contract: outdoor
+  //    work routinely has only Decor/Entertainment contracts and no Venue
+  //    contract at all, and those still need one combined balance -- so
+  //    when nothing Venue is selected, the earliest-dated Decor/
+  //    Entertainment contract stands in as the anchor instead.
+  // The last two shapes can combine with the first in one action (anchor +
+  // other add-ons + tentative placeholders, all merged together).
   async function submitMergeSelected(selGroups) {
     if (merging) return
     var tentativeGroups = selGroups.filter(function (g) { return g.rows[0].is_tentative })
     var realGroups = selGroups.filter(function (g) { return !g.rows[0].is_tentative })
+    var venueGroups = realGroups.filter(function (g) { return g.rows[0].department === 'Venue' })
+    var addonGroups = realGroups.filter(function (g) { return g.rows[0].department === 'Decor' || g.rows[0].department === 'Entertainment' })
+    var otherGroups = realGroups.filter(function (g) { return g.rows[0].department !== 'Venue' && g.rows[0].department !== 'Decor' && g.rows[0].department !== 'Entertainment' })
 
-    if (tentativeGroups.length > 0) {
-      if (realGroups.length !== 1) {
-        alert('Select exactly one real, already-synced contract as the merge target, plus one or more tentative placeholders to merge into it.')
+    if (realGroups.length === 0) {
+      alert('Select at least one real, already-synced contract as the merge target, plus one or more tentative placeholders to merge into it.')
+      return
+    }
+
+    // Exactly one real contract selected, any department (Catering
+    // included), plus one or more tentative placeholders -- plain
+    // fn_merge_events, no add-on linking involved, so the Venue/Decor/
+    // Entertainment restriction further down doesn't apply here: a
+    // tentative can merge into any real contract.
+    if (realGroups.length === 1) {
+      if (tentativeGroups.length === 0) {
+        alert('Select at least one more contract or tentative placeholder to merge with this one.')
         return
       }
-      var target = realGroups[0].rows[0]
-      if (!(await appConfirm('Merge ' + tentativeGroups.length + ' tentative placeholder' + (tentativeGroups.length === 1 ? '' : 's') + ' into "' + (target.event_name || target.client_name || ('#' + target.contract_no)) + '"? This moves all of its collections/ledger history onto the target and cannot be undone.'))) return
+      var soleTarget = realGroups[0].rows[0]
+      if (!(await appConfirm('Merge ' + tentativeGroups.length + ' tentative placeholder' + (tentativeGroups.length === 1 ? '' : 's') + ' into "' + (soleTarget.event_name || soleTarget.client_name || ('#' + soleTarget.contract_no)) + '"? This moves all of its collections/ledger history onto the target and cannot be undone.'))) return
       setMerging(true)
-      var tErrors = []
-      for (var ti = 0; ti < tentativeGroups.length; ti++) {
-        var src = tentativeGroups[ti].rows[0]
-        var tRes = await supabase.rpc('fn_merge_events', { p_tentative_id: src.id, p_target_id: target.id })
-        if (tRes.error) tErrors.push((src.event_name || src.client_name || 'Tentative #' + src.id) + ': ' + tRes.error.message)
+      var soleErrors = []
+      for (var si = 0; si < tentativeGroups.length; si++) {
+        var soleSrc = tentativeGroups[si].rows[0]
+        var soleRes = await supabase.rpc('fn_merge_events', { p_tentative_id: soleSrc.id, p_target_id: soleTarget.id })
+        if (soleRes.error) soleErrors.push((soleSrc.event_name || soleSrc.client_name || 'Tentative #' + soleSrc.id) + ': ' + soleRes.error.message)
       }
       setMerging(false)
       setMergeSelectIds([])
-      if (tErrors.length > 0) alert('Some contracts could not be merged:\n' + tErrors.join('\n'))
+      if (soleErrors.length > 0) alert('Some contracts could not be merged:\n' + soleErrors.join('\n'))
       load()
       return
     }
 
-    var venueGroups = realGroups.filter(function (g) { return g.rows[0].department === 'Venue' })
-    var addonGroups = realGroups.filter(function (g) { return g.rows[0].department === 'Decor' || g.rows[0].department === 'Entertainment' })
-
-    // Two separate real Venue contracts for the same deal (e.g. a Sagan at
-    // one venue + a Wedding at another, same weekend) -- a different case
-    // from Venue+Decor/Ent below, so it's checked first. realGroups.length
-    // === 2 (not just venueGroups.length) so a Venue+Venue+Catering (or any
-    // other third) selection falls through to the ordinary error below
-    // instead of silently merging the two Venues and ignoring the rest.
-    if (venueGroups.length === 2 && addonGroups.length === 0 && realGroups.length === 2) {
-      // Earliest date across EACH contract's own pool, not just whichever
-      // single function row happened to be rows[0] -- the list sorts a
-      // multi-function group's rows newest-first, so rows[0] is routinely
-      // that contract's LAST date, not its first. fn_link_venue_contracts
-      // makes the same pool-wide comparison server-side and is the one that
-      // actually decides/enforces it; this is only a pre-check so the
-      // confirm dialog itself doesn't say the wrong thing.
-      function earliestDate(rows) {
-        var dates = rows.map(function (r) { return r.function_date }).filter(Boolean).sort()
-        return dates[0] || null
-      }
+    // Two separate real Venue contracts for the same deal -- a different
+    // case from the anchor+add-ons path below, so it's checked first.
+    // realGroups.length === 2 (not just venueGroups.length) so a
+    // Venue+Venue+Catering (or any other third) selection falls through to
+    // the ordinary error below instead of silently merging the two Venues
+    // and ignoring the rest.
+    if (venueGroups.length === 2 && addonGroups.length === 0 && otherGroups.length === 0 && tentativeGroups.length === 0 && realGroups.length === 2) {
       var vA = venueGroups[0].rows[0], vB = venueGroups[1].rows[0]
       var vADate = earliestDate(venueGroups[0].rows), vBDate = earliestDate(venueGroups[1].rows)
       if (!vADate || !vBDate || vADate === vBDate) {
@@ -679,6 +696,10 @@ function ContractList({ profile, deepLinkContractId }) {
       var later = vADate < vBDate ? vB : vA
       var earlierDate = vADate < vBDate ? vADate : vBDate
       var laterDate = vADate < vBDate ? vBDate : vADate
+      // fn_link_venue_contracts makes the same pool-wide comparison
+      // server-side and is the one that actually decides/enforces it; this
+      // is only a pre-check so the confirm dialog itself doesn't say the
+      // wrong thing.
       if (!(await appConfirm('Merge #' + earlier.contract_no + ' (' + formatDate(earlierDate) + ') and #' + later.contract_no + ' (' + formatDate(laterDate) + ')? #' + earlier.contract_no + ' becomes primary -- their balance, plates and collections pool together, nothing is destroyed, and either can be unlinked again later.'))) return
       setMerging(true)
       var vRes = await supabase.rpc('fn_link_venue_contracts', { p_event_id_a: earlier.id, p_event_id_b: later.id })
@@ -689,26 +710,68 @@ function ContractList({ profile, deepLinkContractId }) {
       return
     }
 
-    if (venueGroups.length !== 1) {
-      alert('Select either exactly two Venue contracts to link them together, or exactly one Venue contract plus one or more Decor/Entertainment contracts for the same guest.')
+    if (otherGroups.length > 0) {
+      alert('Only Venue, Decor and Entertainment contracts (plus tentative placeholders) can be merged here — drop any other selected contract and try again.')
       return
     }
-    if (addonGroups.length === 0) {
-      alert('Select at least one Decor/Entertainment contract to merge into the Venue contract.')
+
+    // Pick the anchor: the one Venue contract if there's one in the
+    // selection, otherwise a Decor/Entertainment contract stands in (no
+    // Venue contract exists at all for pure outdoor work) -- preferring one
+    // that's ALREADY an anchor for other add-ons (g.addons non-empty, from
+    // the consolidation pass above) over the earliest-dated one, since
+    // fn_link_addon_contract now refuses to link an already-an-anchor
+    // contract as someone ELSE's add-on (that would make it a chain) --
+    // picking the earliest date alone could pick a plain add-on over an
+    // existing anchor also in the selection and fail that link instead of
+    // just leaving it as it already was.
+    var anchorGroup, otherAddonGroups
+    if (venueGroups.length === 1) {
+      anchorGroup = venueGroups[0]
+      otherAddonGroups = addonGroups
+    } else if (venueGroups.length === 0 && addonGroups.length >= 1) {
+      function isAlreadyAnchor(g) {
+        return !!(g.addons && (((g.addons.Decor || []).length > 0) || ((g.addons.Entertainment || []).length > 0)))
+      }
+      var sortedAddons = addonGroups.slice().sort(function (a, b) {
+        var aAnchor = isAlreadyAnchor(a), bAnchor = isAlreadyAnchor(b)
+        if (aAnchor !== bAnchor) return aAnchor ? -1 : 1
+        var da = earliestDate(a.rows), db = earliestDate(b.rows)
+        if (!da) return 1
+        if (!db) return -1
+        return da < db ? -1 : (da > db ? 1 : 0)
+      })
+      anchorGroup = sortedAddons[0]
+      otherAddonGroups = sortedAddons.slice(1)
+    } else {
+      alert('Select at most one Venue contract as the anchor, plus any Decor/Entertainment contracts and tentative placeholders to merge into it.')
       return
     }
-    if (addonGroups.length !== realGroups.length - 1) {
-      alert('Only Venue + Decor/Entertainment contracts can be merged here — drop any other selected contract and try again.')
+    if (otherAddonGroups.length === 0 && tentativeGroups.length === 0) {
+      alert('Select at least one more contract — a Decor/Entertainment add-on, or a tentative placeholder — to merge into the anchor contract.')
       return
     }
-    var venue = venueGroups[0].rows[0]
-    if (!(await appConfirm('Merge ' + addonGroups.length + ' contract' + (addonGroups.length === 1 ? '' : 's') + ' into Venue contract #' + venue.contract_no + '? Their balances fold into one consolidated Balance box — no history moves, and each can be unlinked again later.'))) return
+
+    var anchor = anchorGroup.rows[0]
+    var confirmParts = []
+    if (otherAddonGroups.length > 0) confirmParts.push(otherAddonGroups.length + ' contract' + (otherAddonGroups.length === 1 ? '' : 's'))
+    if (tentativeGroups.length > 0) confirmParts.push(tentativeGroups.length + ' tentative placeholder' + (tentativeGroups.length === 1 ? '' : 's'))
+    var confirmMsg = 'Merge ' + confirmParts.join(' and ') + ' into ' + anchor.department + ' contract #' + anchor.contract_no + '?'
+    if (otherAddonGroups.length > 0) confirmMsg += ' Balances fold into one consolidated Balance box for those — no history moves, and each can be unlinked again later.'
+    if (tentativeGroups.length > 0) confirmMsg += ' The tentative placeholder' + (tentativeGroups.length === 1 ? '' : 's') + ' move' + (tentativeGroups.length === 1 ? 's' : '') + ' all its collections/ledger history onto the anchor and cannot be undone.'
+    if (!(await appConfirm(confirmMsg))) return
+
     setMerging(true)
     var errors = []
-    for (var i = 0; i < addonGroups.length; i++) {
-      var addon = addonGroups[i].rows[0]
-      var res = await supabase.rpc('fn_link_addon_contract', { p_addon_event_id: addon.id, p_venue_event_id: venue.id })
+    for (var i = 0; i < otherAddonGroups.length; i++) {
+      var addon = otherAddonGroups[i].rows[0]
+      var res = await supabase.rpc('fn_link_addon_contract', { p_addon_event_id: addon.id, p_venue_event_id: anchor.id })
       if (res.error) errors.push('#' + addon.contract_no + ': ' + res.error.message)
+    }
+    for (var ti = 0; ti < tentativeGroups.length; ti++) {
+      var src = tentativeGroups[ti].rows[0]
+      var tRes = await supabase.rpc('fn_merge_events', { p_tentative_id: src.id, p_target_id: anchor.id })
+      if (tRes.error) errors.push((src.event_name || src.client_name || 'Tentative #' + src.id) + ': ' + tRes.error.message)
     }
     setMerging(false)
     setMergeSelectIds([])
@@ -793,13 +856,24 @@ function ContractList({ profile, deepLinkContractId }) {
   function clientVenueKey(c) { return (c.client_name || '').trim().toLowerCase() + '|' + (c.venue_name || '').trim().toLowerCase() }
   var venueGroupsByKey = {}
   var venueGroupsByContractKey = {}
+  // Every real (non-tentative, contract_no-bearing) group, any department --
+  // used only to resolve a MANUAL add-on link (fn_link_addon_contract). The
+  // anchor side of that link no longer has to be a Venue contract: outdoor
+  // work routinely has only Decor/Entertainment contracts and no Venue
+  // contract at all, and ContractList's own merge UI now lets one of those
+  // stand in as the anchor instead (see submitMergeSelected). The automatic
+  // guest+venue+date match just below stays Venue-only -- it has no "venue"
+  // to match against otherwise.
+  var anchorGroupsByContractKey = {}
   groups.forEach(function (g) {
+    if (!g.rows[0].contract_no) return
+    anchorGroupsByContractKey[g.rows[0].department + '|' + g.rows[0].contract_no] = g
     // Tentative (no contract_no yet) excluded: EventLedger's own pooling
     // for a tentative primary never looks at extraEventIds at all (there's
     // no real contract to anchor a cross-department pool on), so a
     // tentative card that still picked up add-ons would show a combined
     // Balance box up top that "Show financials" then can't reproduce.
-    if (g.rows[0].department !== 'Venue' || !g.rows[0].contract_no) return
+    if (g.rows[0].department !== 'Venue') return
     var k = clientVenueKey(g.rows[0])
     if (!venueGroupsByKey[k]) venueGroupsByKey[k] = []
     venueGroupsByKey[k].push(g)
@@ -811,11 +885,11 @@ function ContractList({ profile, deepLinkContractId }) {
     if (dept !== 'Decor' && dept !== 'Entertainment') return
     // A manual link (see fn_link_addon_contract, for when the automatic
     // guest+venue+date match below misses) always wins when it points at a
-    // Venue group that's actually in view -- explicit beats implicit, and it
-    // has to work even for a guest/venue name the automatic match would
-    // never have matched in the first place.
+    // group that's actually in view -- explicit beats implicit, and it has
+    // to work even for a guest/venue name the automatic match would never
+    // have matched in the first place.
     var manualTarget = g.rows[0].manual_addon_contract_no
-      ? venueGroupsByContractKey[(g.rows[0].manual_addon_department || 'Venue') + '|' + g.rows[0].manual_addon_contract_no]
+      ? anchorGroupsByContractKey[(g.rows[0].manual_addon_department || 'Venue') + '|' + g.rows[0].manual_addon_contract_no]
       : null
     var matched = manualTarget
     if (!matched) {
@@ -828,7 +902,9 @@ function ContractList({ profile, deepLinkContractId }) {
         })
       }
     }
-    if (!matched) return
+    // Guard a bad/hand-edited self-link (a contract manually "linked" to
+    // its own contract_no+department) from folding a group into itself.
+    if (!matched || matched.key === g.key) return
     if (!matched.addons) matched.addons = { Decor: [], Entertainment: [] }
     matched.addons[dept].push(g)
     consumedKeys[g.key] = true
@@ -1914,12 +1990,18 @@ function ContractList({ profile, deepLinkContractId }) {
                 })
               }
               // Decor/Entertainment are the only real "add-on contract" types
-              // this app folds under a Venue contract -- Catering is its own
-              // standalone department contract (see ExtraPlateCollect.jsx /
-              // StoreRequisitionForm.jsx grouping it with Venue, never as a
-              // selectedAddons entry), so it has no "missing" note here.
+              // this app folds under a Venue (or, for outdoor work with no
+              // Venue contract, a Decor/Entertainment anchor) -- Catering is
+              // its own standalone department contract (see
+              // ExtraPlateCollect.jsx / StoreRequisitionForm.jsx grouping it
+              // with Venue, never as a selectedAddons entry), so it has no
+              // "missing" note here. The anchor's OWN department is also
+              // excluded -- when selected itself IS the Decor contract (the
+              // outdoor anchor case), it's not "missing", it's this deal's
+              // own primary contract, just never listed as one of its own
+              // add-ons.
               var missingAddonDepts = ['Decor', 'Entertainment'].filter(function (dept) {
-                return !addonContracts.some(function (a) { return a.department === dept })
+                return dept !== selected.department && !addonContracts.some(function (a) { return a.department === dept })
               })
 
               // Collection rows directly reference the event id; a cancelled
