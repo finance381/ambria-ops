@@ -139,6 +139,8 @@ export var PERM_GROUPS = [
           note: 'Adds a "Wallet Matched" checkpoint row into a wallet\'s transaction history — a visual marker only, no money moves. Can also remove a marker they added themselves.' },
         { key: 'finance.wallet.restro_collection', label: 'Restro Collection',
           note: 'Collect cash/card/UPI/Zomato/Swiggy payments for Restro Cafe Palam or Cafe Janakpuri. Admins/auditors always have this regardless of this toggle.' },
+        { key: 'finance.wallet.manage_lock', label: 'Manage wallet PIN locks',
+          note: 'Can lock any wallet behind a PIN, change or remove that lock, and re-view a PIN later if forgotten — and can always view a locked wallet without entering its PIN.' },
       ] },
     { key: 'finance.view_costs',     label: 'View Item Costs', scope: 'both',
       note: 'See ₹ rates on inventory items across the app' },

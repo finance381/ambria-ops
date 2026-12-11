@@ -463,6 +463,20 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
   var [allWallets, setAllWallets] = useState([])
   var [walletProfiles, setWalletProfiles] = useState({})
   var [selectedWallet, setSelectedWallet] = useState(null)
+  // Wallet PIN locks (wallet_locks/wallet_unlock_sessions, migration 00296).
+  // lockStatusMap is every currently-locked wallet (no balance, safe for
+  // anyone to hold) -- myUnlocks is this viewer's own active unlock
+  // sessions, the only thing that lets wallets_select/wt_select actually
+  // return a locked wallet's real rows. walletView 'locked' is a 4th screen
+  // alongside wallets/dashboard/transactions; lockedWalletId is which
+  // wallet_id it's gating, since a locked wallet's real `selectedWallet`
+  // row may not even be loadable yet.
+  var [lockStatusMap, setLockStatusMap] = useState({})
+  var [myUnlocks, setMyUnlocks] = useState({})
+  var [lockedWalletId, setLockedWalletId] = useState(null)
+  var [pinInput, setPinInput] = useState('')
+  var [pinError, setPinError] = useState('')
+  var [pinBusy, setPinBusy] = useState(false)
   var [walletTxns, setWalletTxns] = useState([])
   // "Wallet Matched" checkpoints — a zero-amount separator in the same
   // transaction timeline, never a money movement. Fetched alongside
@@ -706,7 +720,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
   var collectReqRef = useRef(0)
   var [txnsLoading, setTxnsLoading] = useState(false)
   useEffect(function () {
-    var DEPTH = { wallets: 0, dashboard: 1, transactions: 2 }
+    var DEPTH = { wallets: 0, dashboard: 1, locked: 1, transactions: 2 }
     var prev = viewDepthRef.current
     viewDepthRef.current = walletView
     if (inAdmin) return
@@ -731,7 +745,76 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
       loadAllWallets()
     }
     loadTransfers()
+    loadLockState()
   }, [])
+
+  // Every currently-locked wallet (no balance, safe for anyone) plus this
+  // viewer's own active unlocks -- reloaded after a successful unlock too,
+  // see submitUnlockPin.
+  function loadLockState() {
+    supabase.from('v_wallet_lock_status').select('wallet_id, user_id, is_locked').eq('is_locked', true)
+      .then(function (res) {
+        var m = {}
+        ;(res.data || []).forEach(function (r) { m[r.wallet_id] = r })
+        setLockStatusMap(m)
+      })
+    supabase.from('wallet_unlock_sessions').select('wallet_id, unlocked_until').eq('unlocked_by', profile.id)
+      .then(function (res) {
+        var m = {}
+        ;(res.data || []).forEach(function (r) { m[r.wallet_id] = r.unlocked_until })
+        setMyUnlocks(m)
+      })
+  }
+
+  // True when wallet_id is locked and this viewer has no active (unexpired)
+  // unlock session for it -- the exact condition wallets_select/wt_select
+  // enforce server-side, mirrored here so the UI can gate to a PIN screen
+  // instead of silently rendering an RLS-emptied dashboard.
+  function isLockedForMe(walletId) {
+    if (!walletId || !lockStatusMap[walletId]) return false
+    var until = myUnlocks[walletId]
+    return !(until && new Date(until) > new Date())
+  }
+
+  async function submitUnlockPin() {
+    var wid = lockedWalletId || (selectedWallet && selectedWallet.id)
+    if (!wid || !pinInput.trim() || pinBusy) return
+    setPinBusy(true)
+    setPinError('')
+    var { data, error } = await supabase.rpc('fn_unlock_wallet', { p_wallet_id: wid, p_pin: pinInput.trim() })
+    setPinBusy(false)
+    if (error) { setPinError(error.message || 'Something went wrong -- try again'); return }
+    if (!data) { setPinError('Wrong PIN'); setPinInput(''); return }
+    setPinInput('')
+    var until = new Date(Date.now() + 10 * 60 * 1000).toISOString()
+    setMyUnlocks(function (prev) { var n = Object.assign({}, prev); n[wid] = until; return n })
+    // RLS now actually permits this row -- refetch it for real instead of
+    // reusing whatever stale/synthetic balance_paise (often 0, since
+    // loadAllWallets falls back to 0 for a row it couldn't read) was lying
+    // around in lockStatusMap/selectedWallet from before the unlock.
+    var { data: freshWallet } = await supabase.from('wallets').select('id, user_id, balance_paise, updated_at').eq('id', wid).maybeSingle()
+    var lockInfo = lockStatusMap[wid] || {}
+    var target = freshWallet || (selectedWallet && selectedWallet.id === wid ? selectedWallet : { id: wid, user_id: lockInfo.user_id })
+    setSelectedWallet(target)
+    if (target.user_id === profile.id) refreshBalance()
+    if (isAdmin || isAuditor) {
+      setWalletView('transactions')
+      openWalletTxns(target)
+    } else {
+      setWalletView('dashboard')
+      loadRecentTxns(target)
+    }
+    if (walletView === 'wallets' || isAdmin || isAuditor) loadAllWallets()
+    // Auto re-lock after 10 minutes. The RLS condition on wallets/
+    // wallet_transactions expires at the same unlocked_until moment on its
+    // own -- this timer is purely UX, so the screen swaps back to the PIN
+    // gate in sync instead of leaving a now-inaccessible dashboard on screen.
+    setTimeout(function () {
+      setMyUnlocks(function (prev) { var n = Object.assign({}, prev); delete n[wid]; return n })
+      setLockedWalletId(wid)
+      setWalletView('locked')
+    }, 10 * 60 * 1000)
+  }
 
   // For non-admin/auditor: land on dashboard once myWallet is available.
   // Handles race where WalletManager mounts before parent's async wallet fetch resolves.
@@ -745,12 +828,32 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     loadRecentTxns(myWallet)
   }, [myWallet, isAdmin, isAuditor])
 
+  // myWallet comes back null for a locked-and-not-yet-unlocked own wallet
+  // (RLS hides the row -- see Wallet.jsx's own comment on this), so the
+  // effect above never fires. v_wallet_lock_status is how this tells "locked"
+  // apart from "genuinely no wallet".
+  useEffect(function () {
+    if (isAdmin || isAuditor) return
+    if (myWallet) return
+    if (walletView === 'dashboard' || walletView === 'transactions' || walletView === 'locked') return
+    var mine = Object.keys(lockStatusMap).map(function (k) { return lockStatusMap[k] }).find(function (r) { return r.user_id === profile.id })
+    if (mine) {
+      setLockedWalletId(mine.wallet_id)
+      setWalletView('locked')
+    }
+  }, [myWallet, lockStatusMap, isAdmin, isAuditor])
+
   // A transfer notification names a transfer, not a screen — it always means
   // "my own wallet, the transactions list, scrolled to this one" regardless
   // of role, so this doesn't branch on isAdmin the way the plain myWallet
   // effect above does.
   useEffect(function () {
     if (!deepLinkTransferId || !myWallet) return
+    if (isLockedForMe(myWallet.id)) {
+      setLockedWalletId(myWallet.id)
+      setWalletView('locked')
+      return
+    }
     setWalletProfiles(function (prev) { var n = Object.assign({}, prev); n[profile.id] = profile; return n })
     openWalletTxns(myWallet, null, null, 'transfer')
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -946,28 +1049,47 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
       setWalletView('wallets')
       setSelectedWallet(null)
       setWalletTxns([])
+    } else if (walletView === 'locked') {
+      if (isAdmin || isAuditor) {
+        setWalletView('wallets')
+        setSelectedWallet(null)
+      } else {
+        onClose()
+      }
     } else {
       onClose()
     }
   }
 
   async function loadAllWallets() {
-    var [wRes, pRes, pendRes] = await Promise.all([
+    var [wRes, pRes, pendRes, lockRes] = await Promise.all([
       supabase.from('wallets').select('id, user_id, balance_paise, updated_at'),
       supabase.from('profiles').select('id, name, email, role').eq('active', true).order('name'),
       supabase.from('wallet_transactions').select('wallet_id').eq('status', 'pending'),
+      supabase.from('v_wallet_lock_status').select('wallet_id, user_id, is_locked').eq('is_locked', true),
     ])
     var pMap = {}
     ;(pRes.data || []).forEach(function (p) { pMap[p.id] = p })
     setWalletProfiles(pMap)
     var pendingMap = {}
     ;(pendRes.data || []).forEach(function (t) { pendingMap[t.wallet_id] = (pendingMap[t.wallet_id] || 0) + 1 })
+    var lockedByUser = {}
+    ;(lockRes.data || []).forEach(function (r) { lockedByUser[r.user_id] = r.wallet_id })
     var wMap = {}
     ;(wRes.data || []).forEach(function (w) { wMap[w.user_id] = w })
     var combined = (pRes.data || []).map(function (p) {
       var w = wMap[p.id]
-      var wid = w?.id || 'no_wallet_' + p.id
-      return { id: wid, user_id: p.id, balance_paise: w?.balance_paise || 0, updated_at: w?.updated_at || null, _hasWallet: !!w, _pendingCount: pendingMap[wid] || 0 }
+      var lockedWid = lockedByUser[p.id]
+      var wid = w?.id || lockedWid || 'no_wallet_' + p.id
+      return {
+        id: wid, user_id: p.id, balance_paise: w?.balance_paise || 0, updated_at: w?.updated_at || null,
+        _hasWallet: !!w, _pendingCount: pendingMap[wid] || 0,
+        // RLS already hides the real wallets row while locked-and-not-
+        // unlocked -- w comes back undefined either for that reason or
+        // because this person genuinely has no wallet. v_wallet_lock_status
+        // (no RLS, no balance) is what tells the two apart.
+        _locked: !w && !!lockedWid,
+      }
     })
     setAllWallets(combined)
   }
@@ -4629,6 +4751,54 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
   }
 
   // ═══════════════════════════════════════════════
+  // WALLET PIN LOCK — gates dashboard/transactions for a locked wallet
+  // ═══════════════════════════════════════════════
+  if (walletView === 'locked') {
+    var lockInfo = lockStatusMap[lockedWalletId] || {}
+    var lockOwnerId = lockInfo.user_id || (selectedWallet && selectedWallet.user_id)
+    var lockOwner = walletProfiles[lockOwnerId] || {}
+    return (
+      <div className="@container">
+        <div className="space-y-4 max-w-md mx-auto">
+          <WalletBackdrop inAdmin={inAdmin} />
+          {(isAdmin || isAuditor) && (
+            <button type="button" onClick={handleBack}
+              className="inline-flex items-center gap-1.5 h-8 -ml-1 px-2 rounded-lg text-[13px] font-bold text-indigo-600 hover:bg-indigo-50 transition-colors">
+              <Icon name="arrowLeft" size={15} />
+              Back
+            </button>
+          )}
+          <div className="bg-white border border-slate-200 rounded-2xl shadow-sm px-6 py-10 flex flex-col items-center gap-4 text-center">
+            <span className="w-14 h-14 rounded-full bg-slate-900 flex items-center justify-center">
+              <Icon name="lock" size={24} className="text-white" />
+            </span>
+            <div>
+              <h2 className="font-display text-[17px] font-bold text-slate-900">
+                {(lockOwner.name ? lockOwner.name + "'s" : 'This') + ' wallet is locked'}
+              </h2>
+              <p className="text-[13px] text-slate-500 mt-1 max-w-xs">
+                Enter the security PIN to view the balance and transaction history. It unlocks for 10 minutes.
+              </p>
+            </div>
+            <input
+              type="password" inputMode="numeric" autoFocus value={pinInput}
+              onChange={function (e) { setPinInput(e.target.value); setPinError('') }}
+              onKeyDown={function (e) { if (e.key === 'Enter') submitUnlockPin() }}
+              placeholder="PIN"
+              className="w-40 text-center tracking-[0.35em] text-lg font-bold px-4 py-3 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              style={{ fontSize: '16px' }} />
+            {pinError && <p className="text-[13px] font-bold text-red-600">{pinError}</p>}
+            <button type="button" disabled={pinBusy || !pinInput.trim()} onClick={submitUnlockPin}
+              className="w-40 h-11 rounded-xl bg-indigo-600 text-white text-[14px] font-bold disabled:opacity-50 active:scale-[0.97] transition-all">
+              {pinBusy ? 'Checking…' : 'Unlock'}
+            </button>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  // ═══════════════════════════════════════════════
   // WALLET DASHBOARD — Own wallet landing (mobile-first)
   // ═══════════════════════════════════════════════
   if (walletView === 'dashboard' && selectedWallet) {
@@ -5371,6 +5541,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                anybody has to do something today. */
             (function () {
               var total = filteredWallets.reduce(function (s, w) { return s + (w.balance_paise || 0) }, 0)
+              var lockedCount = filteredWallets.filter(function (w) { return w._locked }).length
               return (
                 <div className="relative mt-5 grid grid-cols-2 gap-3">
                   <StatTile icon="users" tone="bg-indigo-50 text-indigo-600" label="Wallets"
@@ -5378,6 +5549,11 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                   <StatTile icon="banknote" tone={total < 0 ? "bg-red-50 text-red-600" : "bg-emerald-50 text-emerald-600"}
                     label="Total Points" value={formatPoints(total)}
                     valueClass={total < 0 ? "text-red-700" : "text-slate-900"} />
+                  {lockedCount > 0 && (
+                    <p className="col-span-2 text-[11px] text-slate-400 -mt-1">
+                      Excludes {lockedCount} PIN-locked wallet{lockedCount > 1 ? 's' : ''} you haven't unlocked
+                    </p>
+                  )}
                 </div>
               )
             })()
@@ -5488,7 +5664,11 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                     repeating the first letter of the word beside it — and it took
                     the width that forced the balance and the action onto separate
                     lines. */}
-                <div className="flex-1 min-w-0 cursor-pointer" onClick={function () { if (!bulkMode) openWalletTxns(w) }}>
+                <div className="flex-1 min-w-0 cursor-pointer" onClick={function () {
+                  if (bulkMode) return
+                  if (w._locked) { setLockedWalletId(w.id); setSelectedWallet(w); setWalletView('locked'); return }
+                  openWalletTxns(w)
+                }}>
                   <span className="min-w-0 block">
                     <span className="flex items-center gap-1.5 min-w-0">
                       <span className="text-[15px] font-bold text-slate-900 truncate transition-colors group-hover:text-indigo-700">{p.name || '—'}</span>
@@ -5502,11 +5682,18 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                 </div>
 
                 <div className="shrink-0 flex items-center gap-2">
-                  <span className={"px-3 py-1.5 rounded-full text-[13px] font-bold tabular-nums " +
-                    ((w.balance_paise || 0) < 0 ? "bg-red-100 text-red-700"
-                      : (w.balance_paise || 0) === 0 ? "bg-slate-100 text-slate-500"
-                      : "bg-emerald-100 text-emerald-700")}
-                    data-notranslate>{formatPoints(w.balance_paise)}</span>
+                  {w._locked ? (
+                    <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-[13px] font-bold bg-slate-800 text-white" title="PIN-locked — open to unlock">
+                      <Icon name="lock" size={12} />
+                      Locked
+                    </span>
+                  ) : (
+                    <span className={"px-3 py-1.5 rounded-full text-[13px] font-bold tabular-nums " +
+                      ((w.balance_paise || 0) < 0 ? "bg-red-100 text-red-700"
+                        : (w.balance_paise || 0) === 0 ? "bg-slate-100 text-slate-500"
+                        : "bg-emerald-100 text-emerald-700")}
+                      data-notranslate>{formatPoints(w.balance_paise)}</span>
+                  )}
                   <button onClick={function () { setIssueModal(w); setIssueAmount(''); setIssueDesc(''); setIssueType('credit') }}
                     className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl text-[13px] font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 active:scale-[0.97] transition-all">
                     <Icon name="plus" size={14} strokeWidth={2.6} />
