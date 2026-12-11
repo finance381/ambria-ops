@@ -251,6 +251,7 @@ async function drawOverviewBalancePage(doc, FONT, autoTable, d) {
     + (d.functionAddonsTotalPaise ? 7.5 : 0)
     + 7.5 + 1 + 7.5 + 7.5 + 1
     + (showCashRow ? 7.5 : 0) + (showBankRow ? 7.5 : 0) + (hasFuncAddonDue ? 7.5 : 0)
+    + 1 + 7.5
     + (hasSurplus ? 1 + 7.5 : 0)
     + 18
   y = ensureSpace(doc, FONT, y, neededBalance, d)
@@ -298,6 +299,12 @@ async function drawOverviewBalancePage(doc, FONT, autoTable, d) {
   if (d.functionAddonsTotalPaise > 0) {
     y = row(doc, FONT, y, 'Pending — Function Add-ons', fmt(Math.max(d.functionAddonsDuePaise || 0, 0)), { color: GREEN, noRule: d.surplusPaise <= 0 })
   }
+  // All three pending lines above summed -- same totalPendingPaise
+  // ContractList.jsx's own live Balance box shows, each clamped to 0 first
+  // so a genuine over-collection on one channel never offsets a real due
+  // amount on another here (that's what Surplus below is for instead).
+  y += 1
+  y = row(doc, FONT, y, 'Total Pending', fmt(d.totalPendingPaise), { bold: true, color: d.totalPendingPaise > 0 ? undefined : GREEN, noRule: d.surplusPaise <= 0 })
   if (d.surplusPaise > 0) {
     y += 1
     y = row(doc, FONT, y, 'Surplus (over LMS total)', fmt(d.surplusPaise), { bold: true, color: AMBER, noRule: true })

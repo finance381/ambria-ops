@@ -6,7 +6,7 @@ import { isLmsRowCancelled } from './contractBalance'
 // Decor Var Cost, GV, Wallet Collect) so a fix to the grouping or the
 // contract-pooling logic only has to be made once.
 
-export var FUNC_PICKER_COLS = 'id, event_name, function_date, venue_name, location, session, client_name, department, contract_no, created_user_name, total_amount_paise, net_amount_paise, agreed_cash_paise'
+export var FUNC_PICKER_COLS = 'id, event_name, function_date, venue_name, location, session, client_name, department, contract_no, created_user_name, total_amount_paise, net_amount_paise, agreed_cash_paise, lms_full_value'
 
 // One evening at one venue is booked as up to four contracts — one per
 // department — and every one of them carries the same client, venue and
@@ -197,10 +197,13 @@ function settleAcrossChannels(agreedCash, collCash, agreedBank, collBank, tax) {
 // cash + bank, tax always additional on top -- see settleAcrossChannels).
 // (Mirrors contractBalance.js's deriveAgreedCash -- kept as its own copy,
 // same reason as pickOneCanonical above. Change one, change the other.)
+// total_amount_paise needs *2 to reveal LMS's own half-value package habit,
+// UNLESS lms_full_value says this specific contract was already entered at
+// full value (synced from LMS's per-department "factor_0" indicator).
 function deriveAgreedCash(canonicalRow, agreedBankReal) {
   if (!canonicalRow) return 0
   var pkgFromTotal = Number(canonicalRow.total_amount_paise || 0) > 0
-  var packageReal = (pkgFromTotal ? Number(canonicalRow.total_amount_paise || 0) : Number(canonicalRow.net_amount_paise || 0)) * 2
+  var packageReal = (pkgFromTotal ? Number(canonicalRow.total_amount_paise || 0) : Number(canonicalRow.net_amount_paise || 0)) * (canonicalRow.lms_full_value ? 1 : 2)
   if (packageReal <= 0) return Number(canonicalRow.agreed_cash_paise || 0)
   return Math.round((packageReal - agreedBankReal) / 10)
 }

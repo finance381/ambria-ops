@@ -123,7 +123,7 @@ var CONTRACT_SELECT = 'id, lms_event_id, contract_no, contract_date, function_da
   'balance_amount, status, synced_at, created_user_name, created_by_lms_id, ppt_link, pdf_link, enquiry_mode, priority, address, ' +
   'is_tentative, pax, function_type, merged_into_id, tally_entered_by, tally_entered_at, ' +
   'menu_rate_paise, venue_rental_paise, decor_amount_paise, entertainment_amount_paise, tentative_created_at, ' +
-  'venue_menu_paise, addons_json, total_amount_paise, net_amount_paise, tax_amount_paise, ' +
+  'venue_menu_paise, addons_json, total_amount_paise, net_amount_paise, tax_amount_paise, lms_full_value, ' +
   'manual_addon_contract_no, manual_addon_department, manual_venue_link_contract_no'
 
 // LMS's own indoor/outdoor flag — confirmed directly against the live API:
@@ -1817,6 +1817,11 @@ function ContractList({ profile, deepLinkContractId }) {
               var plateQuotaForExtras = (selected.department === 'Venue' || selected.department === 'Catering') ? Number(groupTotalPlates || 0) : 0
               var plateExtras = Math.max(0, plateActualUsed - plateQuotaForExtras)
 
+              // pkg is scaled PER ROW before summing (not summed raw then
+              // doubled once at the call site) -- a Venue contract with
+              // several add-ons can easily mix a normal half-entered one
+              // with an lms_full_value one, and doubling the combined sum
+              // afterward would double the already-correct one too.
               function addonPkgTax(dept) {
                 var list = (selectedAddons && selectedAddons[dept]) || []
                 var pkg = 0, tax = 0
@@ -1824,7 +1829,7 @@ function ContractList({ profile, deepLinkContractId }) {
                   var a = g.rows[0]
                   var pkgFromTotal = a.total_amount_paise > 0
                   var pkgRaw = pkgFromTotal ? a.total_amount_paise : (a.net_amount_paise || 0)
-                  pkg += pkgRaw
+                  pkg += pkgRaw * (a.lms_full_value ? 1 : 2)
                   if (pkgFromTotal) tax += Number(a.tax_amount_paise || 0)
                 })
                 return { pkg: pkg, tax: tax }
@@ -1854,7 +1859,7 @@ function ContractList({ profile, deepLinkContractId }) {
                 ? await fetchConsolidatedContractBalance([selected].concat(addonPrimariesForBalance)).then(function (r) { return r && r.total })
                 : await fetchContractBalanceSummary(selected.id)) || liveBalance
 
-              var venuePkg = Number(selected.total_amount_paise || 0) * 2
+              var venuePkg = Number(selected.total_amount_paise || 0) * (selected.lms_full_value ? 1 : 2)
               var venueTax = Number(selected.tax_amount_paise || 0)
               var decor = addonPkgTax('Decor')
               var ent = addonPkgTax('Entertainment')
@@ -1865,9 +1870,11 @@ function ContractList({ profile, deepLinkContractId }) {
               // between print and screen instead of the print alone showing
               // a bare 0 + its tax.
               var linkedPkgFromTotal = linkedVenueRow && linkedVenueRow.total_amount_paise > 0
-              var linkedPkg = linkedVenueRow ? (linkedPkgFromTotal ? linkedVenueRow.total_amount_paise : (linkedVenueRow.net_amount_paise || 0)) * 2 : 0
+              var linkedPkg = linkedVenueRow ? (linkedPkgFromTotal ? linkedVenueRow.total_amount_paise : (linkedVenueRow.net_amount_paise || 0)) * (linkedVenueRow.lms_full_value ? 1 : 2) : 0
               var linkedTax = linkedPkgFromTotal ? Number(linkedVenueRow.tax_amount_paise || 0) : 0
-              var totalDealPaise = venuePkg + venueTax + (decor.pkg * 2) + decor.tax + (ent.pkg * 2) + ent.tax + linkedPkg + linkedTax + functionAddonsTotalPaise
+              // decor.pkg/ent.pkg are already scaled per row inside
+              // addonPkgTax -- no second *2 here.
+              var totalDealPaise = venuePkg + venueTax + decor.pkg + decor.tax + ent.pkg + ent.tax + linkedPkg + linkedTax + functionAddonsTotalPaise
               var advCashPaise = Number(balance.collected_cash_paise || 0) * 10
               var advBankPaise = Number(balance.collected_bank_paise || 0)
               var pendingCashPaise = Number(balance.pending_cash_paise || 0) * 10
@@ -1897,8 +1904,8 @@ function ContractList({ profile, deepLinkContractId }) {
                 label: selected.department === 'Venue' ? 'Venue Contract package' : selected.department + ' Contract package',
                 pkgPaise: venuePkg, taxPaise: venueTax,
               }]
-              if (decor.pkg > 0) packageLines.push({ label: 'Add-on Decor package', pkgPaise: decor.pkg * 2, taxPaise: decor.tax })
-              if (ent.pkg > 0) packageLines.push({ label: 'Add-on Entertainment package', pkgPaise: ent.pkg * 2, taxPaise: ent.tax })
+              if (decor.pkg > 0) packageLines.push({ label: 'Add-on Decor package', pkgPaise: decor.pkg, taxPaise: decor.tax })
+              if (ent.pkg > 0) packageLines.push({ label: 'Add-on Entertainment package', pkgPaise: ent.pkg, taxPaise: ent.tax })
               if (linkedVenueRow) packageLines.push({ label: 'Linked Venue contract #' + linkedVenueRow.contract_no + ' package', pkgPaise: linkedPkg, taxPaise: linkedTax })
 
               // LMS's own per-department split of this Venue contract's total
@@ -1907,13 +1914,23 @@ function ContractList({ profile, deepLinkContractId }) {
               // shows further down. These turn out to carry the same ÷2 LMS
               // entry habit as total_amount_paise (not just that one field as
               // previously assumed here) -- the print always reveals true
-              // scale (see the comment above this block), so doubled here.
+              // scale (see the comment above this block), so doubled here,
+              // UNLESS lms_full_value says otherwise. mergedVenueRental/etc.
+              // (mergedSum, above) are the RAW merged sum of selected's and
+              // the linked Venue sibling's own figures -- each side needs its
+              // OWN row's lms_full_value applied before summing, since the
+              // two linked contracts can disagree on it.
+              function mergedMoneyTrue(key) {
+                var a = selected[key], b = linkedRow ? linkedRow[key] : null
+                if (a == null && b == null) return null
+                return (a || 0) * (selected.lms_full_value ? 1 : 2) + (linkedRow ? (b || 0) * (linkedRow.lms_full_value ? 1 : 2) : 0)
+              }
               var packageBreakdown = [
-                ['Menu rate', selected.menu_rate_paise > 0 ? selected.menu_rate_paise * 2 : null],
-                ['Venue rental', mergedVenueRental != null ? mergedVenueRental * 2 : null],
-                ['Venue + Menu', mergedVenueMenu != null ? mergedVenueMenu * 2 : null],
-                ['Decor amount', mergedDecorAmount > 0 ? mergedDecorAmount * 2 : null],
-                ['Entertainment amount', mergedEntAmount > 0 ? mergedEntAmount * 2 : null],
+                ['Menu rate', selected.menu_rate_paise > 0 ? selected.menu_rate_paise * (selected.lms_full_value ? 1 : 2) : null],
+                ['Venue rental', mergedVenueRental != null ? mergedMoneyTrue('venue_rental_paise') : null],
+                ['Venue + Menu', mergedVenueMenu != null ? mergedMoneyTrue('venue_menu_paise') : null],
+                ['Decor amount', mergedDecorAmount > 0 ? mergedMoneyTrue('decor_amount_paise') : null],
+                ['Entertainment amount', mergedEntAmount > 0 ? mergedMoneyTrue('entertainment_amount_paise') : null],
               ].filter(function (r) { return r[1] != null }).map(function (r) { return { label: r[0], amountPaise: r[1] } })
 
               // Multi-function contract (Lunch+Dinner+Sagan etc. under one
@@ -1947,7 +1964,7 @@ function ContractList({ profile, deepLinkContractId }) {
               // so the residual itself is at that same half scale -- doubled
               // here same as those, for the print's real-scale-only promise.
               var addonItemsList = Array.isArray(selected.addons_json) ? selected.addons_json : []
-              var addonItems = addonItemsList.map(function (it) { return { label: it.label, amountPaise: (Number(it.amount_paise) || 0) * 2 } })
+              var addonItems = addonItemsList.map(function (it) { return { label: it.label, amountPaise: (Number(it.amount_paise) || 0) * (selected.lms_full_value ? 1 : 2) } })
               var addonItemsTotalPaise = addonItems.reduce(function (s, it) { return s + it.amountPaise }, 0)
 
               var addonContracts = []
@@ -1963,7 +1980,7 @@ function ContractList({ profile, deepLinkContractId }) {
                     contractNo: a.contract_no || '—',
                     functionDate: a.function_date ? formatDate(a.function_date) : '—',
                     session: a.session || '—',
-                    pkgPaise: pkgRaw * 2,
+                    pkgPaise: pkgRaw * (a.lms_full_value ? 1 : 2),
                     taxPaise: pkgFromTotal ? Number(a.tax_amount_paise || 0) : 0,
                     // Multi-function add-on (e.g. a Decor contract covering
                     // its own Wedding+Haldi+Sangeet) -- functionDate/session
@@ -2198,6 +2215,7 @@ function ContractList({ profile, deepLinkContractId }) {
                 advBankPaise: advBankPaise,
                 pendingCashPaise: pendingCashPaise,
                 pendingBankPaise: pendingBankPaise,
+                totalPendingPaise: Math.max(0, pendingCashPaise) + Math.max(0, pendingBankPaise) + Math.max(0, functionAddonsDuePaise),
                 surplusPaise: surplusPaise,
                 status: isSettled ? 'Settled' : null,
                 addonContracts: addonContracts,
@@ -2438,7 +2456,7 @@ function ContractList({ profile, deepLinkContractId }) {
                 // ones, so it isn't eligible for the ×2 reveal below.
                 var pkgFromTotal = a.total_amount_paise > 0
                 var pkgRaw = pkgFromTotal ? a.total_amount_paise : a.net_amount_paise
-                var pkg = pkgFromTotal && pkgX2 ? pkgRaw * 2 : pkgRaw
+                var pkg = pkgFromTotal && pkgX2 && !a.lms_full_value ? pkgRaw * 2 : pkgRaw
                 return (
                   <div key={dept + a.id} className="rounded-lg border border-slate-200 overflow-hidden">
                     <div className="flex items-center justify-between gap-3 px-3 py-2 bg-slate-50 border-b border-slate-200">
@@ -2540,7 +2558,7 @@ function ContractList({ profile, deepLinkContractId }) {
               var a = selectedLinkedVenue.rows[0]
               var pkgFromTotal = a.total_amount_paise > 0
               var pkgRaw = pkgFromTotal ? a.total_amount_paise : a.net_amount_paise
-              var pkg = pkgFromTotal && pkgX2 ? pkgRaw * 2 : pkgRaw
+              var pkg = pkgFromTotal && pkgX2 && !a.lms_full_value ? pkgRaw * 2 : pkgRaw
               return (
                 <div className="rounded-lg border border-slate-200 overflow-hidden">
                   <div className="flex items-center justify-between gap-3 px-3 py-2 bg-slate-50 border-b border-slate-200">
@@ -2720,7 +2738,7 @@ function ContractList({ profile, deepLinkContractId }) {
                       var a = g.rows[0]
                       var pkgFromTotal = a.total_amount_paise > 0
                       var pkgRaw = pkgFromTotal ? a.total_amount_paise : (a.net_amount_paise || 0)
-                      pkg += pkgFromTotal && pkgX2 ? pkgRaw * 2 : pkgRaw
+                      pkg += pkgFromTotal && pkgX2 && !a.lms_full_value ? pkgRaw * 2 : pkgRaw
                       if (pkgFromTotal) tax += Number(a.tax_amount_paise || 0)
                     })
                     return { pkg: pkg, tax: tax }
@@ -2739,7 +2757,7 @@ function ContractList({ profile, deepLinkContractId }) {
                     var a = selectedLinkedVenue.rows[0]
                     var pkgFromTotal = a.total_amount_paise > 0
                     var pkgRaw = pkgFromTotal ? a.total_amount_paise : (a.net_amount_paise || 0)
-                    var pkg = pkgFromTotal && pkgX2 ? pkgRaw * 2 : pkgRaw
+                    var pkg = pkgFromTotal && pkgX2 && !a.lms_full_value ? pkgRaw * 2 : pkgRaw
                     return { pkg: pkg, tax: pkgFromTotal ? Number(a.tax_amount_paise || 0) : 0 }
                   })() : null
                   // Tax is an agreed-bank item, not its own collection channel
@@ -2754,6 +2772,13 @@ function ContractList({ profile, deepLinkContractId }) {
                     Number(liveBalance.pending_bank_paise || 0) + Number(liveBalance.pending_tax_paise || 0), functionAddonsTotalPaise)
                   var pendingCash = pendingNetDisp.cash / 10
                   var pendingBank = pendingNetDisp.bank
+                  var addonsDuePaise = functionAddonsTotalPaise > 0 ? Math.max(0, functionAddonsTotalPaise - Math.max(0, -Number(liveBalance.pending_cash_paise || 0) * 10)) : 0
+                  // Total Pending must match the print statement's own total
+                  // (which uses pendingCashPaise at real/true scale) -- sum
+                  // pendingNetDisp.cash here too, NOT the masked pendingCash
+                  // above, or this would silently add a ÷10'd cash figure to
+                  // real-scale bank and add-on figures.
+                  var totalPendingPaise = Math.max(0, pendingNetDisp.cash) + Math.max(0, pendingBank) + addonsDuePaise
                   // What finance actually means by "the LMS package" is this
                   // package+tax total, not LMS's own agreed_cash/agreed_bank
                   // fields that pending_cash/bank_paise above are settled
@@ -2772,13 +2797,17 @@ function ContractList({ profile, deepLinkContractId }) {
                   // masked by two different factors. Surplus is always computed
                   // fully revealed instead, independent of what the lines above
                   // it are showing.
+                  // *2 per row (not a blanket multiplier after summing) --
+                  // UNLESS that row's own lms_full_value says it was already
+                  // entered at full value, same exception addonPkgTax/the
+                  // print export apply.
                   var decorTrue = (function () {
                     var list = (selectedAddons && selectedAddons.Decor) || []
                     var pkg = 0, tax = 0
                     list.forEach(function (g) {
                       var a = g.rows[0]
                       var pkgFromTotal = a.total_amount_paise > 0
-                      pkg += (pkgFromTotal ? a.total_amount_paise : (a.net_amount_paise || 0)) * 2
+                      pkg += (pkgFromTotal ? a.total_amount_paise : (a.net_amount_paise || 0)) * (a.lms_full_value ? 1 : 2)
                       if (pkgFromTotal) tax += Number(a.tax_amount_paise || 0)
                     })
                     return { pkg: pkg, tax: tax }
@@ -2789,7 +2818,7 @@ function ContractList({ profile, deepLinkContractId }) {
                     list.forEach(function (g) {
                       var a = g.rows[0]
                       var pkgFromTotal = a.total_amount_paise > 0
-                      pkg += (pkgFromTotal ? a.total_amount_paise : (a.net_amount_paise || 0)) * 2
+                      pkg += (pkgFromTotal ? a.total_amount_paise : (a.net_amount_paise || 0)) * (a.lms_full_value ? 1 : 2)
                       if (pkgFromTotal) tax += Number(a.tax_amount_paise || 0)
                     })
                     return { pkg: pkg, tax: tax }
@@ -2804,11 +2833,11 @@ function ContractList({ profile, deepLinkContractId }) {
                   var linkedTrue = selectedLinkedVenue ? (function () {
                     var a = selectedLinkedVenue.rows[0]
                     var pkgFromTotal = a.total_amount_paise > 0
-                    var pkg = (pkgFromTotal ? a.total_amount_paise : (a.net_amount_paise || 0)) * 2
+                    var pkg = (pkgFromTotal ? a.total_amount_paise : (a.net_amount_paise || 0)) * (a.lms_full_value ? 1 : 2)
                     var tax = pkgFromTotal ? Number(a.tax_amount_paise || 0) : 0
                     return { pkg: pkg, tax: tax }
                   })() : { pkg: 0, tax: 0 }
-                  var trueTotalDealPaise = (venuePkg * 2) + venueTax + decorTrue.pkg + decorTrue.tax + entTrue.pkg + entTrue.tax + linkedTrue.pkg + linkedTrue.tax + functionAddonsTotalPaise
+                  var trueTotalDealPaise = (venuePkg * (selected.lms_full_value ? 1 : 2)) + venueTax + decorTrue.pkg + decorTrue.tax + entTrue.pkg + entTrue.tax + linkedTrue.pkg + linkedTrue.tax + functionAddonsTotalPaise
                   var trueTotalCollectedPaise = Number(liveBalance.collected_cash_paise || 0) * 10 + Number(liveBalance.collected_bank_paise || 0)
                   var surplusVsPackage = trueTotalCollectedPaise > trueTotalDealPaise ? trueTotalCollectedPaise - trueTotalDealPaise : 0
                   function pkgCell(pkg, tax) {
@@ -2883,15 +2912,21 @@ function ContractList({ profile, deepLinkContractId }) {
                           settleAcrossChannels ever lets go negative -- see the
                           print statement's isSettled for the live example this
                           was confirmed against). */}
-                      {functionAddonsTotalPaise > 0 && (function () {
-                        var addonsDue = Math.max(0, functionAddonsTotalPaise - Math.max(0, -Number(liveBalance.pending_cash_paise || 0) * 10))
-                        return (
-                          <div className="flex justify-between">
-                            <span className="text-gray-500">Pending — Function Add-ons</span>
-                            <span className={"font-bold " + (addonsDue > 0 ? "text-red-600" : "text-green-600")}>{formatPaise(addonsDue)}</span>
-                          </div>
-                        )
-                      })()}
+                      {functionAddonsTotalPaise > 0 && (
+                        <div className="flex justify-between">
+                          <span className="text-gray-500">Pending — Function Add-ons</span>
+                          <span className={"font-bold " + (addonsDuePaise > 0 ? "text-red-600" : "text-green-600")}>{formatPaise(addonsDuePaise)}</span>
+                        </div>
+                      )}
+                      {/* All three pending lines above summed -- each is
+                          individually clamped to 0 first (same as each line's
+                          own display), so a genuine over-collection on one
+                          channel never offsets a real due amount on another
+                          here (that's what Surplus below is for instead). */}
+                      <div className="flex justify-between pt-1 border-t border-gray-200">
+                        <span className="text-gray-700 font-semibold">Total Pending</span>
+                        <span className={"font-bold " + (totalPendingPaise > 0 ? "text-red-600" : "text-green-600")}>{formatPaise(totalPendingPaise)}</span>
+                      </div>
                       {/* Real cash+bank collected beyond this package's own
                           total -- not folded into "Pending — cash" as a green
                           number (that line settles against LMS's separate
