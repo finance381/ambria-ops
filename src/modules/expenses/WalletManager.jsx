@@ -473,6 +473,12 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
   // wallet_id it's gating, since a locked wallet's real `selectedWallet`
   // row may not even be loadable yet.
   var [lockStatusMap, setLockStatusMap] = useState({})
+  // True once the initial v_wallet_lock_status fetch has resolved at least
+  // once -- the landing-view effect below waits on this before routing an
+  // admin/auditor to 'wallets' or a narrow-viewport viewer to 'dashboard',
+  // so a locked own-wallet is never shown a flash of either before the PIN
+  // screen takes over.
+  var [lockStatusLoaded, setLockStatusLoaded] = useState(false)
   var [myUnlocks, setMyUnlocks] = useState({})
   var [lockedWalletId, setLockedWalletId] = useState(null)
   var [pinInput, setPinInput] = useState('')
@@ -746,10 +752,15 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
   }, [walletView, selectedWallet && selectedWallet.id])
 
   useEffect(function () {
-    if (isAdmin || isAuditor) {
-      setWalletView('wallets')
-      loadAllWallets()
-    }
+    // loadAllWallets() still runs unconditionally for admin/auditor (so the
+    // list is ready the moment they reach it, whether that's immediately on
+    // desktop or via the "All Wallets" button on a narrow viewport) -- but
+    // walletView itself is no longer set eagerly here. The landing-view
+    // effect below decides it once lockStatusLoaded (and, for a self-view
+    // landing, myWallet) are known, so an admin/auditor whose own wallet is
+    // locked never flashes 'wallets' or their own dashboard before the PIN
+    // screen takes over.
+    if (isAdmin || isAuditor) loadAllWallets()
     loadTransfers()
     loadLockState()
   }, [])
@@ -760,9 +771,17 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
   function loadLockState() {
     supabase.from('v_wallet_lock_status').select('wallet_id, user_id, is_locked').eq('is_locked', true)
       .then(function (res) {
+        // A failed fetch must not read as "loaded, nothing locked" -- the
+        // landing-view effect below trusts lockStatusLoaded+lockStatusMap to
+        // decide whether to show the PIN screen at all, so marking this
+        // loaded on an error would fail the gate open instead of closed.
+        // Left un-set (never retried automatically) rather than guessed at;
+        // logged the same way Wallet.jsx's own wallet-row fetch already is.
+        if (res.error) { console.error('WALLET_LOCK_STATUS_FETCH_FAIL', res.error); return }
         var m = {}
         ;(res.data || []).forEach(function (r) { m[r.wallet_id] = r })
         setLockStatusMap(m)
+        setLockStatusLoaded(true)
       })
     supabase.from('wallet_unlock_sessions').select('wallet_id, unlocked_until').eq('unlocked_by', profile.id)
       .then(function (res) {
@@ -822,32 +841,76 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     }, 10 * 60 * 1000)
   }
 
-  // For non-admin/auditor: land on dashboard once myWallet is available.
-  // Handles race where WalletManager mounts before parent's async wallet fetch resolves.
+  // Decides this viewer's landing screen exactly once -- walletView starts
+  // null and nothing else in this file ever sets it back to null, so this
+  // guard means the effect only ever acts on that first, undecided render,
+  // never overriding a view the viewer has since navigated to themselves.
+  // Whichever input (myWallet from the parent, lockStatusMap/lockStatusLoaded
+  // from loadLockState above) resolves last is what finally triggers a
+  // decision.
+  //
+  // Own-wallet-lock now gates EVERY role, not just non-admin/auditor --
+  // previously an admin/auditor skipped straight to the admin "All Wallets"
+  // list with no check of their own lock status at all, which is exactly how
+  // an admin whose own wallet was locked could see (and act from) a screen
+  // that should have required their PIN first.
+  //
+  // A narrow (mobile) viewport treats admin/auditor the same as any other
+  // user: lands on their own wallet dashboard first, with an "All Wallets"
+  // button to reach the admin list from there. Desktop keeps the admin list
+  // as the default landing screen, same as before.
   useEffect(function () {
-    if (isAdmin || isAuditor) return
-    if (!myWallet) return
-    if (walletView === 'dashboard' || walletView === 'transactions') return
-    setWalletProfiles(function (prev) { var n = Object.assign({}, prev); n[profile.id] = profile; return n })
-    setSelectedWallet(myWallet)
-    setWalletView('dashboard')
-    loadRecentTxns(myWallet)
-  }, [myWallet, isAdmin, isAuditor])
+    if (walletView !== null) return
 
-  // myWallet comes back null for a locked-and-not-yet-unlocked own wallet
-  // (RLS hides the row -- see Wallet.jsx's own comment on this), so the
-  // effect above never fires. v_wallet_lock_status is how this tells "locked"
-  // apart from "genuinely no wallet".
-  useEffect(function () {
-    if (isAdmin || isAuditor) return
-    if (myWallet) return
-    if (walletView === 'dashboard' || walletView === 'transactions' || walletView === 'locked') return
+    var mobile = typeof window !== 'undefined' && window.innerWidth < 768
+    var selfViewFirst = !(isAdmin || isAuditor) || mobile
+
+    if (!selfViewFirst) {
+      // Desktop admin/auditor -- still needs its own lock check before
+      // reaching the list, just without ever landing on a personal
+      // dashboard first. myWallet present (same precedence as the self-view
+      // branch below) means RLS already lets this row through right now --
+      // never locked, or an active unlock session already covers it -- so
+      // this skips straight to the list without even waiting on
+      // lockStatusLoaded in the common (not locked) case.
+      if (myWallet) { setWalletView('wallets'); return }
+      if (!lockStatusLoaded) return
+      var mineDesktop = Object.keys(lockStatusMap).map(function (k) { return lockStatusMap[k] }).find(function (r) { return r.user_id === profile.id })
+      if (mineDesktop) {
+        setLockedWalletId(mineDesktop.wallet_id)
+        setWalletView('locked')
+      } else {
+        setWalletView('wallets')
+      }
+      return
+    }
+
+    // Self-view landing (every non-admin/auditor, plus admin/auditor on a
+    // narrow viewport). myWallet present -- whether it was never locked, or
+    // an active unlock session already lets RLS return it -- wins over a
+    // lockStatusMap check, so an already-unlocked session isn't sent back
+    // through the PIN screen. Checked before lockStatusMap for that reason.
+    if (myWallet) {
+      setWalletProfiles(function (prev) { var n = Object.assign({}, prev); n[profile.id] = profile; return n })
+      setSelectedWallet(myWallet)
+      setWalletView('dashboard')
+      loadRecentTxns(myWallet)
+      return
+    }
+
+    // myWallet comes back null for a locked-and-not-yet-unlocked own wallet
+    // (RLS hides the row -- see Wallet.jsx's own comment on this) just as
+    // readily as for "genuinely no wallet row yet". v_wallet_lock_status is
+    // how this tells the two apart.
+    if (!lockStatusLoaded) return
     var mine = Object.keys(lockStatusMap).map(function (k) { return lockStatusMap[k] }).find(function (r) { return r.user_id === profile.id })
     if (mine) {
       setLockedWalletId(mine.wallet_id)
       setWalletView('locked')
     }
-  }, [myWallet, lockStatusMap, isAdmin, isAuditor])
+    // else: not locked, genuinely no wallet row -- nothing to route to yet;
+    // stays on walletView === null until myWallet eventually resolves.
+  }, [walletView, myWallet, lockStatusLoaded, lockStatusMap, isAdmin, isAuditor])
 
   // A transfer notification names a transfer, not a screen — it always means
   // "my own wallet, the transactions list, scrolled to this one" regardless
@@ -4882,10 +4945,26 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
             <span className={"shrink-0 w-11 h-11 rounded-full inline-flex items-center justify-center text-[16px] font-bold " + avatarTint(profile.name)}>
               {(profile.name || '?').charAt(0).toUpperCase()}
             </span>
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <h2 className="font-display text-[19px] font-bold text-slate-900 leading-snug truncate">{profile.name || '—'}</h2>
               <p className="text-[12px] text-slate-500">Your wallet</p>
             </div>
+            {/* Shown on any admin/auditor own-wallet dashboard, not just the
+                narrow-viewport landing case (see the landing-view effect
+                above) -- also reachable via Back from 'transactions' on a
+                desktop admin. Always goes to the same place either way. */}
+            {(isAdmin || isAuditor) && (
+              // handleBack()'s own 'dashboard' + isAdmin/isAuditor branch is
+              // exactly this transition (wallets + clears selectedWallet/
+              // walletTxns) -- reused here instead of a bare setWalletView
+              // so this button and the back-gesture/Back-button path can
+              // never drift out of sync with each other.
+              <button type="button" onClick={handleBack}
+                className="shrink-0 inline-flex items-center gap-1.5 h-9 px-3 rounded-xl text-[12.5px] font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 active:scale-[0.97] transition-all">
+                <Icon name="users" size={14} />
+                All Wallets
+              </button>
+            )}
           </div>
         </div>
 
