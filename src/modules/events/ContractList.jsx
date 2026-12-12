@@ -2141,6 +2141,7 @@ function ContractList({ profile, deepLinkContractId }) {
                     // above are only ever rows[0]'s, same gap just fixed for
                     // the primary contract's own Functions table.
                     functions: g.rows.length > 1 ? rowsToFunctions(g.rows) : null,
+                    salesperson: salespersonOf(a),
                   })
                 })
               })
@@ -2158,6 +2159,7 @@ function ContractList({ profile, deepLinkContractId }) {
                   pkgPaise: linkedPkg,
                   taxPaise: linkedTax,
                   functions: selectedLinkedVenue.rows.length > 1 ? rowsToFunctions(selectedLinkedVenue.rows) : null,
+                  salesperson: salespersonOf(linkedVenueRow),
                 })
               }
               // Decor/Entertainment are the only real "add-on contract" types
@@ -2333,6 +2335,7 @@ function ContractList({ profile, deepLinkContractId }) {
                 contractNo: selected.contract_no,
                 printedOn: formatDate(new Date().toISOString()),
                 clientName: selected.client_name ? titleCase(selected.client_name) : '—',
+                salesperson: salespersonOf(selected) || '—',
                 contact: selected.contact_number || '—',
                 contractDate: selected.contract_date ? formatDate(selected.contract_date) : '—',
                 functionDate: selected.function_date ? formatDate(selected.function_date) : '—',

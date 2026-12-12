@@ -136,6 +136,7 @@ async function drawOverviewBalancePage(doc, FONT, autoTable, d) {
   y = twoCol(doc, FONT, y, [
     ['Client', d.clientName], ['Contact number', d.contact],
     ['Contract date', d.contractDate], ['Function date', d.functionDate],
+    ['Salesperson', d.salesperson || '—'],
   ])
 
   y = ensureSpace(doc, FONT, y, 25, d)
@@ -325,11 +326,12 @@ function drawAddonsPage(doc, FONT, d) {
     // Estimate this card's height before drawing it, so a long list of
     // add-on contracts breaks cleanly between cards instead of slicing one
     // card's border across a page cut.
-    // 5 row() calls are common to both branches below (contract #, Linked
-    // Venue contract, package, Tax, Total) -- this previously budgeted only
-    // 3, undercounting every card by 2 rows' worth (15mm) and letting a
-    // card's Tax/Total/border print past PAGE_BOTTOM into the footer.
-    var cardNeeded = 14 + 7.5 * 5 + 3 + 10
+    // 6 row() calls are common to both branches below (contract #, Linked
+    // Venue contract, Salesperson, package, Tax, Total) -- this previously
+    // budgeted only 3, undercounting every card by 2+ rows' worth (15mm+)
+    // and letting a card's Tax/Total/border print past PAGE_BOTTOM into
+    // the footer.
+    var cardNeeded = 14 + 7.5 * 6 + 3 + 10
       + (a.functions && a.functions.length > 1 ? 4.5 + 4.5 * a.functions.length + 2 : 7.5 * 2)
     y = ensureSpace(doc, FONT, y, cardNeeded, d)
     doc.setDrawColor(238, 240, 243); doc.setLineWidth(0.3)
@@ -350,6 +352,7 @@ function drawAddonsPage(doc, FONT, d) {
     // "Primary <dept> contract" here instead of repeating "Linked <dept>"
     // keeps the two lines from reading as the same fact twice.
     y = row(doc, FONT, y, a.chipLabel === 'Linked Venue' ? 'Primary ' + d.department + ' contract' : 'Linked ' + d.department + ' contract', '#' + d.contractNo)
+    y = row(doc, FONT, y, 'Salesperson', a.salesperson || '—')
     // A multi-function add-on (its own Wedding+Haldi+Sangeet, say) has no
     // single Function date/Session to show -- functionDate/session are only
     // ever its first row's, so every sibling function gets its own line
