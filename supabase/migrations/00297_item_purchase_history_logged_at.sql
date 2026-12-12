@@ -41,10 +41,10 @@ CREATE OR REPLACE VIEW public.v_item_purchase_history AS
     poi.vendor_rate_paise AS rate_paise,
     COALESCE(poi.actual_cost_paise, (poi.actual_qty * poi.vendor_rate_paise::numeric)::bigint) AS amount_paise,
     COALESCE(poi.purchased_at::date, poi.received_at::date) AS txn_date,
-    COALESCE(poi.purchased_at, poi.received_at) AS logged_at,
     'po'::text AS source_type,
     poi.id::text AS source_id,
-    'PO #'::text || "substring"(poi.po_id::text, 1, 8) AS source_ref
+    'PO #'::text || "substring"(poi.po_id::text, 1, 8) AS source_ref,
+    COALESCE(poi.purchased_at, poi.received_at) AS logged_at
    FROM purchase_order_items poi
   WHERE (poi.status = ANY (ARRAY['purchased'::text, 'received'::text])) AND ((poi._source = ANY (ARRAY['inventory'::text, 'catering_store'::text])) AND poi.item_id IS NOT NULL OR poi._source = 'new'::text AND (poi.inventory_item_id IS NOT NULL OR poi.cs_item_id IS NOT NULL))
 UNION ALL
@@ -60,10 +60,10 @@ UNION ALL
         ELSE (ir.value ->> 'line_total_paise'::text)::bigint
     END AS amount_paise,
     COALESCE(e.expense_date, e.created_at::date) AS txn_date,
-    e.created_at AS logged_at,
     'expense'::text AS source_type,
     e.id::text AS source_id,
-    'Exp #'::text || e.id::text AS source_ref
+    'Exp #'::text || e.id::text AS source_ref,
+    e.created_at AS logged_at
    FROM expenses e
      CROSS JOIN LATERAL jsonb_array_elements(e.metadata -> 'item_receipts'::text) ir(value)
   WHERE e.deleted_at IS NULL AND e.metadata ? 'item_receipts'::text AND jsonb_typeof(e.metadata -> 'item_receipts'::text) = 'array'::text
