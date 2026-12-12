@@ -136,6 +136,7 @@ async function drawOverviewBalancePage(doc, FONT, autoTable, d) {
   y = twoCol(doc, FONT, y, [
     ['Client', d.clientName], ['Contact number', d.contact],
     ['Contract date', d.contractDate], ['Function date', d.functionDate],
+    ['Salesperson', d.salesperson || '—'],
   ])
 
   y = ensureSpace(doc, FONT, y, 25, d)
@@ -298,6 +299,9 @@ async function drawOverviewBalancePage(doc, FONT, autoTable, d) {
   if (d.functionAddonsTotalPaise > 0) {
     y = row(doc, FONT, y, 'Pending — Function Add-ons', fmt(Math.max(d.functionAddonsDuePaise || 0, 0)), { color: GREEN, noRule: d.surplusPaise <= 0 })
   }
+  // Total Pending itself is shown on the Collections & Adjustments page
+  // instead (drawTransactionsPage, next to that page's own In/Out/Net
+  // collection summary) -- not duplicated here.
   if (d.surplusPaise > 0) {
     y += 1
     y = row(doc, FONT, y, 'Surplus (over LMS total)', fmt(d.surplusPaise), { bold: true, color: AMBER, noRule: true })
@@ -322,11 +326,12 @@ function drawAddonsPage(doc, FONT, d) {
     // Estimate this card's height before drawing it, so a long list of
     // add-on contracts breaks cleanly between cards instead of slicing one
     // card's border across a page cut.
-    // 5 row() calls are common to both branches below (contract #, Linked
-    // Venue contract, package, Tax, Total) -- this previously budgeted only
-    // 3, undercounting every card by 2 rows' worth (15mm) and letting a
-    // card's Tax/Total/border print past PAGE_BOTTOM into the footer.
-    var cardNeeded = 14 + 7.5 * 5 + 3 + 10
+    // 6 row() calls are common to both branches below (contract #, Linked
+    // Venue contract, Salesperson, package, Tax, Total) -- this previously
+    // budgeted only 3, undercounting every card by 2+ rows' worth (15mm+)
+    // and letting a card's Tax/Total/border print past PAGE_BOTTOM into
+    // the footer.
+    var cardNeeded = 14 + 7.5 * 6 + 3 + 10
       + (a.functions && a.functions.length > 1 ? 4.5 + 4.5 * a.functions.length + 2 : 7.5 * 2)
     y = ensureSpace(doc, FONT, y, cardNeeded, d)
     doc.setDrawColor(238, 240, 243); doc.setLineWidth(0.3)
@@ -335,14 +340,19 @@ function drawAddonsPage(doc, FONT, d) {
     doc.text(a.chipLabel, MARGIN + 4, y + 8)
     y += 14
     y = row(doc, FONT, y, a.department + ' contract #', a.contractNo)
-    // "Linked Venue contract" means this card's own HOST contract (the
-    // primary, d.contractNo) -- for a Decor/Ent add-on that's unambiguous,
-    // but this same card shape is also used for a linked Venue SIBLING
-    // (chipLabel 'Linked Venue', department 'Venue'), where the line right
+    // "Linked <dept> contract" means this card's own HOST contract (the
+    // primary, d.contractNo, whose own department is d.department -- not
+    // always 'Venue': outdoor work can anchor on a Decor/Entertainment
+    // contract instead). This same card shape is also used for a linked
+    // Venue SIBLING (chipLabel 'Linked Venue' specifically, set only for
+    // that case -- NOT a.department === d.department, which a genuine
+    // add-on-to-add-on link, e.g. an Entertainment add-on anchored on a
+    // Decor host, could also satisfy by coincidence), where the line right
     // above it already says "Venue contract #<this card's own number>" --
-    // "Primary Venue contract" here instead of repeating "Linked Venue"
+    // "Primary <dept> contract" here instead of repeating "Linked <dept>"
     // keeps the two lines from reading as the same fact twice.
-    y = row(doc, FONT, y, a.department === 'Venue' ? 'Primary Venue contract' : 'Linked Venue contract', '#' + d.contractNo)
+    y = row(doc, FONT, y, a.chipLabel === 'Linked Venue' ? 'Primary ' + d.department + ' contract' : 'Linked ' + d.department + ' contract', '#' + d.contractNo)
+    y = row(doc, FONT, y, 'Salesperson', a.salesperson || '—')
     // A multi-function add-on (its own Wedding+Haldi+Sangeet, say) has no
     // single Function date/Session to show -- functionDate/session are only
     // ever its first row's, so every sibling function gets its own line
@@ -449,23 +459,36 @@ async function drawTransactionsPage(doc, FONT, autoTable, d) {
     },
   })
 
-  // The summary strip needs ~24mm clear below the table -- if the table's
-  // own pagination left its last page nearly full, this pushes the strip
-  // onto a fresh page instead of overlapping the footer.
+  // The summary strip needs ~44mm clear below the table (taller now that
+  // Total Package and Total Pending sit in it as two extra lines) -- if the
+  // table's own pagination left its last page nearly full, this pushes the
+  // strip onto a fresh page instead of overlapping the footer.
   var afterY = doc.lastAutoTable.finalY + 8
-  afterY = ensureSpace(doc, FONT, afterY, 24, d)
+  afterY = ensureSpace(doc, FONT, afterY, 44, d)
   doc.setDrawColor(238, 240, 243); doc.setFillColor(248, 249, 251)
-  doc.roundedRect(MARGIN, afterY, PAGE_RIGHT - MARGIN, 14, 1.5, 1.5, 'FD')
+  doc.roundedRect(MARGIN, afterY, PAGE_RIGHT - MARGIN, 30, 1.5, 1.5, 'FD')
   doc.setFont(FONT, 'normal'); doc.setFontSize(9); doc.setTextColor(GREEN[0], GREEN[1], GREEN[2])
   doc.text('In ' + fmt(d.totals.inPaise), MARGIN + 4, afterY + 9)
   doc.setTextColor(DARK[0], DARK[1], DARK[2])
   doc.text('Out ' + fmt(d.totals.outPaise), MARGIN + 44, afterY + 9)
   doc.setFont(FONT, 'bold'); doc.setFontSize(10)
   doc.text('Net ' + fmt(d.totals.netPaise), PAGE_RIGHT - 4, afterY + 9, { align: 'right' })
+  doc.setDrawColor(230, 231, 235); doc.setLineWidth(0.15)
+  doc.line(MARGIN + 4, afterY + 12.5, PAGE_RIGHT - 4, afterY + 12.5)
+  doc.setFont(FONT, 'normal'); doc.setFontSize(9); doc.setTextColor(GRAY[0], GRAY[1], GRAY[2])
+  doc.text('Total Package', MARGIN + 4, afterY + 19)
+  doc.setFont(FONT, 'bold'); doc.setFontSize(10); doc.setTextColor(DARK[0], DARK[1], DARK[2])
+  doc.text(fmt(d.totalDealPaise), PAGE_RIGHT - 4, afterY + 19, { align: 'right' })
+  doc.setFont(FONT, 'normal'); doc.setFontSize(9); doc.setTextColor(GRAY[0], GRAY[1], GRAY[2])
+  doc.text('Total Pending', MARGIN + 4, afterY + 26)
+  doc.setFont(FONT, 'bold'); doc.setFontSize(10)
+  var pendColor = d.totalPendingPaise > 0 ? DARK : GREEN
+  doc.setTextColor(pendColor[0], pendColor[1], pendColor[2])
+  doc.text(fmt(d.totalPendingPaise), PAGE_RIGHT - 4, afterY + 26, { align: 'right' })
 
   doc.setFont(FONT, 'normal'); doc.setFontSize(7.5); doc.setTextColor(MUTED[0], MUTED[1], MUTED[2])
-  doc.text('In / Out / Net above are totalled from exactly the rows listed — a cancelled entry counts toward', MARGIN, afterY + 20)
-  doc.text('neither; its reversal (where one exists) counts toward Out.', MARGIN, afterY + 24)
+  doc.text('In / Out / Net above are totalled from exactly the rows listed — a cancelled entry counts toward', MARGIN, afterY + 36)
+  doc.text('neither; its reversal (where one exists) counts toward Out.', MARGIN, afterY + 40)
 }
 
 export async function generateContractStatementPdf(d) {
