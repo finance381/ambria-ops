@@ -642,25 +642,28 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
     var csIds = results.filter(function (r) { return r.itemSource === 'catering_store' }).map(function (r) { return r.itemId })
     if (invIds.length === 0 && csIds.length === 0) return
     Promise.all([
-      invIds.length ? supabase.from('v_item_purchase_history').select('item_id, rate_paise, txn_date').eq('item_source', 'inventory').in('item_id', invIds) : Promise.resolve({ data: [] }),
-      csIds.length ? supabase.from('v_item_purchase_history').select('item_id, rate_paise, txn_date').eq('item_source', 'catering_store').in('item_id', csIds) : Promise.resolve({ data: [] }),
+      invIds.length ? supabase.from('v_item_purchase_history').select('item_id, rate_paise, logged_at').eq('item_source', 'inventory').in('item_id', invIds) : Promise.resolve({ data: [] }),
+      csIds.length ? supabase.from('v_item_purchase_history').select('item_id, rate_paise, logged_at').eq('item_source', 'catering_store').in('item_id', csIds) : Promise.resolve({ data: [] }),
       invIds.length ? supabase.from('stock_batches').select('item_id, rate_paise, created_at').eq('item_source', 'inventory').in('item_id', invIds) : Promise.resolve({ data: [] }),
       csIds.length ? supabase.from('stock_batches').select('item_id, rate_paise, created_at').eq('item_source', 'catering_store').in('item_id', csIds) : Promise.resolve({ data: [] }),
     ]).then(function (res) {
-      var history = (res[0].data || []).map(function (r) { return { k: 'inventory|' + r.item_id, rate_paise: r.rate_paise, day: String(r.txn_date || '').slice(0, 10) } })
-        .concat((res[1].data || []).map(function (r) { return { k: 'catering_store|' + r.item_id, rate_paise: r.rate_paise, day: String(r.txn_date || '').slice(0, 10) } }))
-      var batches = (res[2].data || []).map(function (r) { return { k: 'inventory|' + r.item_id, rate_paise: r.rate_paise, day: String(r.created_at || '').slice(0, 10) } })
-        .concat((res[3].data || []).map(function (r) { return { k: 'catering_store|' + r.item_id, rate_paise: r.rate_paise, day: String(r.created_at || '').slice(0, 10) } }))
-      function newestByDay(rows) {
+      // Compared as full timestamps (logged_at / created_at), not dates --
+      // two purchases on the same calendar day must still resolve to the
+      // actually-later one, not whichever the DB happened to return last.
+      var history = (res[0].data || []).map(function (r) { return { k: 'inventory|' + r.item_id, rate_paise: r.rate_paise, at: r.logged_at || '' } })
+        .concat((res[1].data || []).map(function (r) { return { k: 'catering_store|' + r.item_id, rate_paise: r.rate_paise, at: r.logged_at || '' } }))
+      var batches = (res[2].data || []).map(function (r) { return { k: 'inventory|' + r.item_id, rate_paise: r.rate_paise, at: r.created_at || '' } })
+        .concat((res[3].data || []).map(function (r) { return { k: 'catering_store|' + r.item_id, rate_paise: r.rate_paise, at: r.created_at || '' } }))
+      function newestByTime(rows) {
         var newest = {}
         rows.forEach(function (r) {
-          if (r.rate_paise == null || !r.day) return
-          if (!newest[r.k] || r.day >= newest[r.k].day) newest[r.k] = { rate: Number(r.rate_paise), day: r.day }
+          if (r.rate_paise == null || !r.at) return
+          if (!newest[r.k] || r.at >= newest[r.k].at) newest[r.k] = { rate: Number(r.rate_paise), at: r.at }
         })
         return newest
       }
-      var newestHistory = newestByDay(history)
-      var newestBatch = newestByDay(batches)
+      var newestHistory = newestByTime(history)
+      var newestBatch = newestByTime(batches)
       var map = {}
       Object.keys(newestHistory).forEach(function (k) { map[k] = newestHistory[k].rate })
       Object.keys(newestBatch).forEach(function (k) { if (!(k in map)) map[k] = newestBatch[k].rate })

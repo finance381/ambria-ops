@@ -344,22 +344,26 @@ function AdminItems({ profile, invSubDept, navNonce, onInvSubDeptChange }) {
     var history = []
     try {
       history = await fetchAllParallel(function (opts) {
-        return supabase.from('v_item_purchase_history').select('item_id, item_source, rate_paise, txn_date', opts)
+        return supabase.from('v_item_purchase_history').select('item_id, item_source, rate_paise, logged_at', opts)
       })
     } catch (_) {}
-    function newestByDay(rows, dateField) {
+    // Compared as full timestamps, not dates -- two purchases on the same
+    // calendar day must still resolve to the actually-later one, not
+    // whichever the DB happened to return last (same fix as Store
+    // Requisition's Add Inventory search preview).
+    function newestByTime(rows, atField) {
       var newest = {}
       rows.forEach(function (r) {
         if (r.rate_paise == null) return
         var k = r.item_source + '|' + r.item_id
-        var day = String(r[dateField] || '').slice(0, 10)
-        if (!day) return
-        if (!newest[k] || day >= newest[k].day) newest[k] = { rate: Number(r.rate_paise), day: day }
+        var at = String(r[atField] || '')
+        if (!at) return
+        if (!newest[k] || at >= newest[k].at) newest[k] = { rate: Number(r.rate_paise), at: at }
       })
       return newest
     }
-    var newestHistory = newestByDay(history, 'txn_date')
-    var newestBatch = newestByDay(batches, 'created_at')
+    var newestHistory = newestByTime(history, 'logged_at')
+    var newestBatch = newestByTime(batches, 'created_at')
     var map = {}
     Object.keys(newestHistory).forEach(function (k) { map[k] = newestHistory[k].rate })
     Object.keys(newestBatch).forEach(function (k) { if (!(k in map)) map[k] = newestBatch[k].rate })
