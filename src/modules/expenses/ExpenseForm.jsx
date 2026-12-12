@@ -1241,7 +1241,7 @@ function ExpenseForm({ profile, walletBalance, editExp, onDone, inAdmin, onCance
       .select('rate_paise, vendor_name, txn_date')
       .eq('item_id', item.id)
       .eq('item_source', item._source)
-      .order('txn_date', { ascending: false })
+      .order('logged_at', { ascending: false, nullsFirst: false })
       .limit(1)
       .then(function (res) {
         var row = (res.data || [])[0] || null

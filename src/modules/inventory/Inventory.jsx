@@ -124,7 +124,7 @@ function Inventory({ profile }) {
   async function loadHistory() {
     try {
       var { data } = await supabase.from('v_item_purchase_history')
-        .select('item_id, item_source, vendor_name, rate_paise, txn_date')
+        .select('item_id, item_source, vendor_name, rate_paise, txn_date, logged_at')
       setHistory(data || [])
     } catch (_) { }
   }
@@ -539,7 +539,13 @@ function Inventory({ profile }) {
                 return h.item_source === item._source && Number(h.item_id) === Number(item.id)
               })
               if (matches.length === 0) return null
-              matches.sort(function (x, y) { return (y.txn_date || '').localeCompare(x.txn_date || '') })
+              // txn_date alone can't break a same-day tie -- logged_at (a
+              // real timestamp) decides which purchase was actually later.
+              matches.sort(function (x, y) {
+                var d = (y.txn_date || '').localeCompare(x.txn_date || '')
+                if (d !== 0) return d
+                return (y.logged_at || '').localeCompare(x.logged_at || '')
+              })
               var last3 = matches.slice(0, 3)
               return (
                 <div className="mt-3 pt-3 border-t border-slate-100">
