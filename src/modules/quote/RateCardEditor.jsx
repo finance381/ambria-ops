@@ -193,56 +193,121 @@ function CategoriesEditor({ config, onSave, saving }) {
   useEffect(function () { setSlots(clone(config.slots || DEFAULT_SLOTS)) }, [config.slots])
 
   function updCat(idx, field, val) { var d = clone(cats); d[idx][field] = val; setCats(d) }
-  function addCat() { setCats(cats.concat([{ label: 'New Category', color: '#6B5B4E' }])) }
+  function addCat() { setCats(cats.concat([{ label: '', color: '#6B5B4E' }])) }
   async function rmCat(idx) {
     if (!(await appConfirm('Delete this category? Saved quotes (date_category), rentals, and season dates reference categories by position. Deleting shifts all later indexes and can mis-map existing data.'))) return
     var d = clone(cats); d.splice(idx, 1); setCats(d)
   }
 
   function updSlot(idx, val) { var d = clone(slots); d[idx] = val; setSlots(d) }
-  function addSlot() { setSlots(slots.concat(['New Slot'])) }
+  function addSlot() { setSlots(slots.concat([''])) }
   async function rmSlot(idx) {
     if (!(await appConfirm('Delete this slot? Rental grids and saved quotes reference slots by column index. Deleting shifts columns and can mis-map rates.'))) return
     var d = clone(slots); d.splice(idx, 1); setSlots(d)
   }
 
-  return (
-    <>
-      <Card title="Date Categories">
-        <div style={{ fontSize: 11, color: C.muted, marginBottom: 10 }}>Define pricing tiers by date demand. Order matters: index 0 = highest.</div>
-        {cats.map(function (c, idx) {
-          return (
-            <div key={idx} style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8 }}>
-              <input type="color" value={c.color || '#6B5B4E'} onChange={function (e) { updCat(idx, 'color', e.target.value) }}
-                style={{ width: 32, height: 32, border: 'none', borderRadius: 6, cursor: 'pointer', flexShrink: 0 }} />
-              <TextIn value={c.label} onChange={function (v) { updCat(idx, 'label', v) }} style={{ flex: 1 }} />
-              {cats.length > 1 && <RemoveBtn onClick={function () { rmCat(idx) }} />}
-            </div>
-          )
-        })}
-        <AddRow label="Add Category" onClick={addCat} />
-        <div style={{ marginTop: 12 }}>
-          <Btn label="Save Categories" variant="primary" onClick={function () { onSave('categories', cats) }} disabled={saving} style={{ width: '100%' }} />
-        </div>
-      </Card>
+  var catsDirty = JSON.stringify(cats) !== JSON.stringify(config.categories || DEFAULT_CATS)
+  var slotsDirty = JSON.stringify(slots) !== JSON.stringify(config.slots || DEFAULT_SLOTS)
+  var CARDCLS = 'bg-white rounded-2xl border border-slate-200 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_1px_3px_rgba(15,23,42,0.06)] overflow-hidden flex flex-col'
+  var HEAD = 'text-[10.5px] font-bold uppercase tracking-[0.08em] text-slate-500'
+  var NAME_INPUT = 'w-full min-w-0 h-9 px-3 rounded-lg border border-transparent bg-transparent text-[14px] font-semibold text-slate-900 placeholder:text-slate-400 hover:border-slate-200 focus:bg-white focus:border-indigo-400 focus:outline-none focus:ring-4 focus:ring-indigo-500/10'
+  var ADD_BTN = 'w-full h-10 rounded-xl border-2 border-dashed border-indigo-200 bg-indigo-50/30 text-indigo-600 text-[13.5px] font-bold hover:bg-indigo-50 hover:border-indigo-300 transition-colors flex items-center justify-center gap-1.5'
 
-      <Card title="Time Slots">
-        <div style={{ fontSize: 11, color: C.muted, marginBottom: 10 }}>Slots available for booking. Order = column index in rental grids.</div>
-        {slots.map(function (s, idx) {
-          return (
-            <div key={idx} style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8 }}>
-              <div style={{ width: 24, textAlign: 'center', fontSize: 11, fontWeight: 700, color: C.muted, flexShrink: 0 }}>{idx}</div>
-              <TextIn value={s} onChange={function (v) { updSlot(idx, v) }} style={{ flex: 1 }} />
-              {slots.length > 1 && <RemoveBtn onClick={function () { rmSlot(idx) }} />}
-            </div>
-          )
-        })}
-        <AddRow label="Add Slot" onClick={addSlot} />
-        <div style={{ marginTop: 12 }}>
-          <Btn label="Save Slots" variant="primary" onClick={function () { onSave('slots', slots) }} disabled={saving} style={{ width: '100%' }} />
+  function header(title, count, sub) {
+    return (
+      <div className="px-4 sm:px-5 py-4 border-b border-slate-100">
+        <div className="flex items-center gap-2">
+          <h3 className="text-[18px] font-extrabold text-slate-900 leading-tight">{title}</h3>
+          <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 text-[12px] font-bold tabular-nums">{count}</span>
         </div>
-      </Card>
-    </>
+        <p className="mt-0.5 text-[12.5px] font-medium text-slate-500">{sub}</p>
+      </div>
+    )
+  }
+
+  function footer(label, dirty, onClick) {
+    return (
+      <div className="mt-auto px-4 sm:px-5 py-3 bg-slate-50/70 border-t border-slate-200 flex items-center gap-3">
+        <span className={'flex-1 text-[12px] font-semibold ' + (dirty ? 'text-amber-700' : 'text-slate-400')}>
+          {dirty ? '● Unsaved changes' : 'All changes saved'}
+        </span>
+        <Btn label={saving ? 'Saving...' : label} variant="primary" onClick={onClick} disabled={saving || !dirty} />
+      </div>
+    )
+  }
+
+  return (
+    <div className="space-y-4">
+      <p className="flex items-start gap-2 rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-[12.5px] font-medium text-amber-800">
+        <span aria-hidden="true">⚠</span>
+        <span>Rentals, season dates and saved quotes point to categories and slots by their position (#). Rename freely, but removing one from the middle shifts everything below it.</span>
+      </p>
+
+      <div className="grid gap-4 grid-cols-1 lg:grid-cols-2 items-start">
+        <div className={CARDCLS}>
+          {header('Date Categories', cats.length, 'Pricing tiers by date demand · #1 is the highest')}
+          <div className="grid grid-cols-[40px_44px_minmax(0,1fr)_32px] gap-2 items-center px-4 sm:px-5 py-2 bg-slate-50 border-b border-slate-200">
+            <span className={HEAD + ' text-center'}>#</span>
+            <span className={HEAD + ' text-center'}>Colour</span>
+            <span className={HEAD + ' pl-3'}>Name</span>
+            <span />
+          </div>
+          <div className="divide-y divide-slate-100">
+            {cats.map(function (c, idx) {
+              var col = c.color || '#6B5B4E'
+              return (
+                <div key={idx} data-row className="grid grid-cols-[40px_44px_minmax(0,1fr)_32px] gap-2 items-center px-4 sm:px-5 py-1.5 hover:bg-slate-50/70 transition-colors">
+                  <span className="mx-auto min-w-7 h-6 px-1.5 rounded-md bg-slate-100 text-[12px] font-bold text-slate-600 tabular-nums flex items-center justify-center">{idx + 1}</span>
+                  <label className="mx-auto relative w-8 h-8 rounded-lg cursor-pointer ring-1 ring-black/10 shadow-xs hover:ring-2 hover:ring-indigo-300 transition" style={{ background: col }} title="Change colour">
+                    <input type="color" value={col} onChange={function (e) { updCat(idx, 'color', e.target.value) }}
+                      aria-label={'Colour for ' + (c.label || 'category')} className="absolute inset-0 w-full h-full opacity-0 cursor-pointer" />
+                  </label>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <input value={c.label || ''} onChange={function (e) { updCat(idx, 'label', e.target.value) }} placeholder="Category name" aria-label="Category name" className={NAME_INPUT} />
+                    {c.label && (
+                      <span className="hidden sm:inline-flex shrink-0 h-6 px-2 items-center rounded-full text-[11px] font-bold text-white max-w-[120px] truncate" style={{ background: col }}>{c.label}</span>
+                    )}
+                  </div>
+                  <div className="flex justify-end">{cats.length > 1 && <RemoveBtn onClick={function () { rmCat(idx) }} label={'Remove ' + (c.label || 'category')} />}</div>
+                </div>
+              )
+            })}
+          </div>
+          <div className="px-4 sm:px-5 py-3 border-t border-slate-100">
+            <button type="button" onClick={function (e) { addCat(); focusNewRow(e.currentTarget) }} className={ADD_BTN}>
+              <span className="text-[18px] leading-none">+</span> Add category
+            </button>
+          </div>
+          {footer('Save categories', catsDirty, function () { onSave('categories', cats) })}
+        </div>
+
+        <div className={CARDCLS}>
+          {header('Time Slots', slots.length, 'Bookable slots · order = column in the rental grids')}
+          <div className="grid grid-cols-[40px_minmax(0,1fr)_32px] gap-2 items-center px-4 sm:px-5 py-2 bg-slate-50 border-b border-slate-200">
+            <span className={HEAD + ' text-center'}>#</span>
+            <span className={HEAD + ' pl-3'}>Slot</span>
+            <span />
+          </div>
+          <div className="divide-y divide-slate-100">
+            {slots.map(function (s, idx) {
+              return (
+                <div key={idx} data-row className="grid grid-cols-[40px_minmax(0,1fr)_32px] gap-2 items-center px-4 sm:px-5 py-1.5 hover:bg-slate-50/70 transition-colors">
+                  <span className="mx-auto min-w-7 h-6 px-1.5 rounded-md bg-slate-100 text-[12px] font-bold text-slate-600 tabular-nums flex items-center justify-center">{idx + 1}</span>
+                  <input value={s || ''} onChange={function (e) { updSlot(idx, e.target.value) }} placeholder="Slot name" aria-label="Slot name" className={NAME_INPUT} />
+                  <div className="flex justify-end">{slots.length > 1 && <RemoveBtn onClick={function () { rmSlot(idx) }} label={'Remove ' + (s || 'slot')} />}</div>
+                </div>
+              )
+            })}
+          </div>
+          <div className="px-4 sm:px-5 py-3 border-t border-slate-100">
+            <button type="button" onClick={function (e) { addSlot(); focusNewRow(e.currentTarget) }} className={ADD_BTN}>
+              <span className="text-[18px] leading-none">+</span> Add slot
+            </button>
+          </div>
+          {footer('Save slots', slotsDirty, function () { onSave('slots', slots) })}
+        </div>
+      </div>
+    </div>
   )
 }
 

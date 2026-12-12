@@ -6,6 +6,7 @@ import { dupExists } from '../../lib/format'
 import { appConfirm } from '../../components/ui/AppDialog'
 import Modal from '../../components/ui/Modal'
 import Icon from '../../components/ui/Icon'
+import { useDragReorder, moveItem, DragHandle } from '../../components/ui/DragReorder'
 
 // Same look as Masters > Categories / Income Types.
 var INPUT = 'h-10 px-3 rounded-lg border border-slate-300/80 bg-white text-[14px] text-slate-900 placeholder:text-slate-400 shadow-xs focus:outline-none focus:ring-4 focus:ring-indigo-500/15 focus:border-indigo-500 transition'
@@ -26,11 +27,9 @@ function JobDepartments() {
   var [addOpen, setAddOpen] = useState(false)
 
   var [newName, setNewName] = useState('')
-  var [newSort, setNewSort] = useState('')
 
   var [editing, setEditing] = useState(null) // row id
   var [editName, setEditName] = useState('')
-  var [editSort, setEditSort] = useState('')
 
   useRealtime(['job_departments'], function () { if (!saving) loadAll() })
 
@@ -51,11 +50,13 @@ function JobDepartments() {
       setError('Job department "' + newName.trim() + '" already exists'); return
     }
     setSaving(true); setError('')
-    var payload = { name: newName.trim(), sort_order: Number(newSort) || 0, is_active: true }
+    // New departments go to the bottom of the list; drag to move them.
+    var maxSort = rows.reduce(function (m, r) { return Math.max(m, Number(r.sort_order) || 0) }, 0)
+    var payload = { name: newName.trim(), sort_order: maxSort + 10, is_active: true }
     var { error: err } = await supabase.from('job_departments').insert(payload)
     if (err) { setError(err.message) } else {
       try { await logActivity('JOBDEPT_CREATE', newName.trim()) } catch (_) {}
-      setNewName(''); setNewSort(''); setAddOpen(false); loadAll()
+      setNewName(''); setAddOpen(false); loadAll()
     }
     setSaving(false)
   }
@@ -63,7 +64,6 @@ function JobDepartments() {
   function openEdit(row) {
     setEditing(row.id)
     setEditName(row.name)
-    setEditSort(String(row.sort_order || 0))
     setError('')
   }
 
@@ -74,7 +74,7 @@ function JobDepartments() {
       setError('Job department "' + editName.trim() + '" already exists'); return
     }
     setSaving(true); setError('')
-    var payload = { name: editName.trim(), sort_order: Number(editSort) || 0 }
+    var payload = { name: editName.trim() }
     var { error: err } = await supabase.from('job_departments').update(payload).eq('id', row.id)
     if (err) { setError(err.message) } else {
       try { await logActivity('JOBDEPT_UPDATE', row.name + ' → ' + editName.trim()) } catch (_) {}
@@ -106,6 +106,23 @@ function JobDepartments() {
     setSaving(false)
   }
 
+  // Drag-to-reorder replaces typing order numbers: the new order is saved
+  // straight away as 10, 20, 30… (only rows whose number changed are written).
+  var dr = useDragReorder(async function (from, to) {
+    var next = moveItem(rows, from, to).map(function (r, i) { return Object.assign({}, r, { sort_order: (i + 1) * 10 }) })
+    var changed = next.filter(function (r) {
+      var old = rows.find(function (o) { return o.id === r.id })
+      return !old || Number(old.sort_order) !== r.sort_order
+    })
+    setRows(next)
+    setError('')
+    var results = await Promise.all(changed.map(function (r) {
+      return supabase.from('job_departments').update({ sort_order: r.sort_order }).eq('id', r.id)
+    }))
+    var failed = results.find(function (res) { return res.error })
+    if (failed) { setError('Reorder failed: ' + failed.error.message); loadAll() }
+  })
+
   if (loading) {
     return <p className="text-sm text-slate-400 text-center py-8">Loading...</p>
   }
@@ -116,8 +133,8 @@ function JobDepartments() {
   var offCount = searched.length - onCount
   var filtered = searched.filter(function (r) { return status === 'all' || (status === 'on' ? r.is_active : !r.is_active) })
   var activeTotal = rows.filter(function (r) { return r.is_active }).length
-  // The order column only earns its space once someone has actually set one.
-  var showOrder = rows.some(function (r) { return Number(r.sort_order) })
+  // Hidden rows would make the drop spot ambiguous, so drag only on the full list.
+  var canDrag = !q && status === 'all'
   var editingRow = editing ? rows.find(function (r) { return r.id === editing }) : null
   var segs = [
     { key: 'all', label: 'All', n: searched.length },
@@ -125,26 +142,19 @@ function JobDepartments() {
     { key: 'off', label: 'Inactive', n: offCount },
   ]
 
-  function closeAdd() { setAddOpen(false); setNewName(''); setNewSort(''); setError('') }
+  function closeAdd() { setAddOpen(false); setNewName(''); setError('') }
   function closeEdit() { setEditing(null); setError('') }
 
   function errorBox() {
     return error ? <p className="px-3 py-2 rounded-lg bg-rose-50 border border-rose-200 text-[13px] text-rose-700">{error}</p> : null
   }
 
-  function formFields(name, setName, sort, setSort, autoFocus) {
+  function formFields(name, setName, autoFocus) {
     return (
-      <div className="flex gap-3">
-        <div className="flex-1 min-w-0">
-          <label className={LABEL}>Department name <span className="text-rose-500">*</span></label>
-          <input type="text" value={name} onChange={function (e) { setName(e.target.value) }} autoFocus={autoFocus}
-            placeholder="e.g. Venue Sales" className={INPUT + ' w-full'} />
-        </div>
-        <div className="w-28 shrink-0">
-          <label className={LABEL}>Order</label>
-          <input type="number" value={sort} onChange={function (e) { setSort(e.target.value) }}
-            placeholder="0" className={INPUT + ' w-full tabular-nums'} />
-        </div>
+      <div>
+        <label className={LABEL}>Department name <span className="text-rose-500">*</span></label>
+        <input type="text" value={name} onChange={function (e) { setName(e.target.value) }} autoFocus={autoFocus}
+          placeholder="e.g. Venue Sales" className={INPUT + ' w-full'} />
       </div>
     )
   }
@@ -152,10 +162,10 @@ function JobDepartments() {
   return (
     <div className={CARD + ' overflow-hidden'}>
       <Modal open={addOpen} onClose={closeAdd} title="Add job department"
-        subtitle="Lower order shows higher up in pickers. Leave it at 0 to sort by name.">
+        subtitle="Added at the bottom of the list. Drag the grip to change its position in pickers.">
         <form onSubmit={addRow} className="space-y-4">
           {errorBox()}
-          {formFields(newName, setNewName, newSort, setNewSort, true)}
+          {formFields(newName, setNewName, true)}
           <div className="flex justify-end gap-2 pt-4 border-t border-slate-100">
             <button type="button" onClick={closeAdd} className={BTN_GHOST}>Cancel</button>
             <button type="submit" disabled={saving || !newName.trim()} className={BTN_PRIMARY}>
@@ -169,7 +179,7 @@ function JobDepartments() {
         {editingRow && (
           <form onSubmit={function (e) { e.preventDefault(); saveEdit(editingRow) }} className="space-y-4">
             {errorBox()}
-            {formFields(editName, setEditName, editSort, setEditSort, true)}
+            {formFields(editName, setEditName, true)}
             <div className="flex justify-end gap-2 pt-4 border-t border-slate-100">
               <button type="button" onClick={closeEdit} className={BTN_GHOST}>Cancel</button>
               <button type="submit" disabled={saving || !editName.trim()} className={BTN_PRIMARY}>
@@ -229,7 +239,7 @@ function JobDepartments() {
           <table className="w-full min-w-[480px] text-left">
             <thead>
               <tr className="bg-slate-50 border-y border-slate-200">
-                {showOrder && <th className={TH + ' w-20'}>Order</th>}
+                <th className={TH + ' w-20 !px-3'}>#</th>
                 <th className={TH}>Department</th>
                 <th className={TH + ' w-36'}>Status</th>
                 <th className={TH + ' w-24'}></th>
@@ -237,13 +247,18 @@ function JobDepartments() {
             </thead>
             <tbody className="divide-y divide-slate-100">
               {filtered.map(function (row) {
+                var idx = rows.indexOf(row)
+                var edge = dr.dropEdge(idx)
                 return (
-                  <tr key={row.id} className={'transition-colors ' + (row.is_active ? 'hover:bg-slate-50/70' : 'bg-slate-50/40 hover:bg-slate-50')}>
-                    {showOrder && (
-                      <td className={TD}>
-                        <span className="inline-flex items-center justify-center min-w-8 h-6 px-1.5 rounded-md bg-slate-100 font-mono text-[12px] font-semibold text-slate-600 tabular-nums">{row.sort_order || 0}</span>
-                      </td>
-                    )}
+                  <tr key={row.id} {...dr.rowProps(idx)}
+                    className={'transition-colors ' + (edge === 'top' ? '[&>td]:shadow-[inset_0_2px_0_#6366f1] ' : edge === 'bottom' ? '[&>td]:shadow-[inset_0_-2px_0_#6366f1] ' : '') + (dr.isDragged(idx) ? 'bg-indigo-50/70 opacity-60' : row.is_active ? 'hover:bg-slate-50/70' : 'bg-slate-50/40 hover:bg-slate-50')}>
+                    <td className={TD + ' !px-3'}>
+                      <div className="flex items-center gap-0.5">
+                        <DragHandle {...dr.handleProps(idx, !canDrag)} label={'Drag to reorder ' + row.name}
+                          title={canDrag ? 'Drag to reorder' : 'Clear search and filters to reorder'} />
+                        <span className="w-5 text-center text-[12px] font-bold text-slate-400 tabular-nums">{idx + 1}</span>
+                      </div>
+                    </td>
                     <td className={TD}>
                       <div className="flex items-center min-h-10 gap-3 min-w-0">
                         <span className={'w-8 h-8 shrink-0 rounded-lg flex items-center justify-center ' + (row.is_active ? 'bg-indigo-50 text-indigo-600' : 'bg-slate-100 text-slate-400')}>
