@@ -1,5 +1,7 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
-import { supabase } from '../../lib/supabase'
+import { supabase, getImageUrl } from '../../lib/supabase'
+import { prepUpload, uploadWithRetry } from '../../lib/uploadHelper'
+import ImageLightbox from '../../components/ui/ImageLightbox'
 import { fetchPickableDepartments } from '../../lib/departments'
 import { Badge } from '../../components/ui/Badge'
 import { formatDate, formatDateTime, formatPaise, titleCase } from '../../lib/format'
@@ -143,6 +145,16 @@ function Events({ profile }) {
   var [addonDriver, setAddonDriver] = useState('rate')
   var [addonSaving, setAddonSaving] = useState(false)
   var [addonError, setAddonError] = useState('')
+  // One optional photo per add-on. addonImageFile/addonImagePreview hold a
+  // newly-picked file for whatever's currently typed in the form (not yet
+  // queued or saved) -- a queued item (pendingAddons) carries its own
+  // image_file/image_preview instead, same shape, set at queue time.
+  // addonRemoveImage is edit-mode only: "clear the existing image_path",
+  // distinct from "no new file chosen" (which leaves it untouched).
+  var [addonImageFile, setAddonImageFile] = useState(null)
+  var [addonImagePreview, setAddonImagePreview] = useState('')
+  var [addonRemoveImage, setAddonRemoveImage] = useState(false)
+  var [addonLightboxUrl, setAddonLightboxUrl] = useState(null)
   var refData = useReferenceData()
   var venueMap = useMemo(function () {
     var m = {}
@@ -226,7 +238,30 @@ function Events({ profile }) {
     setEditingAddon(null)
     setAddonName(''); setAddonQty(''); setAddonRate(''); setAddonAmount(''); setAddonDesc('')
     setAddonDriver('rate'); setAddonError('')
+    if (addonImagePreview) { try { URL.revokeObjectURL(addonImagePreview) } catch (_) {} }
+    setAddonImageFile(null); setAddonImagePreview(''); setAddonRemoveImage(false)
+    pendingAddons.forEach(function (a) { if (a.image_preview) { try { URL.revokeObjectURL(a.image_preview) } catch (_) {} } })
     setPendingAddons([])
+  }
+
+  function onPickAddonImage(e) {
+    var f = (e.target.files || [])[0]
+    e.target.value = ''
+    if (!f) return
+    if (addonImagePreview) { try { URL.revokeObjectURL(addonImagePreview) } catch (_) {} }
+    setAddonImageFile(f)
+    setAddonImagePreview(URL.createObjectURL(f))
+    setAddonRemoveImage(false)
+  }
+
+  // Clears whatever's showing for the CURRENT form slot -- a newly-picked
+  // file (not yet queued/saved) just goes away; an existing saved image
+  // (edit mode) is instead flagged for removal on save, so a mistaken
+  // click can still be undone by re-picking a file before Save is pressed.
+  function clearAddonImage() {
+    if (addonImagePreview) { try { URL.revokeObjectURL(addonImagePreview) } catch (_) {} }
+    setAddonImageFile(null); setAddonImagePreview('')
+    if (editingAddon && editingAddon.image_path) setAddonRemoveImage(true)
   }
 
   function validateAddonFields(name, qty, rate, amount, description) {
@@ -252,14 +287,22 @@ function Events({ profile }) {
         rate_paise: Math.round(Number(addonRate) * 100),
         amount_paise: Math.round(Number(addonAmount) * 100),
         description: addonDesc.trim(),
+        image_file: addonImageFile, image_preview: addonImagePreview,
       }])
     })
     setAddonName(''); setAddonQty(''); setAddonRate(''); setAddonAmount(''); setAddonDesc('')
     setAddonDriver('rate'); setAddonError('')
+    // Ownership of the preview URL (if any) moves to the queued item above --
+    // the form's own slot just forgets it, it must not be revoked here.
+    setAddonImageFile(null); setAddonImagePreview('')
   }
 
   function removeQueuedAddon(i) {
-    setPendingAddons(function (prev) { return prev.filter(function (_, idx) { return idx !== i }) })
+    setPendingAddons(function (prev) {
+      var removed = prev[i]
+      if (removed && removed.image_preview) { try { URL.revokeObjectURL(removed.image_preview) } catch (_) {} }
+      return prev.filter(function (_, idx) { return idx !== i })
+    })
   }
 
   function openAddAddon() {
@@ -277,6 +320,8 @@ function Events({ profile }) {
     setAddonDriver('rate')
     setAddonError('')
     setPendingAddons([])
+    if (addonImagePreview) { try { URL.revokeObjectURL(addonImagePreview) } catch (_) {} }
+    setAddonImageFile(null); setAddonImagePreview(''); setAddonRemoveImage(false)
     setAddonModalOpen(true)
   }
 
@@ -310,6 +355,18 @@ function Events({ profile }) {
     if (qtyNum > 0 && v !== '' && !isNaN(amtNum)) setAddonRate(String(Math.round((amtNum / qtyNum) * 100) / 100))
   }
 
+  // Compressed + uploaded to the shared `images` bucket, same convention as
+  // every other item photo in this app (see AdminItems.jsx's own bulk image
+  // import) -- idx only keeps two uploads in the same save from colliding on
+  // the same millisecond, not a stable identity for anything else.
+  async function uploadAddonImage(file, idx) {
+    var compressed = await prepUpload(file, 150)
+    var path = 'event-addons/' + selectedFunction.id + '_' + Date.now() + '_' + idx + '_' + Math.random().toString(36).slice(2, 7) + '.jpg'
+    var up = await uploadWithRetry('images', path, compressed, { upsert: true, contentType: 'image/jpeg' })
+    if (up.error) throw new Error(up.error.message || 'Image upload failed')
+    return path
+  }
+
   async function saveAddon() {
     if (addonSaving || !selectedFunction) return
 
@@ -318,13 +375,25 @@ function Events({ profile }) {
       if (err) { setAddonError(err); return }
       setAddonSaving(true)
       setAddonError('')
+      var newImagePath = null
+      if (addonImageFile) {
+        try { newImagePath = await uploadAddonImage(addonImageFile, 0) }
+        catch (upErr) { setAddonSaving(false); setAddonError(upErr.message || 'Image upload failed'); return }
+      }
+      var oldImagePath = editingAddon.image_path
       var res = await supabase.rpc('fn_update_event_addon', {
         p_addon_id: editingAddon.id, p_name: addonName.trim(), p_qty: Number(addonQty),
         p_rate_paise: Math.round(Number(addonRate) * 100), p_amount_paise: Math.round(Number(addonAmount) * 100),
         p_description: addonDesc.trim(),
+        p_image_path: newImagePath, p_remove_image: !newImagePath && addonRemoveImage,
       })
       setAddonSaving(false)
       if (res.error) { setAddonError(res.error.message || 'Save failed'); return }
+      // Old image is now orphaned (replaced or explicitly removed) -- best
+      // effort, never blocks a save that already succeeded.
+      if (oldImagePath && oldImagePath !== newImagePath && (newImagePath || addonRemoveImage)) {
+        try { await supabase.storage.from('images').remove([oldImagePath]) } catch (_) {}
+      }
       setAddonModalOpen(false)
       resetAddonForm()
       loadFunctionAddons(selectedFunction.id)
@@ -343,6 +412,7 @@ function Events({ profile }) {
         rate_paise: Math.round(Number(addonRate) * 100),
         amount_paise: Math.round(Number(addonAmount) * 100),
         description: addonDesc.trim(),
+        image_file: addonImageFile, image_preview: addonImagePreview,
       })
     }
     if (batch.length === 0) { setAddonError('Add at least one add-on'); return }
@@ -352,9 +422,15 @@ function Events({ profile }) {
     var failed = []
     for (var i = 0; i < batch.length; i++) {
       var item = batch[i]
+      var imagePath = null
+      if (item.image_file) {
+        try { imagePath = await uploadAddonImage(item.image_file, i) }
+        catch (upErr) { failed.push({ item: item, message: upErr.message || 'Image upload failed' }); continue }
+      }
       var r = await supabase.rpc('fn_add_event_addon', {
         p_event_id: selectedFunction.id, p_name: item.name, p_qty: item.qty,
         p_rate_paise: item.rate_paise, p_amount_paise: item.amount_paise, p_description: item.description,
+        p_image_path: imagePath,
       })
       if (r.error) failed.push({ item: item, message: r.error.message })
     }
@@ -363,6 +439,7 @@ function Events({ profile }) {
     if (failed.length > 0) {
       setPendingAddons(failed.map(function (f) { return f.item }))
       setAddonName(''); setAddonQty(''); setAddonRate(''); setAddonAmount(''); setAddonDesc('')
+      setAddonImageFile(null); setAddonImagePreview('')
       setAddonError(failed.length + ' of ' + batch.length + ' failed: ' + failed[0].message + ' — the rest are back in the list below to retry.')
       return
     }
@@ -998,6 +1075,11 @@ function Events({ profile }) {
                     {functionAddons.map(function (a) {
                       return (
                         <div key={a.id} className="flex items-start justify-between gap-2 bg-white border border-gray-200 rounded-lg px-3 py-2">
+                          {a.image_path && (
+                            <img src={getImageUrl(a.image_path)} alt={a.name}
+                              onClick={function () { setAddonLightboxUrl(getImageUrl(a.image_path)) }}
+                              className="w-10 h-10 rounded-lg object-cover border border-gray-200 shrink-0 cursor-pointer" />
+                          )}
                           <div className="min-w-0 flex-1">
                             <p className="text-sm font-semibold text-gray-800 truncate">{a.name}</p>
                             <p className="text-[11px] text-gray-500" data-notranslate>
@@ -1202,6 +1284,34 @@ function Events({ profile }) {
               className="px-3 py-2 border border-gray-300 rounded-lg text-sm resize-none focus:outline-none focus:ring-2 focus:ring-indigo-500" />
           </div>
 
+          <div>
+            <label className="block text-xs font-medium text-gray-600 mb-1">Photo (optional)</label>
+            {(function () {
+              var showingExisting = !addonImagePreview && editingAddon && editingAddon.image_path && !addonRemoveImage
+              var previewUrl = addonImagePreview || (showingExisting ? getImageUrl(editingAddon.image_path) : null)
+              return (
+                <div className="flex flex-wrap gap-2">
+                  {previewUrl ? (
+                    <div className="relative w-20 h-20 shrink-0">
+                      <img src={previewUrl} alt="Add-on" onClick={function () { setAddonLightboxUrl(previewUrl) }}
+                        className="w-20 h-20 object-cover rounded-lg border border-gray-300 cursor-pointer" />
+                      <button type="button" onClick={clearAddonImage} aria-label="Remove image"
+                        className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-red-600 text-white flex items-center justify-center shadow text-[11px] leading-none">
+                        ✕
+                      </button>
+                    </div>
+                  ) : (
+                    <label className="w-20 h-20 shrink-0 rounded-lg border-2 border-dashed border-gray-300 flex flex-col items-center justify-center gap-0.5 text-gray-400 cursor-pointer hover:bg-gray-50">
+                      <span className="text-lg">＋</span>
+                      <span className="text-[9px] font-bold">Add</span>
+                      <input type="file" accept="image/*" className="hidden" onChange={onPickAddonImage} />
+                    </label>
+                  )}
+                </div>
+              )
+            })()}
+          </div>
+
           {!editingAddon && (
             <button type="button" onClick={queueCurrentAddon} disabled={addonSaving}
               className="w-full h-9 flex items-center justify-center gap-1.5 text-xs font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-lg hover:bg-indigo-100 disabled:opacity-40 transition-colors">
@@ -1214,9 +1324,14 @@ function Events({ profile }) {
               {pendingAddons.map(function (a, i) {
                 return (
                   <div key={i} className="flex items-center justify-between gap-2 px-3 py-2">
-                    <div className="min-w-0">
-                      <p className="text-xs font-semibold text-gray-800 truncate">{a.name}</p>
-                      <p className="text-[11px] text-gray-500">{a.qty} × {formatPaise(a.rate_paise)}</p>
+                    <div className="flex items-center gap-2 min-w-0">
+                      {a.image_preview && (
+                        <img src={a.image_preview} alt={a.name} className="w-8 h-8 rounded-md object-cover border border-indigo-200 shrink-0" />
+                      )}
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-gray-800 truncate">{a.name}</p>
+                        <p className="text-[11px] text-gray-500">{a.qty} × {formatPaise(a.rate_paise)}</p>
+                      </div>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
                       <span className="text-xs font-bold text-gray-900">{formatPaise(a.amount_paise)}</span>
@@ -1282,6 +1397,10 @@ function Events({ profile }) {
           </div>
         </div>
       </Modal>
+
+      {addonLightboxUrl && (
+        <ImageLightbox url={addonLightboxUrl} alt="Add-on photo" onClose={function () { setAddonLightboxUrl(null) }} />
+      )}
     </div>
   )
 }
