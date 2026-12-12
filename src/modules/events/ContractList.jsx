@@ -1,5 +1,5 @@
 import SmartSelect from '../../components/ui/SmartSelect'
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { supabase } from '../../lib/supabase'
 import { fetchPickableDepartments } from '../../lib/departments'
 import { Badge } from '../../components/ui/Badge'
@@ -124,7 +124,7 @@ var CONTRACT_SELECT = 'id, lms_event_id, contract_no, contract_date, function_da
   'balance_amount, status, synced_at, created_user_name, created_by_lms_id, ppt_link, pdf_link, enquiry_mode, priority, address, ' +
   'is_tentative, pax, function_type, merged_into_id, tally_entered_by, tally_entered_at, ' +
   'menu_rate_paise, venue_rental_paise, decor_amount_paise, entertainment_amount_paise, tentative_created_at, ' +
-  'venue_menu_paise, addons_json, total_amount_paise, net_amount_paise, tax_amount_paise, ' +
+  'venue_menu_paise, addons_json, total_amount_paise, net_amount_paise, tax_amount_paise, lms_full_value, ' +
   'manual_addon_contract_no, manual_addon_department, manual_venue_link_contract_no'
 
 // LMS's own indoor/outdoor flag — confirmed directly against the live API:
@@ -154,6 +154,19 @@ function ContractList({ profile, deepLinkContractId }) {
   var [salesFilter, setSalesFilter] = useState('')
   var [sessionFilter, setSessionFilter] = useState('')
   var [tentativeFilter, setTentativeFilter] = useState('')
+  // events_safe filters lms_cancelled_at IS NULL at the VIEW level, so the
+  // normal load() below can never return a cancelled row no matter what
+  // this is set to -- it's a separate raw-events fetch (see load()),
+  // off by default so the common case stays exactly one query.
+  var [showCancelled, setShowCancelled] = useState(false)
+  // Toggling showCancelled fires a slower load() (an extra query) right
+  // alongside the plain dateFrom-triggered one it can race with -- without
+  // this, switching the filter on then quickly back off could still have
+  // the slower "on" response land last and leave cancelled rows on screen
+  // under a filter that now reads "Hide cancelled". Bumped at the start of
+  // every load() call; a response only gets applied if it's still the most
+  // recent one requested.
+  var loadSeq = useRef(0)
   var [dateFrom, setDateFrom] = useState('')
   var [dateTo, setDateTo] = useState('')
   var [filtersOpen, setFiltersOpen] = useState(false)
@@ -466,15 +479,16 @@ function ContractList({ profile, deepLinkContractId }) {
   // floor Nov 19). Setting an earlier "From" date in Filters widens the
   // floor to match (never narrows it -- that's dateTo's job, client-side on
   // whatever's already loaded) so a past contract can still be found.
-  useEffect(function () { load() }, [dateFrom])
+  useEffect(function () { load() }, [dateFrom, showCancelled])
 
   async function load() {
+    var mySeq = ++loadSeq.current
     setLoading(true)
     var defaultFloor = new Date()
     defaultFloor.setDate(defaultFloor.getDate() - 5)
     var defaultFloorStr = defaultFloor.toISOString().split('T')[0]
     var dateFloorStr = dateFrom && dateFrom < defaultFloorStr ? dateFrom : defaultFloorStr
-    var [res, deptRes] = await Promise.all([
+    var queries = [
       supabase.from('events_safe')
         .select(CONTRACT_SELECT)
         .gte('function_date', dateFloorStr)
@@ -482,9 +496,63 @@ function ContractList({ profile, deepLinkContractId }) {
         .order('function_date', { ascending: false })
         .limit(2000),
       fetchPickableDepartments(),
-    ])
+    ]
+    if (showCancelled) {
+      // events_safe can never answer this (its own WHERE lms_cancelled_at
+      // IS NULL is baked into the view) -- same raw `events` table
+      // contractBalance.js/functionPicker.js already read directly for the
+      // same reason (events_select RLS is USING (true), so this is already
+      // a readable table, not a new access path). Capped lower than the
+      // main query -- a cancelled contract is only useful here to merge its
+      // collections into a live replacement, not to browse at volume.
+      queries.push(
+        supabase.from('events')
+          .select(CONTRACT_SELECT)
+          .not('lms_cancelled_at', 'is', null)
+          .gte('function_date', dateFloorStr)
+          .is('merged_into_id', null)
+          .order('function_date', { ascending: false })
+          .limit(500)
+      )
+    }
+    // Independent of showCancelled, and always run: a contract someone
+    // already merged a cancelled sibling INTO (fn_link_venue_contracts /
+    // fn_link_addon_contract) needs that sibling's rows loaded too, or the
+    // fold below (venueGroupsByContractKey / anchorGroupsByContractKey)
+    // never sees it and the card's Balance box reads as if the merge never
+    // happened -- Collect Payment would still show the correct pooled
+    // total (functionPicker resolves it via its own direct query,
+    // unaffected by what this screen happens to have loaded), so without
+    // this the two screens would silently disagree. A manual link is rare,
+    // so this is deliberately its own cheap, narrow query rather than
+    // folded into the showCancelled fetch above (which only runs when that
+    // filter is on, and is capped/scoped to the date floor besides).
+    queries.push(
+      supabase.from('events')
+        .select(CONTRACT_SELECT)
+        .not('lms_cancelled_at', 'is', null)
+        .is('merged_into_id', null)
+        .or('manual_venue_link_contract_no.not.is.null,manual_addon_contract_no.not.is.null')
+        .limit(300)
+    )
+    var results = await Promise.all(queries)
+    if (mySeq !== loadSeq.current) return
+    var res = results[0], deptRes = results[1]
+    var cancelledRes = showCancelled ? results[2] : null
+    var linkedCancelledRes = showCancelled ? results[3] : results[2]
     setDepartments(deptRes.data || [])
     var rows = res.data || []
+    var seenCancelledIds = {}
+    if (cancelledRes) {
+      ;(cancelledRes.data || []).forEach(function (r) {
+        seenCancelledIds[r.id] = true
+        rows.push(Object.assign({}, r, { _cancelled: true }))
+      })
+    }
+    ;(linkedCancelledRes && linkedCancelledRes.data || []).forEach(function (r) {
+      if (seenCancelledIds[r.id]) return
+      rows.push(Object.assign({}, r, { _cancelled: true }))
+    })
     setContracts(rows)
     loadEnteredNames(rows)
     loadSalespersonNames(rows)
@@ -612,74 +680,127 @@ function ContractList({ profile, deepLinkContractId }) {
     })
   }
 
-  // Picked from the list's own checkboxes. Two different merges share this
-  // button, told apart by whether a tentative placeholder is in the
-  // selection:
-  //  - a tentative (no LMS contract yet) + one real contract -> fn_merge_events
-  //    (Events.jsx's existing "Merge into a real LMS event" path, just
-  //    triggered from here too) -- moves every real operational record
-  //    (ledger, requisitions, manpower, challans...) onto the target.
-  //    Irreversible.
-  //  - Venue + one or more Decor/Entertainment contracts, none tentative ->
-  //    fn_link_addon_contract -- no history moves, reversible (Unlink).
-  // Mixing the two shapes in one selection is rejected rather than guessed at.
+  // Earliest date across EACH contract's own pool, not just whichever single
+  // function row happened to be rows[0] -- the list sorts a multi-function
+  // group's rows newest-first, so rows[0] is routinely that contract's LAST
+  // date, not its first.
+  function earliestDate(rows) {
+    // Same live-rows-preferred rule as the card render's own `rows` var --
+    // lms_cancelled_at also marks a resync-replaced duplicate under the same
+    // contract_no+department, so a live, still-current contract loaded
+    // alongside its own stale duplicate (showCancelled on) must not have
+    // that duplicate's date sneak into this, which fn_link_venue_contracts'
+    // own min(function_date) ... AND lms_cancelled_at IS NULL already
+    // excludes server-side -- this keeps the two in agreement.
+    var liveRows = rows.filter(function (r) { return !r._cancelled })
+    var dates = (liveRows.length > 0 ? liveRows : rows).map(function (r) { return r.function_date }).filter(Boolean).sort()
+    return dates[0] || null
+  }
+
+  // Picked from the list's own checkboxes. Three shapes share this button:
+  //  - a tentative (no LMS contract yet) + one or more real contracts ->
+  //    fn_merge_events per tentative (Events.jsx's existing "Merge into a
+  //    real LMS event" path, just triggered from here too) -- moves every
+  //    real operational record (ledger, requisitions, manpower,
+  //    challans...) onto a single picked anchor. Irreversible.
+  //  - exactly two real Venue contracts, no Decor/Entertainment, no
+  //    tentative -> fn_link_venue_contracts -- a second real booking for the
+  //    same deal (e.g. a Sagan at one venue + a Wedding at another, same
+  //    weekend), not an add-on.
+  //  - one real Venue/Decor/Entertainment contract as anchor + one or more
+  //    other real Decor/Entertainment contracts, none tentative ->
+  //    fn_link_addon_contract per add-on -- no history moves, reversible
+  //    (Unlink). The anchor does NOT have to be a Venue contract: outdoor
+  //    work routinely has only Decor/Entertainment contracts and no Venue
+  //    contract at all, and those still need one combined balance -- so
+  //    when nothing Venue is selected, the earliest-dated Decor/
+  //    Entertainment contract stands in as the anchor instead.
+  // The last two shapes can combine with the first in one action (anchor +
+  // other add-ons + tentative placeholders, all merged together).
   async function submitMergeSelected(selGroups) {
     if (merging) return
     var tentativeGroups = selGroups.filter(function (g) { return g.rows[0].is_tentative })
     var realGroups = selGroups.filter(function (g) { return !g.rows[0].is_tentative })
+    var venueGroups = realGroups.filter(function (g) { return g.rows[0].department === 'Venue' })
+    var addonGroups = realGroups.filter(function (g) { return g.rows[0].department === 'Decor' || g.rows[0].department === 'Entertainment' })
+    var otherGroups = realGroups.filter(function (g) { return g.rows[0].department !== 'Venue' && g.rows[0].department !== 'Decor' && g.rows[0].department !== 'Entertainment' })
 
-    if (tentativeGroups.length > 0) {
-      if (realGroups.length !== 1) {
-        alert('Select exactly one real, already-synced contract as the merge target, plus one or more tentative placeholders to merge into it.')
+    if (realGroups.length === 0) {
+      alert('Select at least one real, already-synced contract as the merge target, plus one or more tentative placeholders to merge into it.')
+      return
+    }
+
+    // Exactly one real contract selected, any department (Catering
+    // included), plus one or more tentative placeholders -- plain
+    // fn_merge_events, no add-on linking involved, so the Venue/Decor/
+    // Entertainment restriction further down doesn't apply here: a
+    // tentative can merge into any real contract.
+    if (realGroups.length === 1) {
+      if (tentativeGroups.length === 0) {
+        alert('Select at least one more contract or tentative placeholder to merge with this one.')
         return
       }
-      var target = realGroups[0].rows[0]
-      if (!(await appConfirm('Merge ' + tentativeGroups.length + ' tentative placeholder' + (tentativeGroups.length === 1 ? '' : 's') + ' into "' + (target.event_name || target.client_name || ('#' + target.contract_no)) + '"? This moves all of its collections/ledger history onto the target and cannot be undone.'))) return
+      var soleTarget = realGroups[0].rows[0]
+      if (realGroups[0].rows.every(function (r) { return r._cancelled })) {
+        alert('This contract is cancelled in LMS -- pick a live contract as the merge target instead.')
+        return
+      }
+      if (!(await appConfirm('Merge ' + tentativeGroups.length + ' tentative placeholder' + (tentativeGroups.length === 1 ? '' : 's') + ' into "' + (soleTarget.event_name || soleTarget.client_name || ('#' + soleTarget.contract_no)) + '"? This moves all of its collections/ledger history onto the target and cannot be undone.'))) return
       setMerging(true)
-      var tErrors = []
-      for (var ti = 0; ti < tentativeGroups.length; ti++) {
-        var src = tentativeGroups[ti].rows[0]
-        var tRes = await supabase.rpc('fn_merge_events', { p_tentative_id: src.id, p_target_id: target.id })
-        if (tRes.error) tErrors.push((src.event_name || src.client_name || 'Tentative #' + src.id) + ': ' + tRes.error.message)
+      var soleErrors = []
+      for (var si = 0; si < tentativeGroups.length; si++) {
+        var soleSrc = tentativeGroups[si].rows[0]
+        var soleRes = await supabase.rpc('fn_merge_events', { p_tentative_id: soleSrc.id, p_target_id: soleTarget.id })
+        if (soleRes.error) soleErrors.push((soleSrc.event_name || soleSrc.client_name || 'Tentative #' + soleSrc.id) + ': ' + soleRes.error.message)
       }
       setMerging(false)
       setMergeSelectIds([])
-      if (tErrors.length > 0) alert('Some contracts could not be merged:\n' + tErrors.join('\n'))
+      if (soleErrors.length > 0) alert('Some contracts could not be merged:\n' + soleErrors.join('\n'))
       load()
       return
     }
 
-    var venueGroups = realGroups.filter(function (g) { return g.rows[0].department === 'Venue' })
-    var addonGroups = realGroups.filter(function (g) { return g.rows[0].department === 'Decor' || g.rows[0].department === 'Entertainment' })
-
-    // Two separate real Venue contracts for the same deal (e.g. a Sagan at
-    // one venue + a Wedding at another, same weekend) -- a different case
-    // from Venue+Decor/Ent below, so it's checked first. realGroups.length
-    // === 2 (not just venueGroups.length) so a Venue+Venue+Catering (or any
-    // other third) selection falls through to the ordinary error below
-    // instead of silently merging the two Venues and ignoring the rest.
-    if (venueGroups.length === 2 && addonGroups.length === 0 && realGroups.length === 2) {
-      // Earliest date across EACH contract's own pool, not just whichever
-      // single function row happened to be rows[0] -- the list sorts a
-      // multi-function group's rows newest-first, so rows[0] is routinely
-      // that contract's LAST date, not its first. fn_link_venue_contracts
-      // makes the same pool-wide comparison server-side and is the one that
-      // actually decides/enforces it; this is only a pre-check so the
-      // confirm dialog itself doesn't say the wrong thing.
-      function earliestDate(rows) {
-        var dates = rows.map(function (r) { return r.function_date }).filter(Boolean).sort()
-        return dates[0] || null
-      }
+    // Two separate real Venue contracts for the same deal -- a different
+    // case from the anchor+add-ons path below, so it's checked first.
+    // realGroups.length === 2 (not just venueGroups.length) so a
+    // Venue+Venue+Catering (or any other third) selection falls through to
+    // the ordinary error below instead of silently merging the two Venues
+    // and ignoring the rest.
+    if (venueGroups.length === 2 && addonGroups.length === 0 && otherGroups.length === 0 && tentativeGroups.length === 0 && realGroups.length === 2) {
       var vA = venueGroups[0].rows[0], vB = venueGroups[1].rows[0]
+      // A fully-cancelled contract (showCancelled toggle) always folds into
+      // the live one, regardless of which has the earlier date -- the
+      // whole point of linking it is usually that LMS cancelled the wrong
+      // one and a corrected contract replaced it, which can easily land on
+      // an earlier or later date than the mistake it's replacing. The RPC
+      // itself enforces this same rule pool-wide; this just keeps the
+      // confirm text from saying the opposite of what will actually happen.
+      var vACancelled = venueGroups[0].rows.every(function (r) { return r._cancelled })
+      var vBCancelled = venueGroups[1].rows.every(function (r) { return r._cancelled })
       var vADate = earliestDate(venueGroups[0].rows), vBDate = earliestDate(venueGroups[1].rows)
-      if (!vADate || !vBDate || vADate === vBDate) {
-        alert('Both Venue contracts need a function date, and they can\'t be the same date, so there\'s a clear earlier one to make primary.')
+      var earlier, later, earlierDate, laterDate
+      if (vACancelled && vBCancelled) {
+        alert('Both of these Venue contracts are cancelled in LMS -- nothing live to link them into.')
         return
+      } else if (vACancelled || vBCancelled) {
+        earlier = vACancelled ? vB : vA
+        later = vACancelled ? vA : vB
+        earlierDate = vACancelled ? vBDate : vADate
+        laterDate = vACancelled ? vADate : vBDate
+      } else {
+        if (!vADate || !vBDate || vADate === vBDate) {
+          alert('Both Venue contracts need a function date, and they can\'t be the same date, so there\'s a clear earlier one to make primary.')
+          return
+        }
+        earlier = vADate < vBDate ? vA : vB
+        later = vADate < vBDate ? vB : vA
+        earlierDate = vADate < vBDate ? vADate : vBDate
+        laterDate = vADate < vBDate ? vBDate : vADate
       }
-      var earlier = vADate < vBDate ? vA : vB
-      var later = vADate < vBDate ? vB : vA
-      var earlierDate = vADate < vBDate ? vADate : vBDate
-      var laterDate = vADate < vBDate ? vBDate : vADate
+      // fn_link_venue_contracts makes the same pool-wide comparison
+      // server-side and is the one that actually decides/enforces it; this
+      // is only a pre-check so the confirm dialog itself doesn't say the
+      // wrong thing.
       if (!(await appConfirm('Merge #' + earlier.contract_no + ' (' + formatDate(earlierDate) + ') and #' + later.contract_no + ' (' + formatDate(laterDate) + ')? #' + earlier.contract_no + ' becomes primary -- their balance, plates and collections pool together, nothing is destroyed, and either can be unlinked again later.'))) return
       setMerging(true)
       var vRes = await supabase.rpc('fn_link_venue_contracts', { p_event_id_a: earlier.id, p_event_id_b: later.id })
@@ -690,26 +811,89 @@ function ContractList({ profile, deepLinkContractId }) {
       return
     }
 
-    if (venueGroups.length !== 1) {
-      alert('Select either exactly two Venue contracts to link them together, or exactly one Venue contract plus one or more Decor/Entertainment contracts for the same guest.')
+    if (otherGroups.length > 0) {
+      alert('Only Venue, Decor and Entertainment contracts (plus tentative placeholders) can be merged here — drop any other selected contract and try again.')
       return
     }
-    if (addonGroups.length === 0) {
-      alert('Select at least one Decor/Entertainment contract to merge into the Venue contract.')
+
+    // Pick the anchor: the one Venue contract if there's one in the
+    // selection, otherwise a Decor/Entertainment contract stands in (no
+    // Venue contract exists at all for pure outdoor work) -- preferring one
+    // that's ALREADY an anchor for other add-ons (g.addons non-empty, from
+    // the consolidation pass above) over the earliest-dated one, since
+    // fn_link_addon_contract now refuses to link an already-an-anchor
+    // contract as someone ELSE's add-on (that would make it a chain) --
+    // picking the earliest date alone could pick a plain add-on over an
+    // existing anchor also in the selection and fail that link instead of
+    // just leaving it as it already was. A fully-cancelled contract (the
+    // showCancelled toggle) never becomes the anchor, ahead of either of
+    // those two preferences -- it's always the thing being folded in, since
+    // the whole reason to merge it is to move its collections onto a LIVE
+    // replacement.
+    function isFullyCancelled(g) { return g.rows.length > 0 && g.rows.every(function (r) { return r._cancelled }) }
+    var anchorGroup, otherAddonGroups
+    if (venueGroups.length === 1) {
+      if (isFullyCancelled(venueGroups[0])) {
+        alert('The selected Venue contract is cancelled in LMS -- it can only be folded INTO a live contract, not serve as the anchor itself. Select the live Venue contract to merge into instead.')
+        return
+      }
+      anchorGroup = venueGroups[0]
+      otherAddonGroups = addonGroups
+    } else if (venueGroups.length === 0 && addonGroups.length >= 1) {
+      function isAlreadyAnchor(g) {
+        return !!(g.addons && (((g.addons.Decor || []).length > 0) || ((g.addons.Entertainment || []).length > 0)))
+      }
+      var sortedAddons = addonGroups.slice().sort(function (a, b) {
+        var aCancelled = isFullyCancelled(a), bCancelled = isFullyCancelled(b)
+        if (aCancelled !== bCancelled) return aCancelled ? 1 : -1
+        var aAnchor = isAlreadyAnchor(a), bAnchor = isAlreadyAnchor(b)
+        if (aAnchor !== bAnchor) return aAnchor ? -1 : 1
+        var da = earliestDate(a.rows), db = earliestDate(b.rows)
+        if (!da) return 1
+        if (!db) return -1
+        return da < db ? -1 : (da > db ? 1 : 0)
+      })
+      anchorGroup = sortedAddons[0]
+      otherAddonGroups = sortedAddons.slice(1)
+      // The cancellation tiebreak above only orders cancelled behind live --
+      // if every selected Decor/Entertainment contract is cancelled, there's
+      // no live one to push ahead of it, and anchorGroup would silently be
+      // cancelled too. A tentative placeholder merged into it via
+      // fn_merge_events below is irreversible, so this must hard-stop
+      // instead of proceeding onto a dead contract.
+      if (isFullyCancelled(anchorGroup)) {
+        alert('Every selected Decor/Entertainment contract is cancelled in LMS -- select the live, corrected contract to merge into as well.')
+        return
+      }
+    } else {
+      alert('Select at most one Venue contract as the anchor, plus any Decor/Entertainment contracts and tentative placeholders to merge into it.')
       return
     }
-    if (addonGroups.length !== realGroups.length - 1) {
-      alert('Only Venue + Decor/Entertainment contracts can be merged here — drop any other selected contract and try again.')
+    if (otherAddonGroups.length === 0 && tentativeGroups.length === 0) {
+      alert('Select at least one more contract — a Decor/Entertainment add-on, or a tentative placeholder — to merge into the anchor contract.')
       return
     }
-    var venue = venueGroups[0].rows[0]
-    if (!(await appConfirm('Merge ' + addonGroups.length + ' contract' + (addonGroups.length === 1 ? '' : 's') + ' into Venue contract #' + venue.contract_no + '? Their balances fold into one consolidated Balance box — no history moves, and each can be unlinked again later.'))) return
+
+    var anchor = anchorGroup.rows[0]
+    var confirmParts = []
+    if (otherAddonGroups.length > 0) confirmParts.push(otherAddonGroups.length + ' contract' + (otherAddonGroups.length === 1 ? '' : 's'))
+    if (tentativeGroups.length > 0) confirmParts.push(tentativeGroups.length + ' tentative placeholder' + (tentativeGroups.length === 1 ? '' : 's'))
+    var confirmMsg = 'Merge ' + confirmParts.join(' and ') + ' into ' + anchor.department + ' contract #' + anchor.contract_no + '?'
+    if (otherAddonGroups.length > 0) confirmMsg += ' Balances fold into one consolidated Balance box for those — no history moves, and each can be unlinked again later.'
+    if (tentativeGroups.length > 0) confirmMsg += ' The tentative placeholder' + (tentativeGroups.length === 1 ? '' : 's') + ' move' + (tentativeGroups.length === 1 ? 's' : '') + ' all its collections/ledger history onto the anchor and cannot be undone.'
+    if (!(await appConfirm(confirmMsg))) return
+
     setMerging(true)
     var errors = []
-    for (var i = 0; i < addonGroups.length; i++) {
-      var addon = addonGroups[i].rows[0]
-      var res = await supabase.rpc('fn_link_addon_contract', { p_addon_event_id: addon.id, p_venue_event_id: venue.id })
+    for (var i = 0; i < otherAddonGroups.length; i++) {
+      var addon = otherAddonGroups[i].rows[0]
+      var res = await supabase.rpc('fn_link_addon_contract', { p_addon_event_id: addon.id, p_venue_event_id: anchor.id })
       if (res.error) errors.push('#' + addon.contract_no + ': ' + res.error.message)
+    }
+    for (var ti = 0; ti < tentativeGroups.length; ti++) {
+      var src = tentativeGroups[ti].rows[0]
+      var tRes = await supabase.rpc('fn_merge_events', { p_tentative_id: src.id, p_target_id: anchor.id })
+      if (tRes.error) errors.push((src.event_name || src.client_name || 'Tentative #' + src.id) + ': ' + tRes.error.message)
     }
     setMerging(false)
     setMergeSelectIds([])
@@ -746,14 +930,22 @@ function ContractList({ profile, deepLinkContractId }) {
       (c.venue_name || '').toLowerCase().indexOf(searchLower) !== -1
     var matchVenue = !venueFilter || c.venue_name === venueFilter
     var matchDept = !deptFilter || c.department === deptFilter
-    var matchEntered = !enteredFilter || (enteredFilter === 'yes' ? !!c.tally_entered_by : !c.tally_entered_by)
     var matchVenueType = !venueTypeFilter || c.contract_type === (venueTypeFilter === 'outdoor' ? 'O' : 'I')
     var matchSales = !salesFilter || salespersonOf(c) === salesFilter
     var matchSession = !sessionFilter || c.session === sessionFilter
     var matchTentative = !tentativeFilter || (tentativeFilter === 'yes' ? !!c.is_tentative : !c.is_tentative)
     var cDate = (c.function_date || c.contract_date || '').slice(0, 10)
     var matchDate = (!dateFrom || !cDate || cDate >= dateFrom) && (!dateTo || !cDate || cDate <= dateTo)
-    return matchSearch && matchVenue && matchDept && matchEntered && matchVenueType && matchSales && matchSession && matchTentative && matchDate
+    return matchSearch && matchVenue && matchDept && matchVenueType && matchSales && matchSession && matchTentative && matchDate
+  }
+
+  // Entered-in-Tally filter is checked against the card's OWN function rows
+  // only (g.rows) -- never folded-in add-on/linked-venue rows -- so a card
+  // whose own function(s) are all entered drops out of "Not entered" even
+  // when a linked add-on still needs entry; the add-on badge (see addonRows
+  // below) is what surfaces that instead.
+  function rowMatchesEntered(c) {
+    return !enteredFilter || (enteredFilter === 'yes' ? !!c.tally_entered_by : !c.tally_entered_by)
   }
 
   // One group per contract (contract_no + department) rather than one row
@@ -786,13 +978,24 @@ function ContractList({ profile, deepLinkContractId }) {
   function clientVenueKey(c) { return (c.client_name || '').trim().toLowerCase() + '|' + (c.venue_name || '').trim().toLowerCase() }
   var venueGroupsByKey = {}
   var venueGroupsByContractKey = {}
+  // Every real (non-tentative, contract_no-bearing) group, any department --
+  // used only to resolve a MANUAL add-on link (fn_link_addon_contract). The
+  // anchor side of that link no longer has to be a Venue contract: outdoor
+  // work routinely has only Decor/Entertainment contracts and no Venue
+  // contract at all, and ContractList's own merge UI now lets one of those
+  // stand in as the anchor instead (see submitMergeSelected). The automatic
+  // guest+venue+date match just below stays Venue-only -- it has no "venue"
+  // to match against otherwise.
+  var anchorGroupsByContractKey = {}
   groups.forEach(function (g) {
+    if (!g.rows[0].contract_no) return
+    anchorGroupsByContractKey[g.rows[0].department + '|' + g.rows[0].contract_no] = g
     // Tentative (no contract_no yet) excluded: EventLedger's own pooling
     // for a tentative primary never looks at extraEventIds at all (there's
     // no real contract to anchor a cross-department pool on), so a
     // tentative card that still picked up add-ons would show a combined
     // Balance box up top that "Show financials" then can't reproduce.
-    if (g.rows[0].department !== 'Venue' || !g.rows[0].contract_no) return
+    if (g.rows[0].department !== 'Venue') return
     var k = clientVenueKey(g.rows[0])
     if (!venueGroupsByKey[k]) venueGroupsByKey[k] = []
     venueGroupsByKey[k].push(g)
@@ -804,11 +1007,11 @@ function ContractList({ profile, deepLinkContractId }) {
     if (dept !== 'Decor' && dept !== 'Entertainment') return
     // A manual link (see fn_link_addon_contract, for when the automatic
     // guest+venue+date match below misses) always wins when it points at a
-    // Venue group that's actually in view -- explicit beats implicit, and it
-    // has to work even for a guest/venue name the automatic match would
-    // never have matched in the first place.
+    // group that's actually in view -- explicit beats implicit, and it has
+    // to work even for a guest/venue name the automatic match would never
+    // have matched in the first place.
     var manualTarget = g.rows[0].manual_addon_contract_no
-      ? venueGroupsByContractKey[(g.rows[0].manual_addon_department || 'Venue') + '|' + g.rows[0].manual_addon_contract_no]
+      ? anchorGroupsByContractKey[(g.rows[0].manual_addon_department || 'Venue') + '|' + g.rows[0].manual_addon_contract_no]
       : null
     var matched = manualTarget
     if (!matched) {
@@ -821,7 +1024,9 @@ function ContractList({ profile, deepLinkContractId }) {
         })
       }
     }
-    if (!matched) return
+    // Guard a bad/hand-edited self-link (a contract manually "linked" to
+    // its own contract_no+department) from folding a group into itself.
+    if (!matched || matched.key === g.key) return
     if (!matched.addons) matched.addons = { Decor: [], Entertainment: [] }
     matched.addons[dept].push(g)
     consumedKeys[g.key] = true
@@ -867,6 +1072,18 @@ function ContractList({ profile, deepLinkContractId }) {
   })
   groups = groups.filter(function (g) { return !consumedKeys[g.key] })
 
+  // A fully-cancelled contract loaded ONLY by the always-on linked-cancelled
+  // query above (never by the user's own showCancelled toggle) is meant to
+  // be invisible unless it actually folded into a live anchor just above --
+  // the toggle being off means "don't show cancelled contracts," and this
+  // query was never meant to add a browsable card of its own, only feed the
+  // fold. Without this, a link whose live side fell outside the date floor
+  // (or wasn't otherwise loaded) would surface its cancelled secondary as a
+  // standalone top-level card even with the filter reading "Hide cancelled".
+  if (!showCancelled) {
+    groups = groups.filter(function (g) { return !(g.rows.length > 0 && g.rows.every(function (r) { return r._cancelled })) })
+  }
+
   // Filters narrow which CONTRACTS show, checked across every row folded
   // into this card (its own sibling functions, any Decor/Entertainment
   // add-ons, any linked Venue) -- a card shows if ANY of them matches, and
@@ -881,7 +1098,7 @@ function ContractList({ profile, deepLinkContractId }) {
     if (g.linkedVenue) out = out.concat(g.linkedVenue.rows)
     return out
   }
-  groups = groups.filter(function (g) { return allRowsOf(g).some(rowMatchesFilters) })
+  groups = groups.filter(function (g) { return allRowsOf(g).some(rowMatchesFilters) && g.rows.some(rowMatchesEntered) })
 
   var totalPages = Math.ceil(groups.length / perPage)
   var pagedGroups = groups.slice((page - 1) * perPage, page * perPage)
@@ -1118,11 +1335,15 @@ function ContractList({ profile, deepLinkContractId }) {
           [salesFilter, setSalesFilter, 'user', 'Sales person', [['', 'All sales']].concat(salesNames.map(function (s) { return [s, s] }))],
           [sessionFilter, setSessionFilter, 'clock', 'Session', [['', 'All sessions']].concat(sessionNames.map(function (s) { return [s, s] }))],
           [tentativeFilter, setTentativeFilter, 'alert', 'Tentative', [['', 'Tentative: all'], ['yes', 'Tentative only'], ['no', 'Confirmed only']]],
+          // Separate from every other dropdown here -- picking this re-runs
+          // load() with an extra raw-events query (see above) rather than
+          // just re-filtering what's already loaded.
+          [showCancelled ? 'show' : '', function (v) { setShowCancelled(v === 'show') }, 'alert', 'Cancelled contracts', [['', 'Hide cancelled'], ['show', 'Show cancelled too']]],
         ]
-        var filterCount = [venueFilter, deptFilter, enteredFilter, venueTypeFilter, salesFilter, sessionFilter, tentativeFilter, dateFrom, dateTo].filter(Boolean).length
+        var filterCount = [venueFilter, deptFilter, enteredFilter, venueTypeFilter, salesFilter, sessionFilter, tentativeFilter, dateFrom, dateTo].filter(Boolean).length + (showCancelled ? 1 : 0)
         function clearAll() {
           setSearch(''); setVenueFilter(''); setDeptFilter(''); setEnteredFilter(''); setVenueTypeFilter('')
-          setSalesFilter(''); setSessionFilter(''); setTentativeFilter(''); setDateFrom(''); setDateTo(''); setPage(1)
+          setSalesFilter(''); setSessionFilter(''); setTentativeFilter(''); setShowCancelled(false); setDateFrom(''); setDateTo(''); setPage(1)
         }
         return (
       <div className="bg-white border border-slate-200 rounded-2xl shadow-[0_1px_2px_rgba(15,23,42,0.05)] p-3 space-y-2.5">
@@ -1265,7 +1486,23 @@ function ContractList({ profile, deepLinkContractId }) {
             <span>Event / Client</span><span>Contract No.</span><span>Event Date</span><span>Venue</span><span>Details</span><span className="text-right">Balance</span><span className="text-right">Status</span>
           </div>
           {groupsToShow.map(function (g) {
-            var rows = g.rows
+            // Every row cancelled in LMS (see the showCancelled fetch above) --
+            // computed off the FULL original group before any narrowing below,
+            // since a partially-cancelled multi-function contract (one function
+            // cancelled, a sibling still live) must NOT get this badge -- the
+            // card itself is still a live, active contract.
+            var isCancelled = g.rows.length > 0 && g.rows.every(function (r) { return r._cancelled })
+            // A row keeps lms_cancelled_at both when LMS genuinely cancels a
+            // function AND when a resync simply replaced it with a new row
+            // under the same contract_no+department (see contractBalance.js's
+            // own note on this) -- the showCancelled fetch pulls both kinds in
+            // equally, so a live, still-current contract that was ever
+            // resynced would otherwise drag its own old/stale duplicate rows
+            // into dates/location/entered-count here. Prefer the live rows for
+            // every display computation below; only a fully-cancelled group
+            // (isCancelled above) falls back to the full set.
+            var liveRows = g.rows.filter(function (r) { return !r._cancelled })
+            var rows = liveRows.length > 0 ? liveRows : g.rows
             var c = rows[0]
             var multi = rows.length > 1
             var lb = listBalances[c.id]
@@ -1288,8 +1525,8 @@ function ContractList({ profile, deepLinkContractId }) {
             return (
               <div key={g.key}
                 role="button" tabIndex={0}
-                onClick={function () { setSelected(c); setSelectedAddons(g.addons || null); setSelectedLinkedVenue(g.linkedVenue || null); setSelectedGroupRows(g.rows) }}
-                onKeyDown={function (e) { if (e.key === 'Enter') { setSelected(c); setSelectedAddons(g.addons || null); setSelectedLinkedVenue(g.linkedVenue || null); setSelectedGroupRows(g.rows) } }}
+                onClick={function () { setSelected(c); setSelectedAddons(g.addons || null); setSelectedLinkedVenue(g.linkedVenue || null); setSelectedGroupRows(rows) }}
+                onKeyDown={function (e) { if (e.key === 'Enter') { setSelected(c); setSelectedAddons(g.addons || null); setSelectedLinkedVenue(g.linkedVenue || null); setSelectedGroupRows(rows) } }}
                 className={'group relative overflow-hidden bg-white border border-slate-200/80 rounded-2xl pl-5 pr-4 py-4 xl:grid ' + COLS + ' xl:gap-3 xl:items-center cursor-pointer ' +
                   'shadow-[0_1px_3px_rgba(15,23,42,0.06),0_6px_18px_rgba(15,23,42,0.06)] transition-[translate,box-shadow,border-color] duration-200 ' +
                   'hover:-translate-y-0.5 hover:border-indigo-200 hover:shadow-[0_4px_10px_rgba(15,23,42,0.08),0_16px_32px_rgba(15,23,42,0.12)] ' +
@@ -1309,6 +1546,7 @@ function ContractList({ profile, deepLinkContractId }) {
                         className="shrink-0 w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" />
                     )}
                     {isTentative && <span className="shrink-0 text-[10.5px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-100 text-amber-700">Tentative</span>}
+                    {isCancelled && <span className="shrink-0 text-[10.5px] font-bold uppercase px-1.5 py-0.5 rounded bg-red-100 text-red-700" title="LMS has cancelled this contract -- its collections are untouched and still pool correctly if merged into a live contract">Cancelled</span>}
                     {c.department && <span className={'shrink-0 text-[10.5px] font-bold uppercase px-1.5 py-0.5 rounded ' + (DEPT_BADGE[c.department] || 'bg-slate-100 text-slate-600')}>{c.department}</span>}
                     {addonRows.length > 0 && (
                       <span className={'shrink-0 text-[10.5px] font-bold px-1.5 py-0.5 rounded ' + (addonNotEntered > 0 ? 'bg-amber-100 text-amber-700' : 'bg-slate-100 text-slate-600')}
@@ -1484,8 +1722,8 @@ function ContractList({ profile, deepLinkContractId }) {
                         var chip = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-slate-200 font-semibold text-slate-500'
                         return (
                           <div key={r.id} role="button" tabIndex={0}
-                            onClick={function (ev) { ev.stopPropagation(); setSelected(r); setSelectedAddons(g.addons || null); setSelectedLinkedVenue(g.linkedVenue || null); setSelectedGroupRows(g.rows) }}
-                            onKeyDown={function (ev) { if (ev.key === 'Enter') { setSelected(r); setSelectedAddons(g.addons || null); setSelectedLinkedVenue(g.linkedVenue || null); setSelectedGroupRows(g.rows) } }}
+                            onClick={function (ev) { ev.stopPropagation(); setSelected(r); setSelectedAddons(g.addons || null); setSelectedLinkedVenue(g.linkedVenue || null); setSelectedGroupRows(rows) }}
+                            onKeyDown={function (ev) { if (ev.key === 'Enter') { setSelected(r); setSelectedAddons(g.addons || null); setSelectedLinkedVenue(g.linkedVenue || null); setSelectedGroupRows(rows) } }}
                             className="rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2.5 hover:bg-white hover:border-indigo-200 cursor-pointer transition-colors">
                             {/* function name, with its own Tally mark on the right */}
                             <div className="flex items-start justify-between gap-2">
@@ -1734,6 +1972,11 @@ function ContractList({ profile, deepLinkContractId }) {
               var plateQuotaForExtras = (selected.department === 'Venue' || selected.department === 'Catering') ? Number(groupTotalPlates || 0) : 0
               var plateExtras = Math.max(0, plateActualUsed - plateQuotaForExtras)
 
+              // pkg is scaled PER ROW before summing (not summed raw then
+              // doubled once at the call site) -- a Venue contract with
+              // several add-ons can easily mix a normal half-entered one
+              // with an lms_full_value one, and doubling the combined sum
+              // afterward would double the already-correct one too.
               function addonPkgTax(dept) {
                 var list = (selectedAddons && selectedAddons[dept]) || []
                 var pkg = 0, tax = 0
@@ -1741,7 +1984,7 @@ function ContractList({ profile, deepLinkContractId }) {
                   var a = g.rows[0]
                   var pkgFromTotal = a.total_amount_paise > 0
                   var pkgRaw = pkgFromTotal ? a.total_amount_paise : (a.net_amount_paise || 0)
-                  pkg += pkgRaw
+                  pkg += pkgRaw * (a.lms_full_value ? 1 : 2)
                   if (pkgFromTotal) tax += Number(a.tax_amount_paise || 0)
                 })
                 return { pkg: pkg, tax: tax }
@@ -1771,7 +2014,7 @@ function ContractList({ profile, deepLinkContractId }) {
                 ? await fetchConsolidatedContractBalance([selected].concat(addonPrimariesForBalance)).then(function (r) { return r && r.total })
                 : await fetchContractBalanceSummary(selected.id)) || liveBalance
 
-              var venuePkg = Number(selected.total_amount_paise || 0) * 2
+              var venuePkg = Number(selected.total_amount_paise || 0) * (selected.lms_full_value ? 1 : 2)
               var venueTax = Number(selected.tax_amount_paise || 0)
               var decor = addonPkgTax('Decor')
               var ent = addonPkgTax('Entertainment')
@@ -1782,9 +2025,11 @@ function ContractList({ profile, deepLinkContractId }) {
               // between print and screen instead of the print alone showing
               // a bare 0 + its tax.
               var linkedPkgFromTotal = linkedVenueRow && linkedVenueRow.total_amount_paise > 0
-              var linkedPkg = linkedVenueRow ? (linkedPkgFromTotal ? linkedVenueRow.total_amount_paise : (linkedVenueRow.net_amount_paise || 0)) * 2 : 0
+              var linkedPkg = linkedVenueRow ? (linkedPkgFromTotal ? linkedVenueRow.total_amount_paise : (linkedVenueRow.net_amount_paise || 0)) * (linkedVenueRow.lms_full_value ? 1 : 2) : 0
               var linkedTax = linkedPkgFromTotal ? Number(linkedVenueRow.tax_amount_paise || 0) : 0
-              var totalDealPaise = venuePkg + venueTax + (decor.pkg * 2) + decor.tax + (ent.pkg * 2) + ent.tax + linkedPkg + linkedTax + functionAddonsTotalPaise
+              // decor.pkg/ent.pkg are already scaled per row inside
+              // addonPkgTax -- no second *2 here.
+              var totalDealPaise = venuePkg + venueTax + decor.pkg + decor.tax + ent.pkg + ent.tax + linkedPkg + linkedTax + functionAddonsTotalPaise
               var advCashPaise = Number(balance.collected_cash_paise || 0) * 10
               var advBankPaise = Number(balance.collected_bank_paise || 0)
               var pendingCashPaise = Number(balance.pending_cash_paise || 0) * 10
@@ -1814,8 +2059,8 @@ function ContractList({ profile, deepLinkContractId }) {
                 label: selected.department === 'Venue' ? 'Venue Contract package' : selected.department + ' Contract package',
                 pkgPaise: venuePkg, taxPaise: venueTax,
               }]
-              if (decor.pkg > 0) packageLines.push({ label: 'Add-on Decor package', pkgPaise: decor.pkg * 2, taxPaise: decor.tax })
-              if (ent.pkg > 0) packageLines.push({ label: 'Add-on Entertainment package', pkgPaise: ent.pkg * 2, taxPaise: ent.tax })
+              if (decor.pkg > 0) packageLines.push({ label: 'Add-on Decor package', pkgPaise: decor.pkg, taxPaise: decor.tax })
+              if (ent.pkg > 0) packageLines.push({ label: 'Add-on Entertainment package', pkgPaise: ent.pkg, taxPaise: ent.tax })
               if (linkedVenueRow) packageLines.push({ label: 'Linked Venue contract #' + linkedVenueRow.contract_no + ' package', pkgPaise: linkedPkg, taxPaise: linkedTax })
 
               // LMS's own per-department split of this Venue contract's total
@@ -1824,13 +2069,23 @@ function ContractList({ profile, deepLinkContractId }) {
               // shows further down. These turn out to carry the same ÷2 LMS
               // entry habit as total_amount_paise (not just that one field as
               // previously assumed here) -- the print always reveals true
-              // scale (see the comment above this block), so doubled here.
+              // scale (see the comment above this block), so doubled here,
+              // UNLESS lms_full_value says otherwise. mergedVenueRental/etc.
+              // (mergedSum, above) are the RAW merged sum of selected's and
+              // the linked Venue sibling's own figures -- each side needs its
+              // OWN row's lms_full_value applied before summing, since the
+              // two linked contracts can disagree on it.
+              function mergedMoneyTrue(key) {
+                var a = selected[key], b = linkedRow ? linkedRow[key] : null
+                if (a == null && b == null) return null
+                return (a || 0) * (selected.lms_full_value ? 1 : 2) + (linkedRow ? (b || 0) * (linkedRow.lms_full_value ? 1 : 2) : 0)
+              }
               var packageBreakdown = [
-                ['Menu rate', selected.menu_rate_paise > 0 ? selected.menu_rate_paise * 2 : null],
-                ['Venue rental', mergedVenueRental != null ? mergedVenueRental * 2 : null],
-                ['Venue + Menu', mergedVenueMenu != null ? mergedVenueMenu * 2 : null],
-                ['Decor amount', mergedDecorAmount > 0 ? mergedDecorAmount * 2 : null],
-                ['Entertainment amount', mergedEntAmount > 0 ? mergedEntAmount * 2 : null],
+                ['Menu rate', selected.menu_rate_paise > 0 ? selected.menu_rate_paise * (selected.lms_full_value ? 1 : 2) : null],
+                ['Venue rental', mergedVenueRental != null ? mergedMoneyTrue('venue_rental_paise') : null],
+                ['Venue + Menu', mergedVenueMenu != null ? mergedMoneyTrue('venue_menu_paise') : null],
+                ['Decor amount', mergedDecorAmount > 0 ? mergedMoneyTrue('decor_amount_paise') : null],
+                ['Entertainment amount', mergedEntAmount > 0 ? mergedMoneyTrue('entertainment_amount_paise') : null],
               ].filter(function (r) { return r[1] != null }).map(function (r) { return { label: r[0], amountPaise: r[1] } })
 
               // Multi-function contract (Lunch+Dinner+Sagan etc. under one
@@ -1864,7 +2119,7 @@ function ContractList({ profile, deepLinkContractId }) {
               // so the residual itself is at that same half scale -- doubled
               // here same as those, for the print's real-scale-only promise.
               var addonItemsList = Array.isArray(selected.addons_json) ? selected.addons_json : []
-              var addonItems = addonItemsList.map(function (it) { return { label: it.label, amountPaise: (Number(it.amount_paise) || 0) * 2 } })
+              var addonItems = addonItemsList.map(function (it) { return { label: it.label, amountPaise: (Number(it.amount_paise) || 0) * (selected.lms_full_value ? 1 : 2) } })
               var addonItemsTotalPaise = addonItems.reduce(function (s, it) { return s + it.amountPaise }, 0)
 
               var addonContracts = []
@@ -1880,13 +2135,14 @@ function ContractList({ profile, deepLinkContractId }) {
                     contractNo: a.contract_no || '—',
                     functionDate: a.function_date ? formatDate(a.function_date) : '—',
                     session: a.session || '—',
-                    pkgPaise: pkgRaw * 2,
+                    pkgPaise: pkgRaw * (a.lms_full_value ? 1 : 2),
                     taxPaise: pkgFromTotal ? Number(a.tax_amount_paise || 0) : 0,
                     // Multi-function add-on (e.g. a Decor contract covering
                     // its own Wedding+Haldi+Sangeet) -- functionDate/session
                     // above are only ever rows[0]'s, same gap just fixed for
                     // the primary contract's own Functions table.
                     functions: g.rows.length > 1 ? rowsToFunctions(g.rows) : null,
+                    salesperson: salespersonOf(a),
                   })
                 })
               })
@@ -1904,15 +2160,22 @@ function ContractList({ profile, deepLinkContractId }) {
                   pkgPaise: linkedPkg,
                   taxPaise: linkedTax,
                   functions: selectedLinkedVenue.rows.length > 1 ? rowsToFunctions(selectedLinkedVenue.rows) : null,
+                  salesperson: salespersonOf(linkedVenueRow),
                 })
               }
               // Decor/Entertainment are the only real "add-on contract" types
-              // this app folds under a Venue contract -- Catering is its own
-              // standalone department contract (see ExtraPlateCollect.jsx /
-              // StoreRequisitionForm.jsx grouping it with Venue, never as a
-              // selectedAddons entry), so it has no "missing" note here.
+              // this app folds under a Venue (or, for outdoor work with no
+              // Venue contract, a Decor/Entertainment anchor) -- Catering is
+              // its own standalone department contract (see
+              // ExtraPlateCollect.jsx / StoreRequisitionForm.jsx grouping it
+              // with Venue, never as a selectedAddons entry), so it has no
+              // "missing" note here. The anchor's OWN department is also
+              // excluded -- when selected itself IS the Decor contract (the
+              // outdoor anchor case), it's not "missing", it's this deal's
+              // own primary contract, just never listed as one of its own
+              // add-ons.
               var missingAddonDepts = ['Decor', 'Entertainment'].filter(function (dept) {
-                return !addonContracts.some(function (a) { return a.department === dept })
+                return dept !== selected.department && !addonContracts.some(function (a) { return a.department === dept })
               })
 
               // Collection rows directly reference the event id; a cancelled
@@ -2073,6 +2336,7 @@ function ContractList({ profile, deepLinkContractId }) {
                 contractNo: selected.contract_no,
                 printedOn: formatDate(new Date().toISOString()),
                 clientName: selected.client_name ? titleCase(selected.client_name) : '—',
+                salesperson: salespersonOf(selected) || '—',
                 contact: selected.contact_number || '—',
                 contractDate: selected.contract_date ? formatDate(selected.contract_date) : '—',
                 functionDate: selected.function_date ? formatDate(selected.function_date) : '—',
@@ -2109,6 +2373,7 @@ function ContractList({ profile, deepLinkContractId }) {
                 advBankPaise: advBankPaise,
                 pendingCashPaise: pendingCashPaise,
                 pendingBankPaise: pendingBankPaise,
+                totalPendingPaise: Math.max(0, pendingCashPaise) + Math.max(0, pendingBankPaise) + Math.max(0, functionAddonsDuePaise),
                 surplusPaise: surplusPaise,
                 status: isSettled ? 'Settled' : null,
                 addonContracts: addonContracts,
@@ -2153,7 +2418,7 @@ function ContractList({ profile, deepLinkContractId }) {
                   ['Contract #', selected.contract_no],
                   ['Contract date', selected.contract_date ? formatDate(selected.contract_date) : null],
                   ['Tentative created', selected.is_tentative && selected.tentative_created_at ? formatDate(selected.tentative_created_at) : null],
-                  ['Created by (LMS)', selected.created_user_name],
+                  ['Salesperson', salespersonOf(selected)],
                   ['Enquiry mode', selected.enquiry_mode],
                   ['Priority', selected.priority],
                   ['LMS Event ID', selected.lms_event_id],
@@ -2349,7 +2614,7 @@ function ContractList({ profile, deepLinkContractId }) {
                 // ones, so it isn't eligible for the ×2 reveal below.
                 var pkgFromTotal = a.total_amount_paise > 0
                 var pkgRaw = pkgFromTotal ? a.total_amount_paise : a.net_amount_paise
-                var pkg = pkgFromTotal && pkgX2 ? pkgRaw * 2 : pkgRaw
+                var pkg = pkgFromTotal && pkgX2 && !a.lms_full_value ? pkgRaw * 2 : pkgRaw
                 return (
                   <div key={dept + a.id} className="rounded-lg border border-slate-200 overflow-hidden">
                     <div className="flex items-center justify-between gap-3 px-3 py-2 bg-slate-50 border-b border-slate-200">
@@ -2389,7 +2654,7 @@ function ContractList({ profile, deepLinkContractId }) {
                         ['Session', a.session],
                         ['Venue type', venueTypeLabel(a.contract_type)],
                         ['Priority', a.priority],
-                        ['Created by (LMS)', a.created_user_name],
+                        ['Salesperson', salespersonOf(a)],
                         [pkgFromTotal ? (
                           <>Package<button type="button"
                             title={pkgX2 ? 'Showing true package amount — click to hide' : 'Show true package amount'}
@@ -2451,7 +2716,7 @@ function ContractList({ profile, deepLinkContractId }) {
               var a = selectedLinkedVenue.rows[0]
               var pkgFromTotal = a.total_amount_paise > 0
               var pkgRaw = pkgFromTotal ? a.total_amount_paise : a.net_amount_paise
-              var pkg = pkgFromTotal && pkgX2 ? pkgRaw * 2 : pkgRaw
+              var pkg = pkgFromTotal && pkgX2 && !a.lms_full_value ? pkgRaw * 2 : pkgRaw
               return (
                 <div className="rounded-lg border border-slate-200 overflow-hidden">
                   <div className="flex items-center justify-between gap-3 px-3 py-2 bg-slate-50 border-b border-slate-200">
@@ -2496,7 +2761,7 @@ function ContractList({ profile, deepLinkContractId }) {
                       ['Decor amount', a.decor_amount_paise > 0 ? formatPaise(a.decor_amount_paise) : null],
                       ['Entertainment amount', a.entertainment_amount_paise > 0 ? formatPaise(a.entertainment_amount_paise) : null],
                       ['Priority', a.priority],
-                      ['Created by (LMS)', a.created_user_name],
+                      ['Salesperson', salespersonOf(a)],
                       [pkgFromTotal ? (
                         <>Package<button type="button"
                           title={pkgX2 ? 'Showing true package amount — click to hide' : 'Show true package amount'}
@@ -2631,7 +2896,7 @@ function ContractList({ profile, deepLinkContractId }) {
                       var a = g.rows[0]
                       var pkgFromTotal = a.total_amount_paise > 0
                       var pkgRaw = pkgFromTotal ? a.total_amount_paise : (a.net_amount_paise || 0)
-                      pkg += pkgFromTotal && pkgX2 ? pkgRaw * 2 : pkgRaw
+                      pkg += pkgFromTotal && pkgX2 && !a.lms_full_value ? pkgRaw * 2 : pkgRaw
                       if (pkgFromTotal) tax += Number(a.tax_amount_paise || 0)
                     })
                     return { pkg: pkg, tax: tax }
@@ -2650,7 +2915,7 @@ function ContractList({ profile, deepLinkContractId }) {
                     var a = selectedLinkedVenue.rows[0]
                     var pkgFromTotal = a.total_amount_paise > 0
                     var pkgRaw = pkgFromTotal ? a.total_amount_paise : (a.net_amount_paise || 0)
-                    var pkg = pkgFromTotal && pkgX2 ? pkgRaw * 2 : pkgRaw
+                    var pkg = pkgFromTotal && pkgX2 && !a.lms_full_value ? pkgRaw * 2 : pkgRaw
                     return { pkg: pkg, tax: pkgFromTotal ? Number(a.tax_amount_paise || 0) : 0 }
                   })() : null
                   // Tax is an agreed-bank item, not its own collection channel
@@ -2665,6 +2930,13 @@ function ContractList({ profile, deepLinkContractId }) {
                     Number(liveBalance.pending_bank_paise || 0) + Number(liveBalance.pending_tax_paise || 0), functionAddonsTotalPaise)
                   var pendingCash = pendingNetDisp.cash / 10
                   var pendingBank = pendingNetDisp.bank
+                  var addonsDuePaise = functionAddonsTotalPaise > 0 ? Math.max(0, functionAddonsTotalPaise - Math.max(0, -Number(liveBalance.pending_cash_paise || 0) * 10)) : 0
+                  // Total Pending must match the print statement's own total
+                  // (which uses pendingCashPaise at real/true scale) -- sum
+                  // pendingNetDisp.cash here too, NOT the masked pendingCash
+                  // above, or this would silently add a ÷10'd cash figure to
+                  // real-scale bank and add-on figures.
+                  var totalPendingPaise = Math.max(0, pendingNetDisp.cash) + Math.max(0, pendingBank) + addonsDuePaise
                   // What finance actually means by "the LMS package" is this
                   // package+tax total, not LMS's own agreed_cash/agreed_bank
                   // fields that pending_cash/bank_paise above are settled
@@ -2683,13 +2955,17 @@ function ContractList({ profile, deepLinkContractId }) {
                   // masked by two different factors. Surplus is always computed
                   // fully revealed instead, independent of what the lines above
                   // it are showing.
+                  // *2 per row (not a blanket multiplier after summing) --
+                  // UNLESS that row's own lms_full_value says it was already
+                  // entered at full value, same exception addonPkgTax/the
+                  // print export apply.
                   var decorTrue = (function () {
                     var list = (selectedAddons && selectedAddons.Decor) || []
                     var pkg = 0, tax = 0
                     list.forEach(function (g) {
                       var a = g.rows[0]
                       var pkgFromTotal = a.total_amount_paise > 0
-                      pkg += (pkgFromTotal ? a.total_amount_paise : (a.net_amount_paise || 0)) * 2
+                      pkg += (pkgFromTotal ? a.total_amount_paise : (a.net_amount_paise || 0)) * (a.lms_full_value ? 1 : 2)
                       if (pkgFromTotal) tax += Number(a.tax_amount_paise || 0)
                     })
                     return { pkg: pkg, tax: tax }
@@ -2700,7 +2976,7 @@ function ContractList({ profile, deepLinkContractId }) {
                     list.forEach(function (g) {
                       var a = g.rows[0]
                       var pkgFromTotal = a.total_amount_paise > 0
-                      pkg += (pkgFromTotal ? a.total_amount_paise : (a.net_amount_paise || 0)) * 2
+                      pkg += (pkgFromTotal ? a.total_amount_paise : (a.net_amount_paise || 0)) * (a.lms_full_value ? 1 : 2)
                       if (pkgFromTotal) tax += Number(a.tax_amount_paise || 0)
                     })
                     return { pkg: pkg, tax: tax }
@@ -2715,11 +2991,11 @@ function ContractList({ profile, deepLinkContractId }) {
                   var linkedTrue = selectedLinkedVenue ? (function () {
                     var a = selectedLinkedVenue.rows[0]
                     var pkgFromTotal = a.total_amount_paise > 0
-                    var pkg = (pkgFromTotal ? a.total_amount_paise : (a.net_amount_paise || 0)) * 2
+                    var pkg = (pkgFromTotal ? a.total_amount_paise : (a.net_amount_paise || 0)) * (a.lms_full_value ? 1 : 2)
                     var tax = pkgFromTotal ? Number(a.tax_amount_paise || 0) : 0
                     return { pkg: pkg, tax: tax }
                   })() : { pkg: 0, tax: 0 }
-                  var trueTotalDealPaise = (venuePkg * 2) + venueTax + decorTrue.pkg + decorTrue.tax + entTrue.pkg + entTrue.tax + linkedTrue.pkg + linkedTrue.tax + functionAddonsTotalPaise
+                  var trueTotalDealPaise = (venuePkg * (selected.lms_full_value ? 1 : 2)) + venueTax + decorTrue.pkg + decorTrue.tax + entTrue.pkg + entTrue.tax + linkedTrue.pkg + linkedTrue.tax + functionAddonsTotalPaise
                   var trueTotalCollectedPaise = Number(liveBalance.collected_cash_paise || 0) * 10 + Number(liveBalance.collected_bank_paise || 0)
                   var surplusVsPackage = trueTotalCollectedPaise > trueTotalDealPaise ? trueTotalCollectedPaise - trueTotalDealPaise : 0
                   function pkgCell(pkg, tax) {
@@ -2794,15 +3070,21 @@ function ContractList({ profile, deepLinkContractId }) {
                           settleAcrossChannels ever lets go negative -- see the
                           print statement's isSettled for the live example this
                           was confirmed against). */}
-                      {functionAddonsTotalPaise > 0 && (function () {
-                        var addonsDue = Math.max(0, functionAddonsTotalPaise - Math.max(0, -Number(liveBalance.pending_cash_paise || 0) * 10))
-                        return (
-                          <div className="flex justify-between">
-                            <span className="text-gray-500">Pending — Function Add-ons</span>
-                            <span className={"font-bold " + (addonsDue > 0 ? "text-red-600" : "text-green-600")}>{formatPaise(addonsDue)}</span>
-                          </div>
-                        )
-                      })()}
+                      {functionAddonsTotalPaise > 0 && (
+                        <div className="flex justify-between">
+                          <span className="text-gray-500">Pending — Function Add-ons</span>
+                          <span className={"font-bold " + (addonsDuePaise > 0 ? "text-red-600" : "text-green-600")}>{formatPaise(addonsDuePaise)}</span>
+                        </div>
+                      )}
+                      {/* All three pending lines above summed -- each is
+                          individually clamped to 0 first (same as each line's
+                          own display), so a genuine over-collection on one
+                          channel never offsets a real due amount on another
+                          here (that's what Surplus below is for instead). */}
+                      <div className="flex justify-between pt-1 border-t border-gray-200">
+                        <span className="text-gray-700 font-semibold">Total Pending</span>
+                        <span className={"font-bold " + (totalPendingPaise > 0 ? "text-red-600" : "text-green-600")}>{formatPaise(totalPendingPaise)}</span>
+                      </div>
                       {/* Real cash+bank collected beyond this package's own
                           total -- not folded into "Pending — cash" as a green
                           number (that line settles against LMS's separate

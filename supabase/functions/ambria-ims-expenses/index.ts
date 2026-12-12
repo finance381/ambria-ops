@@ -41,6 +41,24 @@
 // receipt_path/receipt_paths are passed through as raw storage paths (the
 // `receipts` bucket is private) -- signed URLs are a separate ask if IMS
 // needs to actually display/download them.
+//
+// A "Period" expense (ExpenseForm.jsx's Function Date -> Period toggle, a
+// bill spanning several days) never sets its own event_id/extra_event_ids --
+// Period mode only renders a function picker PER split-allocation row (see
+// renderFunctionPicker), never the parent FunctionPickerGrid that writes the
+// expense's own top-level eventId/extraEventIds state. So its event_id is
+// always NULL, and the original `.in("event_id", eventIds)` query below
+// (matching on the EXPENSE's own event_id) unconditionally excluded every
+// Period expense, for every contract, 100% of the time -- not an occasional
+// mismatch. Fixed by also matching via each expense's OWN allocations'
+// event_id (which pickAllocationFunction always points at *some* function of
+// the right contract already, even on its own separate "picks the wrong
+// function within a multi-function contract" bug -- sufficient for the
+// contract-level total IMS actually wants, no need to fix that picker here).
+// The two match sets are merged through a single Set of expense ids before
+// the allocations fetch below, so a Single-date expense that happens to
+// match via both paths still contributes its real allocation rows exactly
+// once -- nothing changes for what already worked.
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts"
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2"
@@ -93,41 +111,87 @@ serve(async (req) => {
   if (eventsErr) return json({ error: eventsErr.message }, 500)
   if (!events || events.length === 0) return json([], 200)
   const eventIds = events.map((e: any) => e.id)
+  // String-keyed for every membership check below -- events.id is bigint,
+  // which PostgREST/supabase-js can hand back as either a JS number or a
+  // string depending on magnitude, so a strict `.includes()`/Set lookup
+  // against the raw values risks a false negative on a type mismatch.
+  const eventIdStrSet = new Set(eventIds.map((id: any) => String(id)))
 
-  const { data: expenses, error: expErr } = await supa
+  const EXPENSE_COLUMNS = [
+    "id", "expense_date", "user_id", "description", "vendor_name",
+    "travel_from", "travel_to", "travel_mode",
+    "status", "reviewed_by", "reviewed_at", "dept_approved_by", "dept_approved_at",
+    "rejection_reason", "flag_reason",
+    "penalty_paise", "penalized_by", "penalized_at",
+    "acknowledged_by", "acknowledged_at",
+    "deduction_type", "tax_paise", "batch_id", "item_receipt_status",
+    "receipt_path", "receipt_paths",
+    "deleted_at", "deleted_by", "delete_reason",
+    "payment_cash_paise", "payment_credit_paise", "payment_credit_mode", "due_date",
+    "payment_credit_cash_paise", "payment_credit_bank_paise", "cash_due_date", "bank_due_date",
+    "checked_by", "checked_at", "tally_entered_by", "tally_entered_at",
+    "event_id", "extra_event_ids", "metadata",
+    "expense_type_id", "expense_sub_type_id",
+  ].join(", ")
+
+  const { data: ownEventExpenses, error: expErr } = await supa
     .from("expenses")
-    .select([
-      "id", "expense_date", "user_id", "description", "vendor_name",
-      "travel_from", "travel_to", "travel_mode",
-      "status", "reviewed_by", "reviewed_at", "dept_approved_by", "dept_approved_at",
-      "rejection_reason", "flag_reason",
-      "penalty_paise", "penalized_by", "penalized_at",
-      "acknowledged_by", "acknowledged_at",
-      "deduction_type", "tax_paise", "batch_id", "item_receipt_status",
-      "receipt_path", "receipt_paths",
-      "deleted_at", "deleted_by", "delete_reason",
-      "payment_cash_paise", "payment_credit_paise", "payment_credit_mode", "due_date",
-      "payment_credit_cash_paise", "payment_credit_bank_paise", "cash_due_date", "bank_due_date",
-      "checked_by", "checked_at", "tally_entered_by", "tally_entered_at",
-      "event_id", "extra_event_ids", "metadata",
-      "expense_type_id", "expense_sub_type_id",
-    ].join(", "))
+    .select(EXPENSE_COLUMNS)
     .in("event_id", eventIds)
   if (expErr) return json({ error: expErr.message }, 500)
-  if (!expenses || expenses.length === 0) return json([], 200)
-  const expenseIds = expenses.map((e: any) => e.id)
+  let expenses: any[] = ownEventExpenses || []
+
+  // Period-mode rows: found only via their own allocations' event_id, never
+  // the expense's own (see the long note above).
+  const { data: periodAllocRows, error: periodAllocErr } = await supa
+    .from("expense_allocations")
+    .select("expense_id")
+    .in("event_id", eventIds)
+  if (periodAllocErr) return json({ error: periodAllocErr.message }, 500)
+  const matchedIds = new Set(expenses.map((e: any) => e.id))
+  const periodExpenseIds = [...new Set((periodAllocRows || []).map((a: any) => a.expense_id))]
+    .filter((id: any) => !matchedIds.has(id))
+  if (periodExpenseIds.length > 0) {
+    const { data: periodExpenses, error: periodExpErr } = await supa
+      .from("expenses")
+      .select(EXPENSE_COLUMNS)
+      .in("id", periodExpenseIds)
+    if (periodExpErr) return json({ error: periodExpErr.message }, 500)
+    expenses = expenses.concat(periodExpenses || [])
+  }
+
+  if (expenses.length === 0) return json([], 200)
+  const expenseIds = [...new Set(expenses.map((e: any) => e.id))]
   const expenseById: Record<string, any> = {}
   expenses.forEach((e: any) => { expenseById[e.id] = e })
 
   // No department filter pushed into SQL here -- the real department for a
   // 'Decor' allocation is only knowable after resolving its sub-type prefix
   // below, so filtering happens in JS once that resolution is done.
-  const { data: allocations, error: allocErr } = await supa
+  const { data: allocationsRaw, error: allocErr } = await supa
     .from("expense_allocations")
-    .select("id, expense_id, department, department_id, amount_paise, remarks, expense_type_id, expense_sub_type_id, venue_id, sub_venue_id, source")
+    .select("id, expense_id, department, department_id, amount_paise, remarks, expense_type_id, expense_sub_type_id, venue_id, sub_venue_id, source, event_id")
     .in("expense_id", expenseIds)
   if (allocErr) return json({ error: allocErr.message }, 500)
-  if (!allocations || allocations.length === 0) return json([], 200)
+  if (!allocationsRaw || allocationsRaw.length === 0) return json([], 200)
+
+  // A Period expense's own allocation rows can each point at a DIFFERENT
+  // function -- possibly under a DIFFERENT contract entirely (see the note
+  // above this function's own event_id/extra_event_ids): fetching "every
+  // allocation of a matched expense" with no further check would leak a
+  // sibling contract's rows into this contract's total. 00183's own fallback
+  // convention applies per row: a NULL allocation.event_id means "use the
+  // parent expense's own event_id" (always true for Single-date mode, which
+  // is how its allocations already worked before this fix); a Period-mode
+  // "Dept only" row (no function picked, see ExpenseForm.jsx) has NEITHER
+  // set, so its effective event id is null and it correctly belongs to no
+  // specific contract at all.
+  const allocations = allocationsRaw.filter((a: any) => {
+    const parent = expenseById[a.expense_id]
+    const effectiveEventId = a.event_id != null ? a.event_id : (parent && parent.event_id)
+    return effectiveEventId != null && eventIdStrSet.has(String(effectiveEventId))
+  })
+  if (allocations.length === 0) return json([], 200)
 
   // Every UUID actor column on expenses, resolved to a name the same way
   // loggedBy (expenses.user_id) already was -- raw UUIDs aren't useful to a

@@ -223,10 +223,18 @@ async function rekeyEditedFunctions(supa: any, depName: string, rows: any[]): Pr
       usedO.add(p.o.id); usedN.add(p.n.lms_event_id)
       // LMS has no stable function id, so a function deleted + another
       // added on the same contract looks just like an edit. When the
-      // function TYPE changed (SAGAN -> LAGAN) the Entered mark is cleared,
-      // so accounts re-check it in Tally rather than it riding along onto
-      // what may be a different function. Only a date / session change
-      // (same function) keeps it.
+      // function TYPE changed (SAGAN -> LAGAN) the Entered mark is cleared
+      // right here, so accounts re-check it in Tally rather than it riding
+      // along onto what may be a different function. A date/session-only
+      // change used to leave the mark alone -- it no longer does: this row
+      // keeps its OLD function_date/session until the main upsert loop below
+      // runs (only lms_event_id/lms_stale_exempt are touched here), so that
+      // loop's own value comparison now catches a pure date/session edit too
+      // (function_date/session are both in COMPARE_FIELDS) and clears it
+      // there instead. The explicit clear below is kept for the typeChanged
+      // case so it isn't solely dependent on that comparison also catching it
+      // (e.g. via event_name) -- redundant with the main loop when it does,
+      // harmless (idempotent) when it doesn't.
       var typeChanged = sig(p.o).code !== sig(p.n).code
       var patch: any = { lms_event_id: p.n.lms_event_id, lms_stale_exempt: false }
       if (typeChanged) { patch.tally_entered_by = null; patch.tally_entered_at = null }
@@ -353,6 +361,23 @@ function mapRow(e: any, dep: typeof DEPARTMENTS[0], lmsUserMap: Record<string, s
     contract_type: e[dep.d + "lead_type"] || null,
     venue_name: normalizeVenue(e.venue1 || "", dep.name),
     location: location,
+    // Raw LMS values behind venue_name/location above, kept only so a later
+    // sync can diff a real contract-level venue/location change (see
+    // COMPARE_FIELDS below) without comparing the resolved display text,
+    // which is derived through our own lookup tables and would false-flag on
+    // a mapping-table edit instead of an actual LMS change. Venue contracts
+    // key location by a stable numeric id; the other three departments
+    // already have no lookup for location at all (location above is already
+    // raw venue2+address2 text for them), so reuse that same value here.
+    //
+    // Deliberately NOT "|| null" -- an empty string here means "LMS has no
+    // value, confirmed by a real sync", distinct from the column simply not
+    // existing yet on a row synced before migration 00290. Collapsing both
+    // to null would make the RAW_BASELINE_FIELDS skip below permanently treat
+    // "LMS had nothing, then added a location" as "no baseline yet" and never
+    // clear the mark for that case.
+    lms_raw_venue1: (e.venue1 || "").trim(),
+    lms_raw_location: dep.name === "Venue" ? String(e.fiscd_location_id || "").trim() : (location || ""),
     contact_person: null,
     contact_number: e[dep.contactNo] || null,
     event_name: (e.functionname || FUNC_NAMES[String(e[dep.funcCode])] || "").trim(),
@@ -429,6 +454,13 @@ function mapRow(e: any, dep: typeof DEPARTMENTS[0], lmsUserMap: Record<string, s
     // not cancelled -- clears a flag a previous run may have set if LMS
     // un-cancelled it since.
     lms_cancelled_at: null,
+    // LMS's own "entered at full value" indicator -- when set, this
+    // contract's package/total figures are NOT the usual half-value entry,
+    // so Ambria Ops' own x2 reveal logic must skip doubling it (see
+    // contractBalance.js's deriveAgreedCash and ContractList.jsx's package
+    // breakdown). Confirmed present under every department's own header (h)
+    // prefix: fisc_factor_0 / chc_factor_0 / dhc_factor_0 / ehc_factor_0.
+    lms_full_value: e[h + "factor_0"] === "Y",
   }
 }
 
@@ -693,15 +725,70 @@ serve(async (req) => {
       // Batch upsert — a pre-upsert existence check per chunk is what lets us
       // tell a genuinely new contract apart from an update to one we already
       // have (upsert's own response only reports a combined affected count).
+      // select("*") (not just lms_event_id) so the same read also lets us
+      // compare old vs incoming values below, to clear a live Entered mark
+      // when LMS actually changed something on a contract we'd already
+      // matched to Tally — see clearIds.
       for (var i = 0; i < uniqueRows.length; i += 200) {
         var chunk = uniqueRows.slice(i, i + 200)
         var chunkIds = chunk.map(function (r: any) { return r.lms_event_id })
 
         var { data: existingRows } = await supabase
           .from("events")
-          .select("lms_event_id")
+          .select("*")
           .in("lms_event_id", chunkIds)
-        var existingSet = new Set((existingRows || []).map(function (r: any) { return r.lms_event_id }))
+        var existingByLms: Record<string, any> = {}
+        ;(existingRows || []).forEach(function (r: any) { existingByLms[r.lms_event_id] = r })
+        var existingSet = new Set(Object.keys(existingByLms))
+
+        // Only compare fields that are LMS's own raw money/quantity/date data
+        // -- deliberately NOT every mapRow key. Several mapRow fields are
+        // derived through Ops' own lookup tables (normalizeVenue, FUNC_NAMES,
+        // VENUE_LOCATION_NAMES, the lmsUserMap built from profiles above) --
+        // comparing those would mass-clear every Entered contract the moment
+        // one of those mappings changes (a code deploy, a venue rename, a
+        // profiles.lms_user_id edit), even though nothing on the actual
+        // contract moved. Only evaluated for rows that currently carry a
+        // live Entered mark, since there's nothing to clear otherwise.
+        // contract_date/function_date/lead_entry_date go through lmsDate()
+        // on both sides first since LMS's raw date string and whatever got
+        // stored on an earlier sync aren't guaranteed to be byte-identical
+        // even when they mean the same day.
+        var DATE_COMPARE_FIELDS: Record<string, boolean> = { contract_date: true, function_date: true, lead_entry_date: true }
+        // lms_raw_venue1/lms_raw_location are new columns (00290) -- an
+        // existing row synced before that migration has them null with no
+        // real baseline yet. Comparing straight away would read every row's
+        // very first null -> non-null transition as "LMS changed this", mass-
+        // clearing every Entered contract on the first sync after deploy.
+        // RAW_BASELINE_FIELDS skips the comparison (but not the write -- the
+        // upsert below still stores the value) until a prior sync has
+        // actually recorded one, same deploy-safety the exclusion of
+        // venue_name/location itself is already relying on elsewhere.
+        var RAW_BASELINE_FIELDS: Record<string, boolean> = { lms_raw_venue1: true, lms_raw_location: true }
+        var COMPARE_FIELDS = [
+          "contract_no", "contract_date", "lead_entry_date", "function_date", "session",
+          "total_plates", "complementary_plates", "extra_plates_charge",
+          "balance_received", "balance_amount", "agreed_cash_paise", "agreed_bank_paise",
+          "tax_amount_paise", "lms_advance_cash_paise", "lms_advance_bank_paise",
+          "total_amount_paise", "net_amount_paise", "menu_rate_paise", "venue_rental_paise",
+          "decor_amount_paise", "entertainment_amount_paise", "venue_menu_paise",
+          "addons_json", "lms_cancelled_at", "lms_raw_venue1", "lms_raw_location",
+          "lms_full_value",
+        ]
+        var clearIds: number[] = []
+        for (var ci1 = 0; ci1 < chunk.length; ci1++) {
+          var incomingRow = chunk[ci1]
+          var ex = existingByLms[incomingRow.lms_event_id]
+          if (!ex || !ex.tally_entered_by) continue
+          var changed = COMPARE_FIELDS.some(function (k: string) {
+            var a = incomingRow[k], b = ex[k]
+            if (RAW_BASELINE_FIELDS[k] && (b === undefined || b === null)) return false
+            if (DATE_COMPARE_FIELDS[k]) return (lmsDate(a) || null) !== (lmsDate(b) || null)
+            if (a && typeof a === "object") return JSON.stringify(a) !== JSON.stringify(b || null)
+            return (a === undefined ? null : a) !== (b === undefined ? null : b)
+          })
+          if (changed) clearIds.push(ex.id)
+        }
 
         var { data: upsertedRows, error, count } = await supabase
           .from("events")
@@ -722,6 +809,19 @@ serve(async (req) => {
             if (!existingSet.has(chunk[ci2].lms_event_id)) {
               result.newRows.push(Object.assign({}, chunk[ci2], { id: idByLms[chunk[ci2].lms_event_id] }))
             }
+          }
+
+          if (clearIds.length > 0) {
+            // A plain follow-up update, deliberately not folded into the
+            // upsert's own payload: a batch upsert's generated SET clause
+            // covers every key present on ANY row in the array, so adding
+            // tally_entered_by only to the rows that need it would null it
+            // out on every other row in the same chunk too.
+            var clr = await supabase.from("events")
+              .update({ tally_entered_by: null, tally_entered_at: null })
+              .in("id", clearIds)
+            if (clr.error) console.log(dep.name + ": clear tally_entered on change failed: " + clr.error.message)
+            else console.log(dep.name + ": " + clearIds.length + " contract(s) changed in LMS, Entered mark cleared")
           }
         }
       }
