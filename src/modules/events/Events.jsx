@@ -1,3 +1,4 @@
+import SmartSelect from '../../components/ui/SmartSelect'
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { supabase } from '../../lib/supabase'
 import { fetchPickableDepartments } from '../../lib/departments'
@@ -613,14 +614,14 @@ function Events({ profile }) {
               </button>
             )}
             <span className="relative">
-              <select value={perPage}
+              <SmartSelect value={perPage}
                 onChange={function (e) { setPerPage(Number(e.target.value)); setPage(1) }}
                 aria-label="Per page"
                 className={CTL + ' pl-3 pr-8 appearance-none font-semibold'}>
                 <option value={12}>12 / page</option>
                 <option value={24}>24 / page</option>
                 <option value={48}>48 / page</option>
-              </select>
+              </SmartSelect>
               <Icon name="chevronDown" size={14} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
             </span>
           </span>
@@ -630,36 +631,36 @@ function Events({ profile }) {
           <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 grid gap-2.5 sm:grid-cols-3">
             <div className="relative">
               <Icon name="mapPin" size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
-              <select value={venueFilter}
+              <SmartSelect value={venueFilter}
                 onChange={function (e) { setVenueFilter(e.target.value); setPage(1) }}
                 aria-label="Venue"
                 className={CTL + ' w-full pl-8 pr-8 appearance-none bg-white ' + (venueFilter ? '' : 'text-slate-500')}>
                 <option value="">All venues</option>
                 {venueNames.map(function (v) { return <option key={v} value={v}>{venueMap[v] ? (venueMap[v] + ' — ' + v) : v}</option> })}
-              </select>
+              </SmartSelect>
               <Icon name="chevronDown" size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
             </div>
             <div className="relative">
               <Icon name="tag" size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
-              <select value={deptFilter}
+              <SmartSelect value={deptFilter}
                 onChange={function (e) { setDeptFilter(e.target.value); setPage(1) }}
                 aria-label="Department"
                 className={CTL + ' w-full pl-8 pr-8 appearance-none bg-white ' + (deptFilter ? '' : 'text-slate-500')}>
                 <option value="">All depts</option>
                 {departments.map(function (d) { return <option key={d.id} value={d.name}>{d.name}</option> })}
-              </select>
+              </SmartSelect>
               <Icon name="chevronDown" size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
             </div>
             <div className="relative">
               <Icon name="alert" size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
-              <select value={tentativeFilter}
+              <SmartSelect value={tentativeFilter}
                 onChange={function (e) { setTentativeFilter(e.target.value); setPage(1) }}
                 aria-label="Tentative"
                 className={CTL + ' w-full pl-8 pr-8 appearance-none bg-white ' + (tentativeFilter ? '' : 'text-slate-500')}>
                 <option value="">Tentative: all</option>
                 <option value="yes">Tentative only</option>
                 <option value="no">Confirmed only</option>
-              </select>
+              </SmartSelect>
               <Icon name="chevronDown" size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
             </div>
             <SearchDropdown

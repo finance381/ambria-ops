@@ -1,3 +1,4 @@
+import SmartSelect from '../../components/ui/SmartSelect'
 import { useState, useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import { supabase, edgeFnErrorMessage } from '../../lib/supabase'
@@ -384,11 +385,11 @@ function CampaignBuilder({ campaignId, onClose, onSaved, hideBack }) {
 
             <StepCard n={2} title="Template" icon="fileText"
               hint="Only templates Meta has approved can be sent.">
-              <select value={templateId} onChange={function (ev) { setTemplateId(ev.target.value); setMapping({}) }}
+              <SmartSelect value={templateId} onChange={function (ev) { setTemplateId(ev.target.value); setMapping({}) }}
                 aria-label="Template" className={CTRL}>
                 <option value="">Select an approved template…</option>
                 {templates.map(function (t) { return <option key={t.id} value={String(t.id)}>{t.name} ({t.category})</option> })}
-              </select>
+              </SmartSelect>
               {templates.length === 0 && (
                 <Notice tone="warn">
                   No approved templates yet. Submit one from the Templates tab and wait for Meta to approve it.
@@ -405,10 +406,10 @@ function CampaignBuilder({ campaignId, onClose, onSaved, hideBack }) {
               hint="Leave a filter blank to ignore it. Opted-out contacts are always excluded.">
               {lists.length > 0 && (
                 <Labeled label="Saved list" hint="Pick one to target it directly — Custom filter below is ignored while a list is selected">
-                  <select value={listId} onChange={function (ev) { setListId(ev.target.value) }} className={CTRL}>
+                  <SmartSelect value={listId} onChange={function (ev) { setListId(ev.target.value) }} className={CTRL}>
                     <option value="">— Custom filter instead —</option>
                     {lists.map(function (l) { return <option key={l.id} value={String(l.id)}>{l.name} ({l.type})</option> })}
-                  </select>
+                  </SmartSelect>
                 </Labeled>
               )}
               {!listId && (
@@ -447,10 +448,10 @@ function CampaignBuilder({ campaignId, onClose, onSaved, hideBack }) {
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <Labeled label="Source" hint="Where the contact came from">
-                      <select value={source} onChange={function (ev) { setSource(ev.target.value) }}
+                      <SmartSelect value={source} onChange={function (ev) { setSource(ev.target.value) }}
                         aria-label="Source" className={CTRL + ' capitalize'}>
                         {SOURCE_OPTIONS.map(function (s) { return <option key={s} value={s}>{s || 'Any'}</option> })}
-                      </select>
+                      </SmartSelect>
                     </Labeled>
                     <Labeled label="Min days since last sent" hint="Skips anyone messaged more recently than this">
                       <input type="number" min="0" value={minLastSentDays}
@@ -475,12 +476,12 @@ function CampaignBuilder({ campaignId, onClose, onSaved, hideBack }) {
                         {'{{' + idx + '}}'}
                       </span>
                       <div className="min-w-0 flex-1">
-                        <select value={mapping[idx] || ''}
+                        <SmartSelect value={mapping[idx] || ''}
                           onChange={function (ev) { setMapping(Object.assign({}, mapping, { [idx]: ev.target.value })) }}
                           aria-label={'Field for variable ' + idx} className={CTRL}>
                           <option value="">Select a contact field…</option>
                           {MAPPABLE_FIELDS.map(function (f) { return <option key={f.value} value={f.value}>{f.label}</option> })}
-                        </select>
+                        </SmartSelect>
                         <p className="text-[11px] text-slate-400 mt-1 truncate">{varLabel}</p>
                       </div>
                     </div>

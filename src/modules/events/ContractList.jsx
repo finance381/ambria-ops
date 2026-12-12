@@ -1,3 +1,4 @@
+import SmartSelect from '../../components/ui/SmartSelect'
 import { useState, useEffect, useMemo } from 'react'
 import { supabase } from '../../lib/supabase'
 import { fetchPickableDepartments } from '../../lib/departments'
@@ -1144,14 +1145,14 @@ function ContractList({ profile, deepLinkContractId }) {
             )}
           </button>
           <span className="relative flex-1 sm:flex-none sm:ml-auto">
-            <select value={perPage}
+            <SmartSelect value={perPage}
               onChange={function (e) { setPerPage(Number(e.target.value)); setPage(1) }}
               aria-label="Per page"
               className={CTL + ' w-full pl-3 pr-8 appearance-none font-semibold'}>
               <option value={25}>25 / page</option>
               <option value={50}>50 / page</option>
               <option value={100}>100 / page</option>
-            </select>
+            </SmartSelect>
             <Icon name="chevronDown" size={14} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
           </span>
         </div>
@@ -1167,11 +1168,11 @@ function ContractList({ profile, deepLinkContractId }) {
                   <span className="text-[11px] font-extrabold uppercase tracking-[0.08em] text-slate-500">{f[3]}</span>
                   <span className="relative">
                     <Icon name={f[2]} size={14} className={'absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none ' + (on ? 'text-indigo-600' : 'text-slate-400')} />
-                    <select value={f[0]} onChange={function (e) { f[1](e.target.value); setPage(1) }} aria-label={f[3]}
+                    <SmartSelect value={f[0]} onChange={function (e) { f[1](e.target.value); setPage(1) }} aria-label={f[3]}
                       className={CTL + ' w-full pl-9 pr-8 appearance-none font-semibold transition-colors ' +
                         (on ? 'bg-indigo-50 border-indigo-300 text-indigo-800' : 'bg-white text-slate-700 hover:border-slate-300')}>
                       {f[4].map(function (o) { return <option key={o[0]} value={o[0]}>{o[1]}</option> })}
-                    </select>
+                    </SmartSelect>
                     <Icon name="chevronDown" size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
                   </span>
                 </label>

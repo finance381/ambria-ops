@@ -1,3 +1,4 @@
+import SmartSelect from '../../components/ui/SmartSelect'
 import { useState, useEffect } from 'react'
 import { supabase, getImageUrl } from '../../lib/supabase'
 import { titleCase, formatDate } from '../../lib/format'
@@ -296,29 +297,29 @@ function AdminReview({ profile }) {
       )}
 
       <div className="flex gap-2">
-        <select value={catFilter}
+        <SmartSelect value={catFilter}
           onChange={function (e) { setCatFilter(e.target.value); setSubCatFilter('') }}
           className="flex-1 px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
           style={{ fontSize: '16px' }}>
           <option value="">All Categories</option>
           {catOptions.map(function (c) { return <option key={c.id} value={String(c.id)}>{c.name}</option> })}
-        </select>
-        <select value={subCatFilter}
+        </SmartSelect>
+        <SmartSelect value={subCatFilter}
           onChange={function (e) { setSubCatFilter(e.target.value) }}
           className="flex-1 px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
           style={{ fontSize: '16px' }}>
           <option value="">All Sub-categories</option>
           {subCatOptions.map(function (sc) { return <option key={sc.id} value={String(sc.id)}>{sc.name}</option> })}
-        </select>
+        </SmartSelect>
       </div>
       {venueFilter && subVenueOptions.length > 0 && (
-        <select value={subVenueFilter}
+        <SmartSelect value={subVenueFilter}
           onChange={function (e) { setSubVenueFilter(e.target.value) }}
           className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
           style={{ fontSize: '16px' }}>
           <option value="">All Sub-venues</option>
           {subVenueOptions.map(function (sv) { return <option key={sv.id} value={String(sv.id)}>{sv.name}</option> })}
-        </select>
+        </SmartSelect>
       )}
       {(catFilter || subCatFilter || subVenueFilter || venueFilter || search) && (
         <button onClick={function () { setSearch(''); setSearchDebounced(''); setVenueFilter(''); setCatFilter(''); setSubCatFilter(''); setSubVenueFilter('') }}

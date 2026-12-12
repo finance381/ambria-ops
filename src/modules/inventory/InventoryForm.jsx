@@ -1,3 +1,4 @@
+import SmartSelect from '../../components/ui/SmartSelect'
 import { useState, useEffect, useRef, useMemo } from 'react'
 import { supabase, getImageUrl } from '../../lib/supabase'
 import { stopAllVoice } from '../../lib/voiceRegistry'
@@ -1032,10 +1033,10 @@ function InventoryForm({ item, prefill, profile, onClose, onSaved, variant }) {
           <div className={"flex h-11 rounded-xl border bg-white overflow-hidden focus-within:border-[#A9B1CB] focus-within:ring-4 focus-within:ring-[#3B4668]/10 " + (errors.qty ? "border-red-300" : "border-slate-300")}>
             <input type="number" min="0" max="999999" step="any" inputMode="numeric" value={qty} onChange={function (e) { setQty(e.target.value) }} placeholder="0" aria-label={t('Quantity')}
               style={{ fontSize: '16px' }} className="flex-1 min-w-0 px-3 bg-transparent text-slate-900 placeholder:text-slate-400 focus:outline-none" />
-            <select value={unit} onChange={function (e) { setUnit(e.target.value) }} aria-label={t('Unit')}
+            <SmartSelect value={unit} onChange={function (e) { setUnit(e.target.value) }} aria-label={t('Unit')}
               className="shrink-0 w-[84px] pl-2 pr-1 bg-slate-50 border-l border-slate-200 text-[13px] font-medium text-slate-700 focus:outline-none">
               {UNITS.map(function (u) { return <option key={u} value={u}>{u}</option> })}
-            </select>
+            </SmartSelect>
           </div>
           {errors.qty && <p className="text-xs text-red-500 mt-1">{errors.qty}</p>}
           {unit === 'Sets' && (
@@ -1246,11 +1247,11 @@ function InventoryForm({ item, prefill, profile, onClose, onSaved, variant }) {
                     {missing ? 'Rate missing' : formatPaise(Math.round(bq * b.rate_paise))}
                   </span>
                   {otherIdxs.length > 0 && (
-                    <select value="" onChange={function (e) { if (e.target.value !== '') mergeBatchInto(bi, Number(e.target.value)) }}
+                    <SmartSelect value="" onChange={function (e) { if (e.target.value !== '') mergeBatchInto(bi, Number(e.target.value)) }}
                       className="h-9 px-2 bg-white border border-slate-300 rounded-lg text-[12px] font-semibold text-slate-600 focus:outline-none focus:ring-4 focus:ring-[#3B4668]/10 focus:border-[#A9B1CB]">
                       <option value="">Merge into…</option>
                       {otherIdxs.map(function (oi) { return <option key={oi} value={oi}>Batch {oi + 1}</option> })}
-                    </select>
+                    </SmartSelect>
                   )}
                 </div>
               )
@@ -1591,9 +1592,9 @@ function InventoryForm({ item, prefill, profile, onClose, onSaved, variant }) {
                 </div>
                 <div>
                   <label className={F_LBL}>Unit</label>
-                  <select value={packSizeUnit} onChange={function (e) { setPackSizeUnit(e.target.value) }} className={F_INP}>
+                  <SmartSelect value={packSizeUnit} onChange={function (e) { setPackSizeUnit(e.target.value) }} className={F_INP}>
                     {UNITS.map(function (u) { return <option key={u} value={u}>{u}</option> })}
-                  </select>
+                  </SmartSelect>
                 </div>
               </div>
             </div>
@@ -1646,10 +1647,10 @@ function InventoryForm({ item, prefill, profile, onClose, onSaved, variant }) {
                   <div className="flex h-11 rounded-xl border border-slate-300 bg-white overflow-hidden focus-within:border-[#A9B1CB] focus-within:ring-4 focus-within:ring-[#3B4668]/10">
                     <input type="number" min="0" step="any" inputMode="decimal" value={dim.qty} onChange={function (e) { setDim({ qty: e.target.value }) }} placeholder="0" aria-label={dim.name + ' quantity'}
                       style={{ fontSize: '16px' }} className="flex-1 min-w-0 px-3 bg-transparent text-slate-900 placeholder:text-slate-400 focus:outline-none" />
-                    <select value={dim.unit || 'Pieces'} onChange={function (e) { setDim({ unit: e.target.value }) }} aria-label={dim.name + ' unit'}
+                    <SmartSelect value={dim.unit || 'Pieces'} onChange={function (e) { setDim({ unit: e.target.value }) }} aria-label={dim.name + ' unit'}
                       className="shrink-0 w-[96px] pl-2 pr-1 bg-slate-50 border-l border-slate-200 text-[13px] font-medium text-slate-700 focus:outline-none">
                       {UNITS.map(function (u) { return <option key={u} value={u}>{u}</option> })}
-                    </select>
+                    </SmartSelect>
                   </div>
                 </div>
               )
@@ -1791,10 +1792,10 @@ function InventoryForm({ item, prefill, profile, onClose, onSaved, variant }) {
                     <input type="number" min="0" step="any" inputMode="decimal" value={packSizeQty}
                       onChange={function (e) { setPackSizeQty(e.target.value) }} placeholder="500" aria-label="Pack quantity"
                       style={{ fontSize: '16px' }} className="flex-1 min-w-0 px-3 bg-transparent text-slate-900 placeholder:text-slate-400 focus:outline-none" />
-                    <select value={packSizeUnit} onChange={function (e) { setPackSizeUnit(e.target.value) }} aria-label="Pack unit"
+                    <SmartSelect value={packSizeUnit} onChange={function (e) { setPackSizeUnit(e.target.value) }} aria-label="Pack unit"
                       className="shrink-0 w-[74px] pl-2 pr-1 bg-slate-50 border-l border-slate-200 text-[13px] font-medium text-slate-700 focus:outline-none">
                       {UNITS.map(function (u) { return <option key={u} value={u}>{u}</option> })}
-                    </select>
+                    </SmartSelect>
                   </div>
                 </div>
               </div>
@@ -1864,10 +1865,10 @@ function InventoryForm({ item, prefill, profile, onClose, onSaved, variant }) {
                 <div className="flex h-10 rounded-xl border border-slate-300 bg-white overflow-hidden focus-within:border-[#A9B1CB] focus-within:ring-4 focus-within:ring-[#3B4668]/10">
                   <input type="number" min="0" step="any" inputMode="decimal" value={dim.qty} onChange={function (e) { setDim({ qty: e.target.value }) }} placeholder="0" aria-label={dim.name + ' quantity'} style={{ fontSize: '16px' }}
                     className="flex-1 min-w-0 px-3 bg-transparent text-slate-900 placeholder:text-slate-400 focus:outline-none" />
-                  <select value={dim.unit || 'Pieces'} onChange={function (e) { setDim({ unit: e.target.value }) }} aria-label={dim.name + ' unit'}
+                  <SmartSelect value={dim.unit || 'Pieces'} onChange={function (e) { setDim({ unit: e.target.value }) }} aria-label={dim.name + ' unit'}
                     className="shrink-0 w-[74px] pl-2 pr-1 bg-slate-50 border-l border-slate-200 text-[13px] font-medium text-slate-700 focus:outline-none">
                     {UNITS.map(function (u) { return <option key={u} value={u}>{u}</option> })}
-                  </select>
+                  </SmartSelect>
                 </div>
               </div>
             )

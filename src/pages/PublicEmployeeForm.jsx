@@ -1,3 +1,4 @@
+import SmartSelect from '../components/ui/SmartSelect'
 import { useState, useRef } from 'react'
 import { supabase } from '../lib/supabase'
 import { prepUpload } from '../lib/uploadHelper'
@@ -61,8 +62,8 @@ function TextArea(props) {
 }
 
 function SelectInput(props) {
-  return <select {...props} style={Object.assign({ fontSize: '16px' }, props.style || {})}
-    className={inputBase + ' ' + (props.className || '')}>{props.children}</select>
+  return <SmartSelect {...props} style={Object.assign({ fontSize: '16px' }, props.style || {})}
+    className={inputBase + ' ' + (props.className || '')}>{props.children}</SmartSelect>
 }
 
 function PhotoUpload(props) {

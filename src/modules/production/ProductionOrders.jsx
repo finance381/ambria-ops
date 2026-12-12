@@ -1,3 +1,4 @@
+import SmartSelect from '../../components/ui/SmartSelect'
 import { useState, useEffect, useRef } from 'react'
 import { supabase, getImageUrl } from '../../lib/supabase'
 import { fetchPickableDepartments } from '../../lib/departments'
@@ -453,7 +454,7 @@ function ProductionOrders({ profile }) {
                 {dateEvents.length > 0 && (
                   <div>
                     <label className="block text-xs font-semibold text-gray-500 mb-1">Event ({dateEvents.length} found)</label>
-                    <select value={fEvent} onChange={function (e) { setFEvent(e.target.value) }}
+                    <SmartSelect value={fEvent} onChange={function (e) { setFEvent(e.target.value) }}
                       className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
                       <option value="">Select event...</option>
                       {dateEvents.map(function (ev) {
@@ -462,7 +463,7 @@ function ProductionOrders({ profile }) {
                           {(ev.client_name || '') + ' — ' + venueBit + ' — ' + (ev.event_name || '') + (ev.created_user_name ? ' (by ' + ev.created_user_name + ')' : '')}
                         </option>
                       })}
-                    </select>
+                    </SmartSelect>
                   </div>
                 )}
               </div>
@@ -473,21 +474,21 @@ function ProductionOrders({ profile }) {
           <div className="grid grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-semibold text-gray-500 mb-1">Category</label>
-              <select value={fCat} onChange={function (e) { setFCat(e.target.value); setFSubCat(''); setFItem(null); setFItemSearch(''); setFSearchResults([]) }}
+              <SmartSelect value={fCat} onChange={function (e) { setFCat(e.target.value); setFSubCat(''); setFItem(null); setFItemSearch(''); setFSearchResults([]) }}
                 className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
                 <option value="">All categories</option>
                 {categories.map(function (c) { return <option key={c.id} value={c.id}>{c.name}</option> })}
-              </select>
+              </SmartSelect>
             </div>
             <div>
               <label className="block text-xs font-semibold text-gray-500 mb-1">Sub-category</label>
-              <select value={fSubCat} onChange={function (e) { setFSubCat(e.target.value); setFItem(null); setFItemSearch(''); setFSearchResults([]) }}
+              <SmartSelect value={fSubCat} onChange={function (e) { setFSubCat(e.target.value); setFItem(null); setFItemSearch(''); setFSearchResults([]) }}
                 className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
                 <option value="">All sub-categories</option>
                 {subCategories.filter(function (sc) { return !fCat || sc.category_id === Number(fCat) }).map(function (sc) {
                   return <option key={sc.id} value={sc.id}>{sc.name}</option>
                 })}
-              </select>
+              </SmartSelect>
             </div>
           </div>
 
@@ -597,11 +598,11 @@ function ProductionOrders({ profile }) {
           <div className="grid grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-semibold text-gray-500 mb-1">Department</label>
-              <select value={fDept} onChange={function (e) { setFDept(e.target.value); setFAssigned('') }}
+              <SmartSelect value={fDept} onChange={function (e) { setFDept(e.target.value); setFAssigned('') }}
                 className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
                 <option value="">—</option>
                 {departments.map(function (d) { return <option key={d.id} value={d.name}>{d.name}</option> })}
-              </select>
+              </SmartSelect>
             </div>
             <div>
               <label className="block text-xs font-semibold text-gray-500 mb-1">
@@ -609,11 +610,11 @@ function ProductionOrders({ profile }) {
                 {fDept && filteredProfiles.length === 0 && <span className="text-[10px] text-amber-600 ml-1">(no users in this dept)</span>}
                 {fDept && filteredProfiles.length > 0 && <span className="text-[10px] text-gray-400 ml-1">({filteredProfiles.length} in dept)</span>}
               </label>
-              <select value={fAssigned} onChange={function (e) { setFAssigned(e.target.value) }}
+              <SmartSelect value={fAssigned} onChange={function (e) { setFAssigned(e.target.value) }}
                 className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
                 <option value="">Unassigned</option>
                 {filteredProfiles.map(function (p) { return <option key={p.id} value={p.id}>{p.name}</option> })}
-              </select>
+              </SmartSelect>
             </div>
           </div>
 
@@ -798,19 +799,19 @@ function ProductionOrders({ profile }) {
             style={{ fontSize: '16px' }} />
         </div>
         <div className="relative w-[180px]">
-          <select value={statusFilter} onChange={function (e) { setStatusFilter(e.target.value) }} aria-label="Status"
+          <SmartSelect value={statusFilter} onChange={function (e) { setStatusFilter(e.target.value) }} aria-label="Status"
             className="w-full h-10 pl-3 pr-9 appearance-none bg-white border border-slate-200 rounded-xl text-sm font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/30">
             <option value="">All Status</option>
             {Object.keys(STATUS_LABELS).map(function (k) { return <option key={k} value={k}>{STATUS_LABELS[k]}</option> })}
-          </select>
+          </SmartSelect>
           <Icon name="chevronDown" size={15} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
         </div>
         <div className="relative w-[200px]">
-          <select value={deptFilter} onChange={function (e) { setDeptFilter(e.target.value) }} aria-label="Department"
+          <SmartSelect value={deptFilter} onChange={function (e) { setDeptFilter(e.target.value) }} aria-label="Department"
             className="w-full h-10 pl-3 pr-9 appearance-none bg-white border border-slate-200 rounded-xl text-sm font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/30">
             <option value="">All Depts</option>
             {departments.map(function (d) { return <option key={d.id} value={d.name}>{d.name}</option> })}
-          </select>
+          </SmartSelect>
           <Icon name="chevronDown" size={15} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
         </div>
         <button type="button" onClick={function () { openForm(null) }}

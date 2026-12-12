@@ -1,3 +1,4 @@
+import SmartSelect from '../../components/ui/SmartSelect'
 import { useState, useEffect } from 'react'
 import { supabase } from '../../lib/supabase'
 import Modal from '../../components/ui/Modal'
@@ -653,7 +654,7 @@ function Users({ profile }) {
           placeholder="Search by name, phone, role..."
           className="flex-1 min-w-[200px] px-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
         />
-        <select
+        <SmartSelect
           value={statusFilter}
           onChange={function (e) { setStatusFilter(e.target.value) }}
           className="px-3 py-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white"
@@ -662,7 +663,7 @@ function Users({ profile }) {
           <option value="active">Active</option>
           <option value="inactive">Inactive</option>
           <option value="pending">Awaiting Sign-in</option>
-        </select>
+        </SmartSelect>
         <div className="text-sm text-gray-400 self-center">
           {filtered.length} user{filtered.length !== 1 ? 's' : ''}
         </div>
@@ -983,13 +984,13 @@ function Users({ profile }) {
                 return { value: e.id, label: e.full_name + ' — ' + (e.designation || '—') + ' (' + e.employee_code + ')' }
               })
             return (
-              <select value={editEmployeeId}
+              <SmartSelect value={editEmployeeId}
                 onChange={function (e) { setEditEmployeeId(e.target.value) }}
                 style={{ fontSize: '16px' }}
                 className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
                 <option value="">— No linked employee —</option>
                 {options.map(function (o) { return <option key={o.value} value={o.value}>{o.label}</option> })}
-              </select>
+              </SmartSelect>
             )
           })()}
           <p className="text-[11px] text-gray-400 mt-1.5">
@@ -1548,12 +1549,12 @@ function Users({ profile }) {
           </div>
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Role</label>
-            <select value={addRole} onChange={function (e) { setAddRole(e.target.value) }}
+            <SmartSelect value={addRole} onChange={function (e) { setAddRole(e.target.value) }}
               className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
               {roles.map(function (r) {
                 return <option key={r} value={r}>{r.charAt(0).toUpperCase() + r.slice(1)}</option>
               })}
-            </select>
+            </SmartSelect>
           </div>
           {error && (
             <div className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-md px-3 py-2">{error}</div>

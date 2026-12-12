@@ -1,3 +1,4 @@
+import SmartSelect from './ui/SmartSelect'
 import { useState, useEffect } from 'react'
 import { supabase } from '../lib/supabase'
 import { formatPaise, formatDate } from '../lib/format'
@@ -340,18 +341,18 @@ function StockBreakdown({ item, profile, onClose, onChanged }) {
                                     <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_100px_auto] items-end">
                                       <div className="relative">
                                         <label className="block text-[12px] font-semibold text-slate-700 mb-1">Venue</label>
-                                        <select value={batchAlloc.venue_id} onChange={function (e) { set({ venue_id: e.target.value }) }} className={SEL}>
+                                        <SmartSelect value={batchAlloc.venue_id} onChange={function (e) { set({ venue_id: e.target.value }) }} className={SEL}>
                                           <option value="">Select venue…</option>
                                           {venues.map(function (v) { return <option key={v.id} value={String(v.id)}>{v.code + ' — ' + v.name}</option> })}
-                                        </select>
+                                        </SmartSelect>
                                         <Icon name="chevronDown" size={14} className="absolute right-2.5 bottom-3 text-slate-400 pointer-events-none" />
                                       </div>
                                       <div className="relative">
                                         <label className="block text-[12px] font-semibold text-slate-700 mb-1">Sub-venue</label>
-                                        <select value={batchAlloc.sub_venue_id} onChange={function (e) { set({ sub_venue_id: e.target.value }) }} disabled={svs.length === 0} className={SEL + " disabled:bg-slate-100 disabled:text-slate-400"}>
+                                        <SmartSelect value={batchAlloc.sub_venue_id} onChange={function (e) { set({ sub_venue_id: e.target.value }) }} disabled={svs.length === 0} className={SEL + " disabled:bg-slate-100 disabled:text-slate-400"}>
                                           <option value="">{svs.length === 0 ? '—' : 'Select sub-venue…'}</option>
                                           {svs.map(function (sv) { return <option key={sv.id} value={String(sv.id)}>{sv.name}</option> })}
-                                        </select>
+                                        </SmartSelect>
                                         <Icon name="chevronDown" size={14} className="absolute right-2.5 bottom-3 text-slate-400 pointer-events-none" />
                                       </div>
                                       <div>

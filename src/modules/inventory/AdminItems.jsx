@@ -1,3 +1,4 @@
+import SmartSelect from '../../components/ui/SmartSelect'
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { prepUpload } from '../../lib/uploadHelper'
@@ -1596,14 +1597,14 @@ function AdminItems({ profile, invSubDept, navNonce, onInvSubDeptChange }) {
             <span>Show</span>
               <span className="font-bold text-slate-900">{perPage} / page</span>
               <Icon name="chevronDown" size={14} className="text-slate-500" />
-              <select value={perPage} aria-label="Items per page"
+              <SmartSelect value={perPage} aria-label="Items per page"
                 onChange={function (e) { setPerPage(Number(e.target.value)); setPage(1) }}
                 className="absolute inset-0 w-full h-full opacity-0 cursor-pointer">
                 <option value={24}>24 / page</option>
                 <option value={48}>48 / page</option>
                 <option value={96}>96 / page</option>
                 <option value={240}>240 / page</option>
-              </select>
+              </SmartSelect>
             </label>
             <label className="relative inline-flex items-center gap-1.5 h-9 pl-3 pr-2.5 rounded-xl bg-white border border-slate-200 shadow-[0_2px_8px_-2px_rgba(30,35,60,0.18)] text-[13px] text-slate-500 cursor-pointer hover:border-indigo-300 hover:text-slate-700 transition-colors">
               <Icon name="filter" size={14} className="text-indigo-500" />
@@ -1612,7 +1613,7 @@ function AdminItems({ profile, invSubDept, navNonce, onInvSubDeptChange }) {
                 {({ '': 'Newest added', 'name:asc': 'Name A–Z', 'name:desc': 'Name Z–A', 'category:asc': 'Category', 'date:desc': 'Submitted, newest', 'date:asc': 'Submitted, oldest' })[sortKey ? sortKey + ':' + sortDir : ''] || 'Newest added'}
               </span>
               <Icon name="chevronDown" size={14} className="text-slate-500" />
-              <select value={sortKey ? sortKey + ':' + sortDir : ''} aria-label="Sort items"
+              <SmartSelect value={sortKey ? sortKey + ':' + sortDir : ''} aria-label="Sort items"
                 onChange={function (e) {
                   var v = e.target.value
                   if (!v) { setSortKey(null); setSortDir('asc') }
@@ -1626,7 +1627,7 @@ function AdminItems({ profile, invSubDept, navNonce, onInvSubDeptChange }) {
                 <option value="category:asc">Category</option>
                 <option value="date:desc">Submitted, newest</option>
                 <option value="date:asc">Submitted, oldest</option>
-              </select>
+              </SmartSelect>
             </label>
           </div>
       </div>

@@ -1,3 +1,4 @@
+import SmartSelect from '../../components/ui/SmartSelect'
 import { useState, useEffect } from 'react'
 import { supabase, getImageUrl } from '../../lib/supabase'
 import { titleCase, formatDate } from '../../lib/format'
@@ -186,13 +187,13 @@ function DeptReview({ profile }) {
           onChange={function (e) { setDateFilter(e.target.value) }}
           className="px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
           style={{ fontSize: '16px' }} />
-        <select value={catFilter}
+        <SmartSelect value={catFilter}
           onChange={function (e) { setCatFilter(e.target.value); setSubCatFilter('') }}
           className="px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
           <option value="">All Categories</option>
           {catOptions.map(function (c) { return <option key={c.id} value={String(c.id)}>{c.name}</option> })}
-        </select>
-        <select value={subCatFilter}
+        </SmartSelect>
+        <SmartSelect value={subCatFilter}
           onChange={function (e) { setSubCatFilter(e.target.value) }}
           className="px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
           <option value="">All Sub-categories</option>
@@ -200,20 +201,20 @@ function DeptReview({ profile }) {
             var it = items.find(function (i) { return i.sub_category_id === scid })
             return <option key={scid} value={String(scid)}>{it?.sub_categories?.name || '—'}</option>
           })}
-        </select>
-        <select value={venueFilter}
+        </SmartSelect>
+        <SmartSelect value={venueFilter}
           onChange={function (e) { setVenueFilter(e.target.value); setSubVenueFilter('') }}
           className="px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
           <option value="">All Venues</option>
           {venueOptions.map(function (v) { return <option key={v.id} value={String(v.id)}>{v.name}</option> })}
-        </select>
+        </SmartSelect>
         {subVenueOptions.length > 0 && (
-          <select value={subVenueFilter}
+          <SmartSelect value={subVenueFilter}
             onChange={function (e) { setSubVenueFilter(e.target.value) }}
             className="px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
             <option value="">All Sub-venues</option>
             {subVenueOptions.map(function (sv) { return <option key={sv.id} value={String(sv.id)}>{sv.name}</option> })}
-          </select>
+          </SmartSelect>
         )}
         {hasFilters && (
           <button onClick={function () { setDateFilter(''); setCatFilter(''); setSubCatFilter(''); setSearch(''); setVenueFilter(''); setSubVenueFilter('') }}

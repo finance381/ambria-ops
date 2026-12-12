@@ -1,3 +1,4 @@
+import SmartSelect from '../../components/ui/SmartSelect'
 import { useState, useEffect, useRef } from 'react'
 import { supabase } from '../../lib/supabase'
 import { formatDate } from '../../lib/format'
@@ -121,7 +122,7 @@ function ActivityLogs({ profile }) {
           placeholder="Search action, details, user..."
           className="flex-1 min-w-[200px] px-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
         />
-        <select
+        <SmartSelect
           value={userFilter}
           onChange={function (e) { setUserFilter(e.target.value); setPage(1) }}
           className="px-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
@@ -130,7 +131,7 @@ function ActivityLogs({ profile }) {
           {users.map(function (u) {
             return <option key={u.id} value={u.id}>{u.name} ({u.email})</option>
           })}
-        </select>
+        </SmartSelect>
         <div className="text-sm text-gray-400 self-center">
           {totalCount} log{totalCount !== 1 ? 's' : ''}
         </div>

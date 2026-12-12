@@ -1,3 +1,4 @@
+import SmartSelect from '../../components/ui/SmartSelect'
 import { useState, useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import { supabase } from '../../lib/supabase'
@@ -273,7 +274,7 @@ function PaySalaryModal(props) {
               </div>
               <div>
                 <label className="block text-xs font-medium text-gray-600 mb-1">Reason *</label>
-                <select value={adjReasonPreset}
+                <SmartSelect value={adjReasonPreset}
                   onChange={function (ev) { setAdjReasonPreset(ev.target.value) }}
                   className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm bg-white focus:ring-2 focus:ring-indigo-300"
                   style={{ fontSize: '16px' }}>
@@ -281,7 +282,7 @@ function PaySalaryModal(props) {
                   {REASON_PRESETS.map(function (r) {
                     return <option key={r} value={r}>{r}</option>
                   })}
-                </select>
+                </SmartSelect>
               </div>
               {adjReasonPreset === 'Other' && (
                 <div>

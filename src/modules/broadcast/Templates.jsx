@@ -1,3 +1,4 @@
+import SmartSelect from '../../components/ui/SmartSelect'
 import { useState, useEffect } from 'react'
 import { supabase, edgeFnErrorMessage } from '../../lib/supabase'
 import { hasPerm } from '../../lib/permissions'
@@ -445,12 +446,12 @@ function Templates({ profile }) {
           })}
         </div>
 
-        <select value={categoryFilter} onChange={function (ev) { setCategoryFilter(ev.target.value) }}
+        <SmartSelect value={categoryFilter} onChange={function (ev) { setCategoryFilter(ev.target.value) }}
           aria-label="Filter by category"
           className="w-full h-9 px-3 bg-white border border-slate-300 rounded-xl text-[16px] sm:text-[12.5px] text-slate-900 capitalize focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 transition-shadow">
           <option value="">All categories</option>
           {CATEGORY_OPTIONS.map(function (c) { return <option key={c} value={c}>{c}</option> })}
-        </select>
+        </SmartSelect>
 
         <div className="border border-slate-200 rounded-xl flex-1 min-h-[140px] max-h-[45vh] overflow-y-auto ambria-thin-scroll lg:max-h-none lg:overflow-hidden">
           {loading ? (
@@ -507,17 +508,17 @@ function Templates({ profile }) {
               className={CTRL} />
           </Field>
           <Field icon="tag" label="Category" hint="Choose a relevant category">
-            <select disabled={!canEdit || isLocked} value={form.category}
+            <SmartSelect disabled={!canEdit || isLocked} value={form.category}
               onChange={function (ev) { setForm(Object.assign({}, form, { category: ev.target.value })) }}
               className={CTRL + ' capitalize'}>
               {CATEGORY_OPTIONS.map(function (c) { return <option key={c} value={c}>{c}</option> })}
-            </select>
+            </SmartSelect>
           </Field>
         </div>
 
         <div className={form.header_type ? "grid grid-cols-1 sm:grid-cols-2 gap-3" : ""}>
           <Field icon="gallery" label="Header Type" hint="Select header type for your template">
-            <select disabled={!canEdit || isLocked} value={form.header_type}
+            <SmartSelect disabled={!canEdit || isLocked} value={form.header_type}
               onChange={function (ev) { setMediaUploadError(''); setForm(Object.assign({}, form, { header_type: ev.target.value, header_content: '' })) }}
               className={CTRL}>
               <option value="">None</option>
@@ -525,7 +526,7 @@ function Templates({ profile }) {
               <option value="image">Image</option>
               <option value="video">Video</option>
               <option value="document">Document</option>
-            </select>
+            </SmartSelect>
           </Field>
           {form.header_type === 'text' && (
             <Field icon="edit" label="Header Content" hint="Shown in bold above the body">

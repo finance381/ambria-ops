@@ -1,3 +1,4 @@
+import SmartSelect from '../../components/ui/SmartSelect'
 import { useState, useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import { supabase } from '../../lib/supabase'
@@ -314,13 +315,13 @@ function PayVendorModal({ vendor, profile, onClose, onSuccess }) {
         <div>
           <label className={LABEL}>Payment type <span className="text-rose-500">*</span></label>
           <div className="relative">
-            <select value={payType} onChange={function (ev) { setPayType(ev.target.value) }}
+            <SmartSelect value={payType} onChange={function (ev) { setPayType(ev.target.value) }}
               className={FIELD + ' appearance-none pr-10'}
               style={{ fontSize: '16px' }}>
               <option value="">Select…</option>
               <option value="fnf">FNF (Full &amp; Final)</option>
               <option value="advance">Advance</option>
-            </select>
+            </SmartSelect>
             <span className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none">
               <Icon name="chevronDown" size={15} />
             </span>

@@ -4,6 +4,17 @@ import { logActivity } from '../../lib/logger'
 import { useRealtime } from '../../lib/useRealtime'
 import { dupExists } from '../../lib/format'
 import { appConfirm } from '../../components/ui/AppDialog'
+import Modal from '../../components/ui/Modal'
+import Icon from '../../components/ui/Icon'
+
+// Same look as Masters > Categories / Income Types.
+var INPUT = 'h-10 px-3 rounded-lg border border-slate-300/80 bg-white text-[14px] text-slate-900 placeholder:text-slate-400 shadow-xs focus:outline-none focus:ring-4 focus:ring-indigo-500/15 focus:border-indigo-500 transition'
+var BTN_PRIMARY = 'inline-flex items-center justify-center gap-1.5 h-10 px-4 rounded-lg bg-indigo-600 text-white text-[14px] font-semibold shadow-sm hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors shrink-0'
+var BTN_GHOST = 'inline-flex items-center justify-center gap-1.5 h-10 px-3 rounded-lg border border-slate-300/80 bg-white text-[13px] font-semibold text-slate-700 shadow-xs hover:bg-slate-50 transition-colors'
+var CARD = 'bg-white border border-slate-200 rounded-2xl shadow-[0_1px_2px_rgba(15,23,42,0.04),0_1px_3px_rgba(15,23,42,0.06)]'
+var LABEL = 'block mb-1.5 text-[12px] font-bold text-slate-700'
+var TH = 'px-5 py-2.5 text-[11px] font-bold text-slate-700 uppercase tracking-[0.08em] whitespace-nowrap'
+var TD = 'px-5 py-1.5 align-middle'
 
 function JobDepartments() {
   var [rows, setRows] = useState([])
@@ -11,6 +22,8 @@ function JobDepartments() {
   var [saving, setSaving] = useState(false)
   var [error, setError] = useState('')
   var [search, setSearch] = useState('')
+  var [status, setStatus] = useState('all') // 'all' | 'on' | 'off'
+  var [addOpen, setAddOpen] = useState(false)
 
   var [newName, setNewName] = useState('')
   var [newSort, setNewSort] = useState('')
@@ -42,7 +55,7 @@ function JobDepartments() {
     var { error: err } = await supabase.from('job_departments').insert(payload)
     if (err) { setError(err.message) } else {
       try { await logActivity('JOBDEPT_CREATE', newName.trim()) } catch (_) {}
-      setNewName(''); setNewSort(''); loadAll()
+      setNewName(''); setNewSort(''); setAddOpen(false); loadAll()
     }
     setSaving(false)
   }
@@ -94,121 +107,186 @@ function JobDepartments() {
   }
 
   if (loading) {
-    return <p className="text-sm text-gray-400 text-center py-8">Loading...</p>
+    return <p className="text-sm text-slate-400 text-center py-8">Loading...</p>
   }
 
-  var filtered = rows.filter(function (r) {
-    return !search || r.name.toLowerCase().indexOf(search.toLowerCase()) !== -1
-  })
+  var q = search.trim().toLowerCase()
+  var searched = rows.filter(function (r) { return !q || r.name.toLowerCase().indexOf(q) !== -1 })
+  var onCount = searched.filter(function (r) { return r.is_active }).length
+  var offCount = searched.length - onCount
+  var filtered = searched.filter(function (r) { return status === 'all' || (status === 'on' ? r.is_active : !r.is_active) })
+  var activeTotal = rows.filter(function (r) { return r.is_active }).length
+  // The order column only earns its space once someone has actually set one.
+  var showOrder = rows.some(function (r) { return Number(r.sort_order) })
+  var editingRow = editing ? rows.find(function (r) { return r.id === editing }) : null
+  var segs = [
+    { key: 'all', label: 'All', n: searched.length },
+    { key: 'on', label: 'Active', n: onCount },
+    { key: 'off', label: 'Inactive', n: offCount },
+  ]
+
+  function closeAdd() { setAddOpen(false); setNewName(''); setNewSort(''); setError('') }
+  function closeEdit() { setEditing(null); setError('') }
+
+  function errorBox() {
+    return error ? <p className="px-3 py-2 rounded-lg bg-rose-50 border border-rose-200 text-[13px] text-rose-700">{error}</p> : null
+  }
+
+  function formFields(name, setName, sort, setSort, autoFocus) {
+    return (
+      <div className="flex gap-3">
+        <div className="flex-1 min-w-0">
+          <label className={LABEL}>Department name <span className="text-rose-500">*</span></label>
+          <input type="text" value={name} onChange={function (e) { setName(e.target.value) }} autoFocus={autoFocus}
+            placeholder="e.g. Venue Sales" className={INPUT + ' w-full'} />
+        </div>
+        <div className="w-28 shrink-0">
+          <label className={LABEL}>Order</label>
+          <input type="number" value={sort} onChange={function (e) { setSort(e.target.value) }}
+            placeholder="0" className={INPUT + ' w-full tabular-nums'} />
+        </div>
+      </div>
+    )
+  }
 
   return (
-    <div className="space-y-4">
-      {/* Search */}
-      <input type="text" value={search}
-        onChange={function (e) { setSearch(e.target.value) }}
-        placeholder="Search job departments..."
-        style={{ fontSize: '16px' }}
-        className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+    <div className={CARD + ' overflow-hidden'}>
+      <Modal open={addOpen} onClose={closeAdd} title="Add job department"
+        subtitle="Lower order shows higher up in pickers. Leave it at 0 to sort by name.">
+        <form onSubmit={addRow} className="space-y-4">
+          {errorBox()}
+          {formFields(newName, setNewName, newSort, setNewSort, true)}
+          <div className="flex justify-end gap-2 pt-4 border-t border-slate-100">
+            <button type="button" onClick={closeAdd} className={BTN_GHOST}>Cancel</button>
+            <button type="submit" disabled={saving || !newName.trim()} className={BTN_PRIMARY}>
+              <Icon name="plus" size={15} />{saving ? 'Adding...' : 'Add department'}
+            </button>
+          </div>
+        </form>
+      </Modal>
 
-      {/* Add form */}
-      <form onSubmit={addRow} className="flex gap-2 flex-wrap">
-        <input type="text" value={newName}
-          onChange={function (e) { setNewName(e.target.value) }}
-          placeholder="New job department name (e.g. Venue Sales)"
-          style={{ fontSize: '16px' }}
-          className="flex-1 min-w-[200px] px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-        <input type="number" value={newSort}
-          onChange={function (e) { setNewSort(e.target.value) }}
-          placeholder="Sort"
-          style={{ fontSize: '16px' }}
-          className="w-24 px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-        <button type="submit" disabled={saving || !newName.trim()}
-          className="px-4 py-2 text-sm text-white bg-indigo-600 rounded-md hover:bg-indigo-700 disabled:opacity-50 transition-colors font-medium">
-          + Add
-        </button>
-      </form>
+      <Modal open={!!editingRow} onClose={closeEdit} title="Edit job department">
+        {editingRow && (
+          <form onSubmit={function (e) { e.preventDefault(); saveEdit(editingRow) }} className="space-y-4">
+            {errorBox()}
+            {formFields(editName, setEditName, editSort, setEditSort, true)}
+            <div className="flex justify-end gap-2 pt-4 border-t border-slate-100">
+              <button type="button" onClick={closeEdit} className={BTN_GHOST}>Cancel</button>
+              <button type="submit" disabled={saving || !editName.trim()} className={BTN_PRIMARY}>
+                {saving ? 'Saving...' : 'Save changes'}
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
 
-      {error && (
-        <div className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-md px-3 py-2">{error}</div>
-      )}
-
-      {/* Table */}
-      <div className="bg-white border border-gray-200 rounded-lg overflow-hidden">
-        <table className="w-full text-sm">
-          <thead className="bg-gray-50 border-b border-gray-200">
-            <tr>
-              <th className="px-3 py-2 text-left text-[11px] font-bold text-gray-500 uppercase tracking-wider w-20">Sort</th>
-              <th className="px-3 py-2 text-left text-[11px] font-bold text-gray-500 uppercase tracking-wider">Name</th>
-              <th className="px-3 py-2 text-left text-[11px] font-bold text-gray-500 uppercase tracking-wider w-28">Status</th>
-              <th className="px-3 py-2 text-right text-[11px] font-bold text-gray-500 uppercase tracking-wider w-40">Actions</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-gray-100">
-            {filtered.length === 0 && (
-              <tr><td colSpan="4" className="px-3 py-6 text-center text-gray-400 text-sm">
-                {search ? 'No matches.' : 'No job departments yet. Add the first one above.'}
-              </td></tr>
-            )}
-            {filtered.map(function (row) {
-              var isEditing = editing === row.id
+      <div className="px-5 pt-5 pb-4 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h2 className="font-display text-[21px] leading-tight font-extrabold tracking-[-0.01em] text-slate-900">Job Departments</h2>
+              <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 text-[12px] font-bold tabular-nums">{rows.length}</span>
+            </div>
+            <p className="mt-1 text-[13px] font-medium text-slate-500">
+              Tagged on employees and used in pickers · <span className="text-slate-700 font-semibold">{activeTotal} active</span>
+            </p>
+          </div>
+          <button onClick={function () { setError(''); setAddOpen(true) }} className={BTN_PRIMARY}>
+            <Icon name="plus" size={15} />Add department
+          </button>
+        </div>
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+          <div className="relative flex-1 min-w-0">
+            <Icon name="search" size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+            <input type="text" value={search} onChange={function (e) { setSearch(e.target.value) }}
+              placeholder="Search job departments..." className={INPUT + ' w-full pl-9'} />
+          </div>
+          <div className="inline-flex p-1 rounded-lg bg-slate-100 self-start sm:self-auto">
+            {segs.map(function (s) {
+              var on = status === s.key
               return (
-                <tr key={row.id} className="hover:bg-gray-50">
-                  <td className="px-3 py-2 text-gray-600 font-mono text-xs">
-                    {isEditing ? (
-                      <input type="number" value={editSort}
-                        onChange={function (e) { setEditSort(e.target.value) }}
-                        style={{ fontSize: '16px' }}
-                        className="w-16 px-2 py-1 border border-gray-300 rounded text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-                    ) : (row.sort_order || 0)}
-                  </td>
-                  <td className="px-3 py-2 text-gray-800">
-                    {isEditing ? (
-                      <input type="text" value={editName}
-                        onChange={function (e) { setEditName(e.target.value) }}
-                        onKeyDown={function (e) { if (e.key === 'Enter') saveEdit(row) }}
-                        style={{ fontSize: '16px' }}
-                        className="w-full px-2 py-1 border border-gray-300 rounded text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-                    ) : (
-                      <span className="font-medium">{row.name}</span>
-                    )}
-                  </td>
-                  <td className="px-3 py-2">
-                    <button onClick={function () { toggleActive(row) }}
-                      disabled={saving || isEditing}
-                      className={"px-2.5 py-1 text-[11px] font-semibold rounded-full transition-colors " +
-                        (row.is_active
-                          ? "bg-green-100 text-green-700 hover:bg-green-200"
-                          : "bg-gray-200 text-gray-500 hover:bg-gray-300")}>
-                      {row.is_active ? '● Active' : '○ Inactive'}
-                    </button>
-                  </td>
-                  <td className="px-3 py-2 text-right whitespace-nowrap">
-                    {isEditing ? (
-                      <>
-                        <button onClick={function () { saveEdit(row) }} disabled={saving}
-                          className="text-xs px-2 py-1 rounded bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50 mr-1">Save</button>
-                        <button onClick={function () { setEditing(null); setError('') }}
-                          className="text-xs px-2 py-1 rounded bg-gray-100 text-gray-600 hover:bg-gray-200">Cancel</button>
-                      </>
-                    ) : (
-                      <>
-                        <button onClick={function () { openEdit(row) }}
-                          className="text-xs px-2 py-1 rounded text-indigo-600 hover:bg-indigo-50 mr-1">Edit</button>
-                        <button onClick={function () { deleteRow(row) }}
-                          className="text-xs px-2 py-1 rounded text-red-600 hover:bg-red-50">Delete</button>
-                      </>
-                    )}
-                  </td>
-                </tr>
+                <button key={s.key} type="button" onClick={function () { setStatus(s.key) }}
+                  className={'inline-flex items-center gap-1.5 h-8 px-3 rounded-md text-[13px] font-bold transition-colors ' +
+                    (on ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700')}>
+                  {s.label}
+                  <span className={'text-[11px] tabular-nums ' + (on ? 'text-indigo-600' : 'text-slate-400')}>{s.n}</span>
+                </button>
               )
             })}
-          </tbody>
-        </table>
+          </div>
+        </div>
+        {!addOpen && !editingRow && errorBox()}
       </div>
 
-      <div className="text-[11px] text-gray-400 pt-1">
-        {filtered.length} department{filtered.length === 1 ? '' : 's'}. Sort order controls display order in pickers (lower = higher up).
-      </div>
+      {rows.length === 0 ? (
+        <div className="px-6 pb-14 pt-6 text-center">
+          <span className="mx-auto mb-3 w-11 h-11 rounded-xl bg-slate-100 text-slate-400 flex items-center justify-center"><Icon name="users" size={20} /></span>
+          <p className="font-display text-[15px] font-bold text-slate-800">No job departments yet</p>
+          <p className="mt-1 text-[13px] text-slate-500">Add the first one using the button above.</p>
+        </div>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[480px] text-left">
+            <thead>
+              <tr className="bg-slate-50 border-y border-slate-200">
+                {showOrder && <th className={TH + ' w-20'}>Order</th>}
+                <th className={TH}>Department</th>
+                <th className={TH + ' w-36'}>Status</th>
+                <th className={TH + ' w-24'}></th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {filtered.map(function (row) {
+                return (
+                  <tr key={row.id} className={'transition-colors ' + (row.is_active ? 'hover:bg-slate-50/70' : 'bg-slate-50/40 hover:bg-slate-50')}>
+                    {showOrder && (
+                      <td className={TD}>
+                        <span className="inline-flex items-center justify-center min-w-8 h-6 px-1.5 rounded-md bg-slate-100 font-mono text-[12px] font-semibold text-slate-600 tabular-nums">{row.sort_order || 0}</span>
+                      </td>
+                    )}
+                    <td className={TD}>
+                      <div className="flex items-center min-h-10 gap-3 min-w-0">
+                        <span className={'w-8 h-8 shrink-0 rounded-lg flex items-center justify-center ' + (row.is_active ? 'bg-indigo-50 text-indigo-600' : 'bg-slate-100 text-slate-400')}>
+                          <Icon name="users" size={15} />
+                        </span>
+                        <span className={'text-[14px] font-bold truncate ' + (row.is_active ? 'text-slate-900' : 'text-slate-400')}>{row.name}</span>
+                      </div>
+                    </td>
+                    <td className={TD}>
+                      <button type="button" role="switch" aria-checked={!!row.is_active} disabled={saving}
+                        onClick={function () { toggleActive(row) }}
+                        title={row.is_active ? 'Click to make inactive' : 'Click to make active'}
+                        className="flex items-center gap-2 h-8 disabled:opacity-60">
+                        <span className={'relative inline-flex w-9 h-5 shrink-0 rounded-full transition-colors ' + (row.is_active ? 'bg-emerald-500' : 'bg-slate-300')}>
+                          <span className={'absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow-sm transition-transform ' + (row.is_active ? 'translate-x-4' : '')} />
+                        </span>
+                        <span className={'text-[12.5px] leading-none font-semibold ' + (row.is_active ? 'text-emerald-700' : 'text-slate-400')}>{row.is_active ? 'Active' : 'Inactive'}</span>
+                      </button>
+                    </td>
+                    <td className={TD + ' text-right whitespace-nowrap'}>
+                      <div className="flex items-center min-h-10 gap-0.5 justify-end">
+                        <button type="button" onClick={function () { openEdit(row) }} title="Edit" aria-label="Edit"
+                          className="inline-flex items-center justify-center w-8 h-8 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-700 transition-colors">
+                          <Icon name="edit" size={15} />
+                        </button>
+                        <button type="button" onClick={function () { deleteRow(row) }} title="Delete" aria-label="Delete"
+                          className="inline-flex items-center justify-center w-8 h-8 rounded-lg text-slate-500 hover:bg-rose-50 hover:text-rose-600 transition-colors">
+                          <Icon name="trash" size={15} />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+          {filtered.length === 0 && (
+            <p className="px-5 py-8 text-center text-[13px] font-medium text-slate-500">
+              No job departments match{q ? ' "' + search.trim() + '"' : ''}{status !== 'all' ? ' (' + (status === 'on' ? 'active' : 'inactive') + ')' : ''}.
+            </p>
+          )}
+        </div>
+      )}
     </div>
   )
 }

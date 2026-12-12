@@ -1,3 +1,4 @@
+import SmartSelect from '../../components/ui/SmartSelect'
 import { useState, useEffect } from 'react'
 import { pushBack } from '../../lib/backNav'
 import { supabase } from '../../lib/supabase'
@@ -193,45 +194,45 @@ function Reviews({ profile, inAdmin }) {
           <input type="text" value={queueApi.search} onChange={function (ev) { queueApi.setSearch(ev.target.value) }}
             placeholder="Search item, submitter..."
             className="min-w-[180px] px-2 py-1.5 text-xs border border-gray-200 rounded-md bg-white" style={{ fontSize: '16px' }} />
-          <select value={queueApi.departmentFilter} onChange={function (ev) { queueApi.setDepartmentFilter(ev.target.value) }}
+          <SmartSelect value={queueApi.departmentFilter} onChange={function (ev) { queueApi.setDepartmentFilter(ev.target.value) }}
             className="px-2 py-1.5 text-xs border border-gray-200 rounded-md bg-white" style={{ fontSize: '16px' }}>
             <option value="">All departments</option>
             {departments.map(function (d) { return <option key={d.id} value={d.name}>{d.name}</option> })}
-          </select>
-          <select value={queueApi.categoryFilter} onChange={function (ev) { queueApi.setCategoryFilter(ev.target.value); queueApi.setSubCategoryFilter('') }}
+          </SmartSelect>
+          <SmartSelect value={queueApi.categoryFilter} onChange={function (ev) { queueApi.setCategoryFilter(ev.target.value); queueApi.setSubCategoryFilter('') }}
             className="px-2 py-1.5 text-xs border border-gray-200 rounded-md bg-white" style={{ fontSize: '16px' }}>
             <option value="">All categories</option>
             {categories.map(function (c) { return <option key={c.id} value={String(c.id)}>{c.name}</option> })}
-          </select>
-          <select value={queueApi.subCategoryFilter} onChange={function (ev) { queueApi.setSubCategoryFilter(ev.target.value) }}
+          </SmartSelect>
+          <SmartSelect value={queueApi.subCategoryFilter} onChange={function (ev) { queueApi.setSubCategoryFilter(ev.target.value) }}
             className="px-2 py-1.5 text-xs border border-gray-200 rounded-md bg-white" style={{ fontSize: '16px' }}>
             <option value="">All sub-categories</option>
             {subCategoryOptions.map(function (sc) { return <option key={sc.id} value={String(sc.id)}>{sc.name}</option> })}
-          </select>
-          <select value={queueApi.venueFilter} onChange={function (ev) { queueApi.setVenueFilter(ev.target.value) }}
+          </SmartSelect>
+          <SmartSelect value={queueApi.venueFilter} onChange={function (ev) { queueApi.setVenueFilter(ev.target.value) }}
             className="px-2 py-1.5 text-xs border border-gray-200 rounded-md bg-white" style={{ fontSize: '16px' }}>
             <option value="">All venues</option>
             {(refData.venues || []).map(function (v) { return <option key={v.id} value={v.id}>{v.code ? v.code + ' — ' + v.name : v.name}</option> })}
-          </select>
-          <select value={queueApi.subVenueFilter} onChange={function (ev) { queueApi.setSubVenueFilter(ev.target.value) }}
+          </SmartSelect>
+          <SmartSelect value={queueApi.subVenueFilter} onChange={function (ev) { queueApi.setSubVenueFilter(ev.target.value) }}
             disabled={subVenueOptions.length === 0}
             className="px-2 py-1.5 text-xs border border-gray-200 rounded-md bg-white disabled:opacity-50" style={{ fontSize: '16px' }}>
             <option value="">All sub-venues</option>
             {subVenueOptions.map(function (sv) { return <option key={sv.id} value={String(sv.id)}>{sv.name}</option> })}
-          </select>
-          <select value={ageFilter} onChange={function (ev) { setAgeFilter(ev.target.value) }}
+          </SmartSelect>
+          <SmartSelect value={ageFilter} onChange={function (ev) { setAgeFilter(ev.target.value) }}
             className="px-2 py-1.5 text-xs border border-gray-200 rounded-md bg-white" style={{ fontSize: '16px' }}>
             <option value="">Any age</option>
             <option value="aging">Aging+</option>
             <option value="urgent">Urgent only</option>
-          </select>
+          </SmartSelect>
           {showStatusFilter && (
-            <select value={queueApi.statusFilter} onChange={function (ev) { queueApi.setStatusFilter(ev.target.value) }}
+            <SmartSelect value={queueApi.statusFilter} onChange={function (ev) { queueApi.setStatusFilter(ev.target.value) }}
               className="px-2 py-1.5 text-xs border border-gray-200 rounded-md bg-white" style={{ fontSize: '16px' }}>
               <option value="pending">Pending</option>
               <option value="rejected">Rejected</option>
               <option value="approved">Approved</option>
-            </select>
+            </SmartSelect>
           )}
           <label className="flex items-center gap-1.5 text-xs text-gray-600">
             <input type="checkbox" checked={queueApi.myTagsOnly} onChange={function (ev) { queueApi.setMyTagsOnly(ev.target.checked) }} />
@@ -317,18 +318,18 @@ function Reviews({ profile, inAdmin }) {
             <>
               <div>
                 <label className={invFL}>Category</label>
-                <select value={queueApi.categoryFilter} onChange={function (ev) { queueApi.setCategoryFilter(ev.target.value); queueApi.setSubCategoryFilter('') }} className={invSelectCls}>
+                <SmartSelect value={queueApi.categoryFilter} onChange={function (ev) { queueApi.setCategoryFilter(ev.target.value); queueApi.setSubCategoryFilter('') }} className={invSelectCls}>
                   <option value="">All Categories</option>
                   {categories.map(function (c) { return <option key={c.id} value={String(c.id)}>{c.name}</option> })}
-                </select>
+                </SmartSelect>
               </div>
               <div>
                 <label className={invFL}>Sub-category</label>
                 {queueApi.categoryFilter
-                  ? <select value={queueApi.subCategoryFilter} onChange={function (ev) { queueApi.setSubCategoryFilter(ev.target.value) }} className={invSelectCls}>
+                  ? <SmartSelect value={queueApi.subCategoryFilter} onChange={function (ev) { queueApi.setSubCategoryFilter(ev.target.value) }} className={invSelectCls}>
                       <option value="">All Sub-categories</option>
                       {subCategoryOptions.map(function (sc) { return <option key={sc.id} value={String(sc.id)}>{sc.name}</option> })}
-                    </select>
+                    </SmartSelect>
                   : invDisabledBox('Pick a category first')}
               </div>
             </>
@@ -337,18 +338,18 @@ function Reviews({ profile, inAdmin }) {
             <>
               <div>
                 <label className={invFL}>Venue</label>
-                <select value={queueApi.venueFilter} onChange={function (ev) { queueApi.setVenueFilter(ev.target.value) }} className={invSelectCls}>
+                <SmartSelect value={queueApi.venueFilter} onChange={function (ev) { queueApi.setVenueFilter(ev.target.value) }} className={invSelectCls}>
                   <option value="">All Venues</option>
                   {(refData.venues || []).map(function (v) { return <option key={v.id} value={v.id}>{v.code ? v.code + ' — ' + v.name : v.name}</option> })}
-                </select>
+                </SmartSelect>
               </div>
               <div>
                 <label className={invFL}>Sub-venue</label>
                 {queueApi.venueFilter
-                  ? <select value={queueApi.subVenueFilter} onChange={function (ev) { queueApi.setSubVenueFilter(ev.target.value) }} className={invSelectCls}>
+                  ? <SmartSelect value={queueApi.subVenueFilter} onChange={function (ev) { queueApi.setSubVenueFilter(ev.target.value) }} className={invSelectCls}>
                       <option value="">All Sub-venues</option>
                       {subVenueOptions.map(function (sv) { return <option key={sv.id} value={String(sv.id)}>{sv.name}</option> })}
-                    </select>
+                    </SmartSelect>
                   : invDisabledBox('Pick a venue first')}
               </div>
             </>
@@ -357,27 +358,27 @@ function Reviews({ profile, inAdmin }) {
             <>
               <div>
                 <label className={invFL}>Sub-department</label>
-                <select value={subDeptFilter} onChange={function (ev) { setSubDeptFilter(ev.target.value) }} className={invSelectCls}>
+                <SmartSelect value={subDeptFilter} onChange={function (ev) { setSubDeptFilter(ev.target.value) }} className={invSelectCls}>
                   <option value="">All Sub-departments</option>
                   {subDepartments.map(function (sd) { return <option key={sd.id} value={String(sd.id)}>{sd.name}</option> })}
-                </select>
+                </SmartSelect>
               </div>
               <div>
                 <label className={invFL}>Age</label>
-                <select value={ageFilter} onChange={function (ev) { setAgeFilter(ev.target.value) }} className={invSelectCls}>
+                <SmartSelect value={ageFilter} onChange={function (ev) { setAgeFilter(ev.target.value) }} className={invSelectCls}>
                   <option value="">Any age</option>
                   <option value="aging">Aging+</option>
                   <option value="urgent">Urgent only</option>
-                </select>
+                </SmartSelect>
               </div>
               {showStatusFilter && (
                 <div>
                   <label className={invFL}>Status</label>
-                  <select value={queueApi.statusFilter} onChange={function (ev) { queueApi.setStatusFilter(ev.target.value) }} className={invSelectCls}>
+                  <SmartSelect value={queueApi.statusFilter} onChange={function (ev) { queueApi.setStatusFilter(ev.target.value) }} className={invSelectCls}>
                     <option value="pending">Pending</option>
                     <option value="rejected">Rejected</option>
                     <option value="approved">Approved</option>
-                  </select>
+                  </SmartSelect>
                 </div>
               )}
             </>
@@ -511,38 +512,38 @@ function Reviews({ profile, inAdmin }) {
             placeholder="Search item, submitter..."
             className="w-full px-2 py-1.5 text-xs border border-gray-200 rounded-md bg-white" style={{ fontSize: '16px' }} />
           <div className="flex gap-2">
-            <select value={queueApi.categoryFilter} onChange={function (ev) { queueApi.setCategoryFilter(ev.target.value); queueApi.setSubCategoryFilter('') }}
+            <SmartSelect value={queueApi.categoryFilter} onChange={function (ev) { queueApi.setCategoryFilter(ev.target.value); queueApi.setSubCategoryFilter('') }}
               className="flex-1 px-2 py-1.5 text-xs border border-gray-200 rounded-md bg-white" style={{ fontSize: '16px' }}>
               <option value="">All categories</option>
               {categories.map(function (c) { return <option key={c.id} value={String(c.id)}>{c.name}</option> })}
-            </select>
-            <select value={queueApi.venueFilter} onChange={function (ev) { queueApi.setVenueFilter(ev.target.value) }}
+            </SmartSelect>
+            <SmartSelect value={queueApi.venueFilter} onChange={function (ev) { queueApi.setVenueFilter(ev.target.value) }}
               className="flex-1 px-2 py-1.5 text-xs border border-gray-200 rounded-md bg-white" style={{ fontSize: '16px' }}>
               <option value="">All venues</option>
               {(refData.venues || []).map(function (v) { return <option key={v.id} value={v.id}>{v.code ? v.code + ' — ' + v.name : v.name}</option> })}
-            </select>
+            </SmartSelect>
           </div>
           {queueApi.domain === 'inventory' && (
-            <select value={subDeptFilter} onChange={function (ev) { setSubDeptFilter(ev.target.value) }}
+            <SmartSelect value={subDeptFilter} onChange={function (ev) { setSubDeptFilter(ev.target.value) }}
               className="w-full px-2 py-1.5 text-xs border border-gray-200 rounded-md bg-white" style={{ fontSize: '16px' }}>
               <option value="">All sub-departments</option>
               {subDepartments.map(function (sd) { return <option key={sd.id} value={String(sd.id)}>{sd.name}</option> })}
-            </select>
+            </SmartSelect>
           )}
           <div className="flex gap-2">
-            <select value={ageFilter} onChange={function (ev) { setAgeFilter(ev.target.value) }}
+            <SmartSelect value={ageFilter} onChange={function (ev) { setAgeFilter(ev.target.value) }}
               className="flex-1 px-2 py-1.5 text-xs border border-gray-200 rounded-md bg-white" style={{ fontSize: '16px' }}>
               <option value="">Any age</option>
               <option value="aging">Aging+</option>
               <option value="urgent">Urgent only</option>
-            </select>
+            </SmartSelect>
             {showStatusFilter && (
-              <select value={queueApi.statusFilter} onChange={function (ev) { queueApi.setStatusFilter(ev.target.value) }}
+              <SmartSelect value={queueApi.statusFilter} onChange={function (ev) { queueApi.setStatusFilter(ev.target.value) }}
                 className="flex-1 px-2 py-1.5 text-xs border border-gray-200 rounded-md bg-white" style={{ fontSize: '16px' }}>
                 <option value="pending">Pending</option>
                 <option value="rejected">Rejected</option>
                 <option value="approved">Approved</option>
-              </select>
+              </SmartSelect>
             )}
           </div>
         </div>

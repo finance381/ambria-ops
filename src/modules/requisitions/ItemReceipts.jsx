@@ -1,3 +1,4 @@
+import SmartSelect from '../../components/ui/SmartSelect'
 import { useState, useEffect, useRef } from 'react'
 import { supabase } from '../../lib/supabase'
 import { formatDate, formatPoints, titleCase } from '../../lib/format'
@@ -249,7 +250,7 @@ function ItemReceipts({ profile, onCountChange, onNavigateToExpenses }) {
               </div>
               <div className="min-w-0 col-span-2 sm:col-span-1">
                 <label className="hidden sm:block text-[10.5px] font-bold text-slate-500 uppercase tracking-[0.06em] mb-1.5">Submitter</label>
-                <select value={submitterFilter}
+                <SmartSelect value={submitterFilter}
                   onChange={function (e) { setSubmitterFilter(e.target.value) }}
                   className="w-full h-9 sm:h-10 px-2.5 sm:px-3 border border-slate-300 rounded-lg text-sm bg-white text-slate-800 focus:outline-none focus:border-indigo-400 focus:ring-4 focus:ring-indigo-100"
                   style={{ fontSize: '15px' }}>
@@ -257,7 +258,7 @@ function ItemReceipts({ profile, onCountChange, onNavigateToExpenses }) {
                   {submitterOptions.map(function (u) {
                     return <option key={u.id} value={u.id}>{u.name || '—'}</option>
                   })}
-                </select>
+                </SmartSelect>
               </div>
               <div className="min-w-0">
                 <label className="block text-[10px] sm:text-[10.5px] font-bold text-slate-500 uppercase tracking-[0.06em] mb-1 sm:mb-1.5">From</label>

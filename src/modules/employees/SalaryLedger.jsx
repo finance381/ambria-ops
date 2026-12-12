@@ -1,3 +1,4 @@
+import SmartSelect from '../../components/ui/SmartSelect'
 import { useState, useEffect, useRef } from 'react'
 import { pushBack } from '../../lib/backNav'
 import { supabase } from '../../lib/supabase'
@@ -454,14 +455,14 @@ function SalaryLedger({ profile, inAdmin, onNavigateToExpenses }) {
             placeholder="Search name / code / designation / balance..."
             className="flex-1 px-3 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-indigo-300 bg-white"
             style={{ fontSize: '16px' }} />
-          <select value={deptFilter} onChange={function (e) { setDeptFilter(e.target.value) }}
+          <SmartSelect value={deptFilter} onChange={function (e) { setDeptFilter(e.target.value) }}
             className="px-3 py-2 border border-gray-200 rounded-lg text-sm bg-white focus:ring-2 focus:ring-indigo-300"
             style={{ fontSize: '16px' }}>
             <option value="">All Departments</option>
             {jdOptions.map(function (j) {
               return <option key={j.id} value={j.id}>{j.name}</option>
             })}
-          </select>
+          </SmartSelect>
           <div className="flex gap-1 bg-gray-100 rounded-lg p-0.5 self-start">
             {[
               { key: 'all', label: 'All' },

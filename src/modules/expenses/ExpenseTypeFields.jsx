@@ -1,3 +1,4 @@
+import SmartSelect from '../../components/ui/SmartSelect'
 import SearchDropdown from '../../components/ui/SearchDropdown'
 
 // Picks an expense type, then its sub-type, then renders whatever that
@@ -81,10 +82,10 @@ function ExpenseTypeFields({ value, onChange, expTypes, expSubTypes, stacked, qu
       return (
         <div key={field.key}>
           {!pair && <label className="block text-[11px] font-semibold text-slate-600 mb-1">{field.label}{field.required && <span className="text-red-500"> *</span>}</label>}
-          <select value={val} onChange={function (e) { setMeta(field.key, e.target.value) }} aria-label={field.label} className={fieldCls + ' bg-white'} style={fieldSty}>
+          <SmartSelect value={val} onChange={function (e) { setMeta(field.key, e.target.value) }} aria-label={field.label} className={fieldCls + ' bg-white'} style={fieldSty}>
             <option value="">{pair ? ph : 'Select...'}</option>
             {(field.options || []).map(function (opt) { return <option key={opt} value={opt}>{opt}</option> })}
-          </select>
+          </SmartSelect>
         </div>
       )
     }

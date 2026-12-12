@@ -1,3 +1,4 @@
+import SmartSelect from '../../components/ui/SmartSelect'
 import { useState, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { supabase } from '../../lib/supabase'
@@ -240,10 +241,10 @@ function ProjectLedger({ profile, project, onBack }) {
             {error && <div className="p-2 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs">{error}</div>}
             <div>
               <label className="block text-xs font-medium text-gray-600 mb-1">Entry Type</label>
-              <select value={form.entry_type} onChange={function (ev) { setForm(Object.assign({}, form, { entry_type: ev.target.value })) }}
+              <SmartSelect value={form.entry_type} onChange={function (ev) { setForm(Object.assign({}, form, { entry_type: ev.target.value })) }}
                 className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm bg-white" style={{ fontSize: '16px' }}>
                 {ENTRY_TYPES.map(function (t) { return <option key={t} value={t}>{TYPE_LABEL[t]}</option> })}
-              </select>
+              </SmartSelect>
             </div>
             <SearchDropdown label="Vendor (optional)" items={vendors} value={form.vendor_id}
               onChange={function (v) { setForm(Object.assign({}, form, { vendor_id: v })) }} placeholder="Search vendor..." />

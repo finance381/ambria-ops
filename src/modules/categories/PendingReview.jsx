@@ -1,3 +1,4 @@
+import SmartSelect from '../../components/ui/SmartSelect'
 import { useState, useEffect } from 'react'
 import { supabase, getImageUrl, fetchAll } from '../../lib/supabase'
 import { titleCase, formatDate } from '../../lib/format'
@@ -246,12 +247,12 @@ function PendingReview({ profile }) {
           onChange={function (e) { setSearch(e.target.value) }}
           placeholder="Search item, submitter, dept approver..."
           className="flex-1 min-w-[200px] px-4 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-        <select value={deptFilter}
+        <SmartSelect value={deptFilter}
           onChange={function (e) { setDeptFilter(e.target.value); setSubDeptFilter(''); setCatFilter(''); setSubCatFilter('') }}
           className="px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
           <option value="">All Departments</option>
           {departments.map(function (d) { return <option key={d.id} value={d.name}>{d.name}</option> })}
-        </select>
+        </SmartSelect>
         {(function () {
           var deptSubDepts = subDepartments.filter(function (sd) {
             if (!deptFilter) return true
@@ -259,32 +260,32 @@ function PendingReview({ profile }) {
             return dept ? sd.department_id === dept.id : true
           })
           return (
-            <select value={subDeptFilter}
+            <SmartSelect value={subDeptFilter}
               onChange={function (e) { setSubDeptFilter(e.target.value); setCatFilter(''); setSubCatFilter('') }}
               className="px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
               <option value="">All Sub-depts</option>
               {deptSubDepts.map(function (sd) { return <option key={sd.id} value={String(sd.id)}>{sd.name}</option> })}
-            </select>
+            </SmartSelect>
           )
         })()}
-        <select value={catFilter}
+        <SmartSelect value={catFilter}
           onChange={function (e) { setCatFilter(e.target.value); setSubCatFilter('') }}
           className="px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
           <option value="">All Categories</option>
           {catOptions.map(function (c) { return <option key={c.id} value={String(c.id)}>{c.name}</option> })}
-        </select>
-        <select value={subCatFilter}
+        </SmartSelect>
+        <SmartSelect value={subCatFilter}
           onChange={function (e) { setSubCatFilter(e.target.value) }}
           className="px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
           <option value="">All Sub-categories</option>
           {subCatOptions.map(function (sc) { return <option key={sc.id} value={String(sc.id)}>{sc.name}</option> })}
-        </select>
-        <select value={venueFilter}
+        </SmartSelect>
+        <SmartSelect value={venueFilter}
           onChange={function (e) { setVenueFilter(e.target.value) }}
           className="px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
           <option value="">All Venues</option>
           {venueOptions.map(function (v) { return <option key={v.code} value={v.code}>{v.code + ' \u2014 ' + v.name}</option> })}
-        </select>
+        </SmartSelect>
       </div>
       {(search || deptFilter || subDeptFilter || catFilter || subCatFilter || venueFilter) && (
         <button onClick={resetFilters}

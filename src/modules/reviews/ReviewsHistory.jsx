@@ -1,3 +1,4 @@
+import SmartSelect from '../../components/ui/SmartSelect'
 import { useState, useEffect } from 'react'
 import { supabase } from '../../lib/supabase'
 import { formatDate } from '../../lib/format'
@@ -85,16 +86,16 @@ function ReviewsHistory({ profile }) {
       </div>
 
       <div className="flex flex-wrap gap-2">
-        <select value={domainFilter} onChange={function (ev) { setDomainFilter(ev.target.value) }}
+        <SmartSelect value={domainFilter} onChange={function (ev) { setDomainFilter(ev.target.value) }}
           className="px-2 py-1.5 text-xs border border-gray-200 rounded-md bg-white" style={{ fontSize: '16px' }}>
           <option value="">All domains</option>
           {Object.keys(DOMAIN_META).map(function (d) { return <option key={d} value={d}>{DOMAIN_META[d].label}</option> })}
-        </select>
-        <select value={kindFilter} onChange={function (ev) { setKindFilter(ev.target.value) }}
+        </SmartSelect>
+        <SmartSelect value={kindFilter} onChange={function (ev) { setKindFilter(ev.target.value) }}
           className="px-2 py-1.5 text-xs border border-gray-200 rounded-md bg-white" style={{ fontSize: '16px' }}>
           <option value="">All actions</option>
           {Object.keys(KIND_LABELS).map(function (k) { return <option key={k} value={k}>{KIND_LABELS[k]}</option> })}
-        </select>
+        </SmartSelect>
         <input type="date" value={dateFrom} onChange={function (ev) { setDateFrom(ev.target.value) }}
           className="px-2 py-1.5 text-xs border border-gray-200 rounded-md bg-white" style={{ fontSize: '16px' }} />
         <input type="date" value={dateTo} onChange={function (ev) { setDateTo(ev.target.value) }}

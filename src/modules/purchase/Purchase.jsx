@@ -1,3 +1,4 @@
+import SmartSelect from '../../components/ui/SmartSelect'
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { supabase } from '../../lib/supabase'
@@ -1791,14 +1792,14 @@ function PoDetail({ po, items, setItems, profile, isAdmin, staffList, saving, ve
               <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-4">
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-2">Expense Type — {selectedForBulk.length > 0 ? 'Apply to ' + selectedForBulk.length + ' selected' : 'Apply to all pending items'}</p>
                 <div className="grid grid-cols-2 gap-2 mb-2">
-                  <select value={expTypeDeptFilter}
+                  <SmartSelect value={expTypeDeptFilter}
                     onChange={function (e) { setExpTypeDeptFilter(e.target.value); setExpTypeSubDeptFilter(''); setBulkExpType(''); setBulkExpSubType('') }}
                     className="w-full px-2 py-1.5 border border-gray-200 rounded-md text-xs bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-500"
                     style={{ fontSize: '16px' }}>
                     <option value="">🔎 All Depts</option>
                     {expDepartments.map(function (d) { return <option key={d.id} value={String(d.id)}>{d.name}</option> })}
-                  </select>
-                  <select value={expTypeSubDeptFilter}
+                  </SmartSelect>
+                  <SmartSelect value={expTypeSubDeptFilter}
                     onChange={function (e) { setExpTypeSubDeptFilter(e.target.value); setBulkExpType(''); setBulkExpSubType('') }}
                     disabled={!expTypeDeptFilter}
                     className="w-full px-2 py-1.5 border border-gray-200 rounded-md text-xs bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100 disabled:text-gray-400"
@@ -1807,10 +1808,10 @@ function PoDetail({ po, items, setItems, profile, isAdmin, staffList, saving, ve
                     {expSubDepartments.filter(function (sd) { return !expTypeDeptFilter || sd.department_id === Number(expTypeDeptFilter) }).map(function (sd) {
                       return <option key={sd.id} value={String(sd.id)}>{sd.name}</option>
                     })}
-                  </select>
+                  </SmartSelect>
                 </div>
                 <div className="grid grid-cols-2 gap-2 mb-2">
-                  <select value={bulkExpType}
+                  <SmartSelect value={bulkExpType}
                     onChange={function (e) { setBulkExpType(e.target.value); setBulkExpSubType('') }}
                     className="w-full px-2 py-1.5 border border-gray-200 rounded-md text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                     style={{ fontSize: '16px' }}>
@@ -1818,9 +1819,9 @@ function PoDetail({ po, items, setItems, profile, isAdmin, staffList, saving, ve
                     {filteredExpenseTypes.map(function (et) {
                       return <option key={et.id} value={String(et.id)}>{(et.icon ? et.icon + ' ' : '') + et.name}</option>
                     })}
-                  </select>
+                  </SmartSelect>
                   {subForBulk.length > 0 && (
-                    <select value={bulkExpSubType}
+                    <SmartSelect value={bulkExpSubType}
                       onChange={function (e) { setBulkExpSubType(e.target.value) }}
                       className="w-full px-2 py-1.5 border border-gray-200 rounded-md text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                       style={{ fontSize: '16px' }}>
@@ -1828,7 +1829,7 @@ function PoDetail({ po, items, setItems, profile, isAdmin, staffList, saving, ve
                       {subForBulk.map(function (st) {
                         return <option key={st.id} value={String(st.id)}>{st.name}</option>
                       })}
-                    </select>
+                    </SmartSelect>
                   )}
                 </div>
                 <button onClick={applyExpTypeToAll} disabled={!bulkExpType || saving}
@@ -1844,7 +1845,7 @@ function PoDetail({ po, items, setItems, profile, isAdmin, staffList, saving, ve
             <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-4">
               <p className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-2">Vendor — {selectedForBulk.length > 0 ? 'Apply to ' + selectedForBulk.length + ' selected' : 'Apply to all pending items'}</p>
               <div className="grid grid-cols-3 gap-2 mb-2">
-                <select value={bulkVendor}
+                <SmartSelect value={bulkVendor}
                   onChange={function (e) { setBulkVendor(e.target.value) }}
                   className="col-span-2 w-full px-2 py-1.5 border border-gray-200 rounded-md text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                   style={{ fontSize: '16px' }}>
@@ -1852,7 +1853,7 @@ function PoDetail({ po, items, setItems, profile, isAdmin, staffList, saving, ve
                   {(vendorList || []).map(function (v) {
                     return <option key={v.id} value={v.name}>{v.name}{v.phone ? ' · ' + v.phone : ''}</option>
                   })}
-                </select>
+                </SmartSelect>
                 <input type="number" min="0" step="any" inputMode="decimal" value={bulkVendorRate}
                   onChange={function (e) { setBulkVendorRate(e.target.value) }}
                   placeholder="Rate ₹ (opt)"
@@ -1933,14 +1934,14 @@ function PoDetail({ po, items, setItems, profile, isAdmin, staffList, saving, ve
                             var subForItem = itemExpForm.typeId ? expenseSubTypes.filter(function (s) { return s.expense_type_id === Number(itemExpForm.typeId) }) : []
                             return (
                               <div className="mt-1.5 flex flex-wrap items-center gap-1.5" onClick={function (e) { e.stopPropagation() }}>
-                                <select value={expTypeDeptFilter}
+                                <SmartSelect value={expTypeDeptFilter}
                                   onChange={function (e) { setExpTypeDeptFilter(e.target.value); setExpTypeSubDeptFilter(''); setItemExpForm({ typeId: '', subTypeId: '' }) }}
                                   className="px-1.5 py-1 border border-gray-200 rounded text-[11px] bg-gray-50 focus:outline-none focus:ring-1 focus:ring-blue-400"
                                   style={{ fontSize: '16px' }}>
                                   <option value="">🔎 All Depts</option>
                                   {expDepartments.map(function (d) { return <option key={d.id} value={String(d.id)}>{d.name}</option> })}
-                                </select>
-                                <select value={expTypeSubDeptFilter}
+                                </SmartSelect>
+                                <SmartSelect value={expTypeSubDeptFilter}
                                   onChange={function (e) { setExpTypeSubDeptFilter(e.target.value); setItemExpForm({ typeId: '', subTypeId: '' }) }}
                                   disabled={!expTypeDeptFilter}
                                   className="px-1.5 py-1 border border-gray-200 rounded text-[11px] bg-gray-50 focus:outline-none focus:ring-1 focus:ring-blue-400 disabled:bg-gray-100 disabled:text-gray-400"
@@ -1949,22 +1950,22 @@ function PoDetail({ po, items, setItems, profile, isAdmin, staffList, saving, ve
                                   {expSubDepartments.filter(function (sd) { return !expTypeDeptFilter || sd.department_id === Number(expTypeDeptFilter) }).map(function (sd) {
                                     return <option key={sd.id} value={String(sd.id)}>{sd.name}</option>
                                   })}
-                                </select>
-                                <select value={itemExpForm.typeId}
+                                </SmartSelect>
+                                <SmartSelect value={itemExpForm.typeId}
                                   onChange={function (e) { setItemExpForm({ typeId: e.target.value, subTypeId: '' }) }}
                                   className="px-1.5 py-1 border border-gray-200 rounded text-[11px] bg-white focus:outline-none focus:ring-1 focus:ring-blue-400"
                                   style={{ fontSize: '16px' }}>
                                   <option value="">Type... ({filteredExpenseTypes.length})</option>
                                   {filteredExpenseTypes.map(function (x) { return <option key={x.id} value={String(x.id)}>{x.name}</option> })}
-                                </select>
+                                </SmartSelect>
                                 {subForItem.length > 0 && (
-                                  <select value={itemExpForm.subTypeId}
+                                  <SmartSelect value={itemExpForm.subTypeId}
                                     onChange={function (e) { setItemExpForm(function (p) { return Object.assign({}, p, { subTypeId: e.target.value }) }) }}
                                     className="px-1.5 py-1 border border-gray-200 rounded text-[11px] bg-white focus:outline-none focus:ring-1 focus:ring-blue-400"
                                     style={{ fontSize: '16px' }}>
                                     <option value="">Sub...</option>
                                     {subForItem.map(function (x) { return <option key={x.id} value={String(x.id)}>{x.name}</option> })}
-                                  </select>
+                                  </SmartSelect>
                                 )}
                                 <button onClick={function () { saveItemExpType(it.id) }} className="text-[10px] font-bold text-blue-600 px-1.5 py-1 hover:bg-blue-50 rounded">Save</button>
                                 <button onClick={function () { setEditingItemExp(null) }} className="text-[10px] text-gray-500 px-1.5 py-1 hover:bg-gray-50 rounded">Cancel</button>

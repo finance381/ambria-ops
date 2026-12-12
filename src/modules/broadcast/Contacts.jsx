@@ -1,3 +1,4 @@
+import SmartSelect from '../../components/ui/SmartSelect'
 import { useState, useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import { supabase, edgeFnErrorMessage } from '../../lib/supabase'
@@ -447,10 +448,10 @@ function AddToListModal({ open, contactIds, onClose, onDone }) {
         {error && <Notice tone="error">{error}</Notice>}
         {lists.length > 0 && (
           <Labeled label="Existing list">
-            <select value={selectedListId} onChange={function (ev) { setSelectedListId(ev.target.value); if (ev.target.value) setNewListName('') }} className={CTRL}>
+            <SmartSelect value={selectedListId} onChange={function (ev) { setSelectedListId(ev.target.value); if (ev.target.value) setNewListName('') }} className={CTRL}>
               <option value="">— Choose —</option>
               {lists.map(function (l) { return <option key={l.id} value={String(l.id)}>{l.name}</option> })}
-            </select>
+            </SmartSelect>
           </Labeled>
         )}
         <Labeled label={lists.length > 0 ? 'Or create a new list' : 'New list name'}>
@@ -641,21 +642,21 @@ function Contacts({ profile }) {
       <div className="bg-white border border-slate-200 rounded-2xl p-3 shadow-[0_1px_2px_rgba(15,23,42,0.05)]">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
           <SearchField value={search} onChange={setSearch} placeholder="Search name or phone..." />
-          <select value={sourceFilter} onChange={function (ev) { setSourceFilter(ev.target.value) }}
+          <SmartSelect value={sourceFilter} onChange={function (ev) { setSourceFilter(ev.target.value) }}
             aria-label="Filter by source" className={CTRL + ' capitalize'}>
             <option value="">All sources</option>
             {SOURCE_OPTIONS.map(function (s) { return <option key={s} value={s}>{s}</option> })}
-          </select>
-          <select value={optStatusFilter} onChange={function (ev) { setOptStatusFilter(ev.target.value) }}
+          </SmartSelect>
+          <SmartSelect value={optStatusFilter} onChange={function (ev) { setOptStatusFilter(ev.target.value) }}
             aria-label="Filter by opt status" className={CTRL}>
             <option value="">All opt statuses</option>
             {OPT_STATUS_OPTIONS.map(function (s) { return <option key={s} value={s}>{s.replace(/_/g, ' ')}</option> })}
-          </select>
-          <select value={venueFilter} onChange={function (ev) { setVenueFilter(ev.target.value) }}
+          </SmartSelect>
+          <SmartSelect value={venueFilter} onChange={function (ev) { setVenueFilter(ev.target.value) }}
             aria-label="Filter by venue" className={CTRL}>
             <option value="">All venues</option>
             {venues.map(function (v) { return <option key={v.id} value={String(v.id)}>{v.code ? v.code + ' — ' + v.name : v.name}</option> })}
-          </select>
+          </SmartSelect>
         </div>
       </div>
 

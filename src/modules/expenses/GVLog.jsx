@@ -1,3 +1,4 @@
+import SmartSelect from '../../components/ui/SmartSelect'
 import { useState, useEffect } from 'react'
 import { supabase } from '../../lib/supabase'
 import { formatDate, formatDateTime, formatPoints, matchesAmountQuery } from '../../lib/format'
@@ -144,18 +145,18 @@ function GVLog({ profile, onNavigateToExpenses }) {
             className="px-2 py-1.5 border border-gray-200 rounded-lg text-xs" style={{ fontSize: '16px' }} />
           <input type="date" value={dateTo} onChange={function (e) { setDateTo(e.target.value) }}
             className="px-2 py-1.5 border border-gray-200 rounded-lg text-xs" style={{ fontSize: '16px' }} />
-          <select value={creatorFilter} onChange={function (e) { setCreatorFilter(e.target.value) }}
+          <SmartSelect value={creatorFilter} onChange={function (e) { setCreatorFilter(e.target.value) }}
             className="px-2 py-1.5 border border-gray-200 rounded-lg text-xs bg-white" style={{ fontSize: '16px' }}>
             <option value="">All creators</option>
             {creators.map(function (c) { return <option key={c.id} value={c.id}>{c.name || c.id.slice(0, 8)}</option> })}
-          </select>
-          <select value={statusFilter} onChange={function (e) { setStatusFilter(e.target.value) }}
+          </SmartSelect>
+          <SmartSelect value={statusFilter} onChange={function (e) { setStatusFilter(e.target.value) }}
             className="px-2 py-1.5 border border-gray-200 rounded-lg text-xs bg-white" style={{ fontSize: '16px' }}>
             <option value="all">All statuses</option>
             <option value="active">Active only</option>
             <option value="reversed">Reversed</option>
             <option value="reversal">Reversal JVs</option>
-          </select>
+          </SmartSelect>
         </div>
       </div>
 

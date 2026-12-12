@@ -1,3 +1,4 @@
+import SmartSelect from '../ui/SmartSelect'
 import { useState, useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import { supabase } from '../../lib/supabase'
@@ -125,11 +126,11 @@ function QuickSendDrawer({ contact, contactId, defaultTemplateId, onClose, onSen
 
             <div>
               <label className="text-[10px] font-bold text-gray-400 uppercase">Template</label>
-              <select value={templateId} onChange={function (ev) { setTemplateId(ev.target.value) }}
+              <SmartSelect value={templateId} onChange={function (ev) { setTemplateId(ev.target.value) }}
                 className="w-full px-2 py-1.5 text-sm border border-gray-200 rounded-md bg-white" style={{ fontSize: '16px' }}>
                 <option value="">Select a template...</option>
                 {templates.map(function (t) { return <option key={t.id} value={String(t.id)}>{t.name}</option> })}
-              </select>
+              </SmartSelect>
             </div>
 
             {selectedTemplate && (

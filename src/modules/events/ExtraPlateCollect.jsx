@@ -1,3 +1,4 @@
+import SmartSelect from '../../components/ui/SmartSelect'
 import { useState, useEffect } from 'react'
 import { supabase } from '../../lib/supabase'
 import { formatDate, formatDateTime, formatPoints } from '../../lib/format'
@@ -1741,11 +1742,11 @@ function ExtraPlateCollect({ profile, onBalanceChange, inAdmin }) {
                   </div>
                   <div className="relative">
                     <Icon name="mapPin" size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
-                    <select value={searchVenue} onChange={function (e) { setSearchVenue(e.target.value) }} aria-label="Venue"
+                    <SmartSelect value={searchVenue} onChange={function (e) { setSearchVenue(e.target.value) }} aria-label="Venue"
                       className={CTL + ' w-56 pl-8 pr-8 appearance-none ' + (searchVenue ? '' : 'text-slate-500')}>
                       <option value="">All venues</option>
                       {venueOptions.map(function (v) { return <option key={v} value={v}>{v}</option> })}
-                    </select>
+                    </SmartSelect>
                     <Icon name="chevronDown" size={14} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
                   </div>
                   {/* The range, with the app's own date picker in place of
@@ -1789,14 +1790,14 @@ function ExtraPlateCollect({ profile, onBalanceChange, inAdmin }) {
                     {/* The range as presets; From/To above for anything else */}
                     <span className="relative">
                       <Icon name="calendar" size={15} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none" />
-                      <select value={presetNow} onChange={function (e) { applyPreset(e.target.value) }} aria-label="Date range"
+                      <SmartSelect value={presetNow} onChange={function (e) { applyPreset(e.target.value) }} aria-label="Date range"
                         className="h-9 pl-8 pr-8 rounded-lg border border-transparent hover:border-slate-200 bg-transparent text-[13px] font-semibold text-slate-700 appearance-none focus:outline-none focus:border-slate-300 cursor-pointer">
                         <option value="last7">Last 7 days</option>
                         <option value="last30">Last 30 days</option>
                         <option value="thisMonth">This month</option>
                         <option value="lastMonth">Last month</option>
                         {presetNow === 'custom' && <option value="custom">{(filterFrom ? formatDate(filterFrom) : '…') + ' – ' + (filterTo ? formatDate(filterTo) : 'today')}</option>}
-                      </select>
+                      </SmartSelect>
                       <Icon name="chevronDown" size={14} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none" />
                     </span>
                   </span>
@@ -2001,11 +2002,11 @@ function ExtraPlateCollect({ profile, onBalanceChange, inAdmin }) {
                       text box — the names are few and fixed. */}
                   <div className="relative min-w-0">
                     <Icon name="mapPin" size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
-                    <select value={searchVenue} onChange={function (e) { setSearchVenue(e.target.value) }} aria-label="Venue"
+                    <SmartSelect value={searchVenue} onChange={function (e) { setSearchVenue(e.target.value) }} aria-label="Venue"
                       className={INPUT + ' !h-10 !pl-8 !pr-7 appearance-none truncate ' + (searchVenue ? '' : '!text-slate-400')}>
                       <option value="">All venues</option>
                       {venueOptions.map(function (v) { return <option key={v} value={v}>{v}</option> })}
-                    </select>
+                    </SmartSelect>
                     <Icon name="chevronDown" size={14} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
                   </div>
                 </div>
