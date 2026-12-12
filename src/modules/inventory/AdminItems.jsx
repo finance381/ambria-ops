@@ -344,26 +344,29 @@ function AdminItems({ profile, invSubDept, navNonce, onInvSubDeptChange }) {
     var history = []
     try {
       history = await fetchAllParallel(function (opts) {
-        return supabase.from('v_item_purchase_history').select('item_id, item_source, rate_paise, logged_at', opts)
+        return supabase.from('v_item_purchase_history').select('item_id, item_source, rate_paise, txn_date, logged_at', opts)
       })
     } catch (_) {}
-    // Compared as full timestamps, not dates -- two purchases on the same
-    // calendar day must still resolve to the actually-later one, not
-    // whichever the DB happened to return last (same fix as Store
-    // Requisition's Add Inventory search preview).
-    function newestByTime(rows, atField) {
+    // txn_date (the real transaction date, can be backdated) decides the
+    // winner first -- logged_at (when it was typed into the system) only
+    // breaks a tie between two purchases dated the same day. A backdated
+    // expense entered late must NOT beat a same-day purchase just because
+    // it happened to be logged more recently.
+    function newestByTime(rows, dayField, atField) {
       var newest = {}
       rows.forEach(function (r) {
         if (r.rate_paise == null) return
         var k = r.item_source + '|' + r.item_id
+        var day = String(r[dayField] || '')
+        if (!day) return
         var at = String(r[atField] || '')
-        if (!at) return
-        if (!newest[k] || at >= newest[k].at) newest[k] = { rate: Number(r.rate_paise), at: at }
+        var cur = newest[k]
+        if (!cur || day > cur.day || (day === cur.day && at >= cur.at)) newest[k] = { rate: Number(r.rate_paise), day: day, at: at }
       })
       return newest
     }
-    var newestHistory = newestByTime(history, 'logged_at')
-    var newestBatch = newestByTime(batches, 'created_at')
+    var newestHistory = newestByTime(history, 'txn_date', 'logged_at')
+    var newestBatch = newestByTime(batches, 'created_at', 'created_at')
     var map = {}
     Object.keys(newestHistory).forEach(function (k) { map[k] = newestHistory[k].rate })
     Object.keys(newestBatch).forEach(function (k) { if (!(k in map)) map[k] = newestBatch[k].rate })
