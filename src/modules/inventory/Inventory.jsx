@@ -1,3 +1,4 @@
+import SmartSelect from '../../components/ui/SmartSelect'
 import { supabase, getImageUrl, fetchAll } from '../../lib/supabase'
 import { useState, useEffect, useRef } from 'react'
 import { formatDate, titleCase, formatPaise } from '../../lib/format'
@@ -338,51 +339,51 @@ function Inventory({ profile }) {
            <div className="min-w-0">
              <label className={FLBL}>Category</label>
              <div className="relative">
-               <select value={catFilter} onChange={function (e) { setCatFilter(e.target.value); setSubCatFilter('') }} className={SEL}>
+               <SmartSelect value={catFilter} onChange={function (e) { setCatFilter(e.target.value); setSubCatFilter('') }} className={SEL}>
                  <option value="">All</option>
                  {catOptions.map(function (c) { return <option key={c.id} value={String(c.id)}>{c.name}</option> })}
-               </select>
+               </SmartSelect>
                <Icon name="chevronDown" size={14} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
              </div>
            </div>
            <div className="min-w-0">
              <label className={FLBL}>Sub-category</label>
              <div className="relative">
-               <select value={subCatFilter} onChange={function (e) { setSubCatFilter(e.target.value) }} className={SEL}>
+               <SmartSelect value={subCatFilter} onChange={function (e) { setSubCatFilter(e.target.value) }} className={SEL}>
                  <option value="">All</option>
                  {subCatOptions.map(function (sc) { return <option key={sc.id} value={String(sc.id)}>{sc.name}</option> })}
-               </select>
+               </SmartSelect>
                <Icon name="chevronDown" size={14} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
              </div>
            </div>
            <div className="min-w-0">
              <label className={FLBL}>Venue</label>
              <div className="relative">
-               <select value={venueFilter} onChange={function (e) { setVenueFilter(e.target.value); setSubVenueFilter('') }} className={SEL}>
+               <SmartSelect value={venueFilter} onChange={function (e) { setVenueFilter(e.target.value); setSubVenueFilter('') }} className={SEL}>
                  <option value="">All</option>
                  {venueOptions.map(function (v) { return <option key={v.code} value={v.code}>{v.code + ' — ' + v.name}</option> })}
-               </select>
+               </SmartSelect>
                <Icon name="chevronDown" size={14} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
              </div>
            </div>
            <div className="min-w-0">
              <label className={FLBL}>Sub-venue</label>
              <div className="relative">
-               <select value={subVenueFilter} onChange={function (e) { setSubVenueFilter(e.target.value) }} className={SEL}>
+               <SmartSelect value={subVenueFilter} onChange={function (e) { setSubVenueFilter(e.target.value) }} className={SEL}>
                  <option value="">All</option>
                  {subVenueOptions.map(function (sv) { return <option key={sv.id} value={String(sv.id)}>{sv.name}</option> })}
-               </select>
+               </SmartSelect>
                <Icon name="chevronDown" size={14} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
              </div>
            </div>
            <div className="min-w-0">
              <label className={FLBL}>Status</label>
              <div className="relative">
-               <select value={statusFilter} onChange={function (e) { setStatusFilter(e.target.value) }} className={SEL}>
+               <SmartSelect value={statusFilter} onChange={function (e) { setStatusFilter(e.target.value) }} className={SEL}>
                  <option value="">All</option>
                  <option value="approved">Approved</option>
                  <option value="pending">Pending</option>
-               </select>
+               </SmartSelect>
                <Icon name="chevronDown" size={14} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
              </div>
            </div>

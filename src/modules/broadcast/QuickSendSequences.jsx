@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { supabase } from '../../lib/supabase'
 import { hasPerm } from '../../lib/permissions'
 import Icon from '../../components/ui/Icon'
+import { useDragReorder, moveItem, DragHandle, DropLine } from '../../components/ui/DragReorder'
 import { CARD, Chip, Notice, EmptyState, CHIP_INFO, CHIP_WARN } from './ui'
 
 // Which messages a salesperson sees in Quick Send, in what order, and —
@@ -50,20 +51,10 @@ function QuickSendSequences({ profile }) {
     if (err) { setError(err.message); return }
     load()
   }
-  function moveUp(step) {
-    var i = seqSteps.findIndex(function (s) { return s.id === step.id })
-    if (i <= 0) return
-    var ids = seqSteps.map(function (s) { return s.id })
-    var t = ids[i - 1]; ids[i - 1] = ids[i]; ids[i] = t
-    reorder(ids)
-  }
-  function moveDown(step) {
-    var i = seqSteps.findIndex(function (s) { return s.id === step.id })
-    if (i === -1 || i >= seqSteps.length - 1) return
-    var ids = seqSteps.map(function (s) { return s.id })
-    var t = ids[i + 1]; ids[i + 1] = ids[i]; ids[i] = t
-    reorder(ids)
-  }
+  // Drag-to-reorder by the grip; the new order is saved straight away.
+  var dr = useDragReorder(function (from, to) {
+    reorder(moveItem(seqSteps, from, to).map(function (s) { return s.id }))
+  })
 
   async function addStep(templateId) {
     setBusy('add' + templateId); setError('')
@@ -143,18 +134,10 @@ function QuickSendSequences({ profile }) {
           ) : seqSteps.map(function (step, i) {
             var t = templateById[step.template_id]
             return (
-              <div key={step.id} className="px-3.5 py-3 border-b border-slate-50 last:border-0">
+              <div key={step.id} {...dr.rowProps(i)} className={'relative px-3.5 py-3 border-b border-slate-50 last:border-0 transition-colors ' + (dr.isDragged(i) ? 'bg-indigo-50/70 opacity-60' : '')}>
+                <DropLine edge={dr.dropEdge(i)} />
                 <div className="flex items-center gap-3">
-                  <div className="flex flex-col gap-1 shrink-0">
-                    <button type="button" onClick={function () { moveUp(step) }} disabled={i === 0 || !!busy}
-                      className="w-6 h-6 rounded-md border border-slate-200 bg-white text-slate-500 disabled:opacity-30 inline-flex items-center justify-center hover:bg-slate-50">
-                      <Icon name="chevronUp" size={12} />
-                    </button>
-                    <button type="button" onClick={function () { moveDown(step) }} disabled={i === seqSteps.length - 1 || !!busy}
-                      className="w-6 h-6 rounded-md border border-slate-200 bg-white text-slate-500 disabled:opacity-30 inline-flex items-center justify-center hover:bg-slate-50">
-                      <Icon name="chevronDown" size={12} />
-                    </button>
-                  </div>
+                  <DragHandle {...dr.handleProps(i, !!busy)} label={'Drag to reorder ' + (t ? t.name : 'step')} />
 
                   <span className="shrink-0 w-7 h-7 rounded-lg bg-indigo-50 text-indigo-600 inline-flex items-center justify-center text-[12px] font-extrabold">{i + 1}</span>
 

@@ -1,3 +1,4 @@
+import SmartSelect from '../../components/ui/SmartSelect'
 import { useState, useEffect, useRef, useMemo } from 'react'
 import { supabase } from '../../lib/supabase'
 import EventDatePicker from '../../components/ui/EventDatePicker'
@@ -6,6 +7,7 @@ import VoiceInput from '../../components/ui/VoiceInput'
 import { hasPerm } from '../../lib/permissions'
 import QuickSendDrawer from '../../components/broadcast/QuickSendDrawer'
 import { loadQuoteFormData } from './rateCardData'
+import { EventIcon, eventIconKey } from './eventIcons'
 
 /* ═══════════════════════════════════════════════════════
    AMBRIA QUOTE CALCULATOR — Server-Side Pricing
@@ -279,8 +281,9 @@ function Ic({ n, s, c, sw }) {
   )
 }
 
-// Event-type label → icon name. DB rows still carry an emoji `icon` field;
-// it is ignored on purpose so the UI stays emoji-free without a migration.
+// Event-type icon: the line icon picked in Rate Card > Event Types, or one
+// guessed from the label for rows still holding an old emoji (eventIcons.jsx).
+// ET_ICONS below now only supplies the tint.
 var ET_ICONS = [
   [/wedding|shaadi|marriage/i, 'heart', '#4F46E5'],
   [/reception|cocktail/i, 'glass', '#B08324'],
@@ -288,12 +291,8 @@ var ET_ICONS = [
   [/birth|anniv|cake/i, 'cake', '#F0A44E'],
   [/corporate|conference|meet/i, 'building', '#E879A6'],
 ]
-function etIcon(label) {
-  var l = label || ''
-  for (var i = 0; i < ET_ICONS.length; i++) {
-    if (ET_ICONS[i][0].test(l)) return ET_ICONS[i][1]
-  }
-  return 'sparkle'
+function etIcon(label, icon) {
+  return eventIconKey(icon, label)
 }
 // Icons stay tinted whether or not the chip is selected, as in the design.
 function etTint(label) {
@@ -2100,21 +2099,21 @@ function QuoteCalculator({ profile, onExit, onSignOut }) {
               </div>)}
             </div>
             <Field label="Mode of Inquiry" icon="chat" caret>
-              <select value={inquiryMode} onChange={function (e) { setInquiryMode(e.target.value) }}
+              <SmartSelect value={inquiryMode} onChange={function (e) { setInquiryMode(e.target.value) }}
                 style={Object.assign({}, inputSt(true, !!inquiryMode), { color: inquiryMode ? C.text : C.subtle, appearance: 'none', WebkitAppearance: 'none', paddingRight: 34 })}>
                 <option value="" style={PLACEHOLDER_OPT_ST}>Select mode</option>
                 {inquiryModes.map(function (m) { return <option key={m} value={m} style={OPT_ST}>{m}</option> })}
-              </select>
+              </SmartSelect>
             </Field>
             <Field label="Priority" icon="star" caret>
-              <select value={priority} onChange={function (e) { setPriority(e.target.value) }}
+              <SmartSelect value={priority} onChange={function (e) { setPriority(e.target.value) }}
                 style={Object.assign({}, inputSt(true, !!priority), { color: priority ? C.text : C.subtle, appearance: 'none', WebkitAppearance: 'none', paddingRight: 34 })}>
                 <option value="" style={PLACEHOLDER_OPT_ST}>Select priority</option>
                 <option value="Silver" style={OPT_ST}>Silver</option>
                 <option value="Gold" style={OPT_ST}>Gold</option>
                 <option value="Platinum" style={OPT_ST}>Platinum</option>
                 <option value="Diamond" style={OPT_ST}>Diamond</option>
-              </select>
+              </SmartSelect>
             </Field>
           </div>
         </StepCard>
@@ -2170,7 +2169,7 @@ function QuoteCalculator({ profile, onExit, onSignOut }) {
                               color: eventTypeIdx === f.idx ? C.violetDeep : C.text, fontSize: 13, fontWeight: eventTypeIdx === f.idx ? 700 : 500,
                               cursor: 'pointer', textAlign: 'left', fontFamily: 'inherit',
                               borderBottom: '1px solid ' + C.border, display: 'flex', alignItems: 'center', gap: 7,
-                            }}><Ic n={etIcon(f.et.label)} s={14} c={etTint(f.et.label)} /> {f.et.label}</button>
+                            }}><EventIcon name={etIcon(f.et.label, f.et.icon)} size={14} color={etTint(f.et.label)} strokeWidth={1.8} /> {f.et.label}</button>
                         )
                       })}
                     </div>
@@ -2195,7 +2194,7 @@ function QuoteCalculator({ profile, onExit, onSignOut }) {
                       display: 'flex', alignItems: 'center', justifyContent: 'center',
                       gap: 7, fontFamily: 'inherit', minWidth: 0,
                     }}>
-                      <Ic n={etIcon(et.label)} s={15} c={etTint(et.label)} />
+                      <EventIcon name={etIcon(et.label, et.icon)} size={15} color={etTint(et.label)} strokeWidth={1.8} />
                       <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{et.label}</span>
                     </button>
                   )
@@ -2278,7 +2277,7 @@ function QuoteCalculator({ profile, onExit, onSignOut }) {
                 if (!locs || locs.length === 0) return null
                 return (<>
                   <div style={LABEL_ST}>Location / Hall</div>
-                  <select value={locationId} onChange={function (e) {
+                  <SmartSelect value={locationId} onChange={function (e) {
                     var sel = locs.find(function (l) { return l.id === e.target.value })
                     setLocationId(e.target.value)
                     setLocationName(sel ? sel.name : '')
@@ -2290,7 +2289,7 @@ function QuoteCalculator({ profile, onExit, onSignOut }) {
                   })}>
                     <option value="" style={PLACEHOLDER_OPT_ST}>Select location / hall</option>
                     {locs.map(function (l) { return <option key={l.id} value={l.id} style={OPT_ST}>{l.name}</option> })}
-                  </select>
+                  </SmartSelect>
                 </>)
               })()}
             </div>

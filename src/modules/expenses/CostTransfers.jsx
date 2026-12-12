@@ -1,3 +1,4 @@
+import SmartSelect from '../../components/ui/SmartSelect'
 import React, { useState, useEffect, useRef } from 'react'
 import { supabase } from '../../lib/supabase'
 import Modal from '../../components/ui/Modal'
@@ -1514,13 +1515,13 @@ function CostTransfers({ profile, inAdmin }) {
             <label className="relative inline-flex items-center gap-1 text-[12.5px] text-slate-600">
               <span className="font-semibold text-slate-800">{({ date_desc: 'Newest', date_asc: 'Oldest', amount_desc: 'Amount ↓', amount_asc: 'Amount ↑' })[sortBy]}</span>
               <Icon name="chevronDown" size={13} className="text-slate-400" />
-              <select value={sortBy} onChange={function (e) { setSortBy(e.target.value) }} aria-label="Sort transfers"
+              <SmartSelect value={sortBy} onChange={function (e) { setSortBy(e.target.value) }} aria-label="Sort transfers"
                 className="absolute inset-0 w-full h-full opacity-0" style={{ fontSize: '16px' }}>
                 <option value="date_desc">Date (Newest)</option>
                 <option value="date_asc">Date (Oldest)</option>
                 <option value="amount_desc">Amount (High)</option>
                 <option value="amount_asc">Amount (Low)</option>
-              </select>
+              </SmartSelect>
             </label>
           </div>
         )}
@@ -1542,13 +1543,13 @@ function CostTransfers({ profile, inAdmin }) {
               <label className="relative inline-flex items-center gap-2 text-[13px] text-slate-600 cursor-pointer">
                 <span>Sort by <span className="font-semibold text-slate-900">{({ date_desc: 'Date (Newest)', date_asc: 'Date (Oldest)', amount_desc: 'Amount (High)', amount_asc: 'Amount (Low)' })[sortBy]}</span></span>
                 <Icon name="chevronDown" size={14} className="text-slate-400" />
-                <select value={sortBy} onChange={function (e) { setSortBy(e.target.value) }} aria-label="Sort transfers"
+                <SmartSelect value={sortBy} onChange={function (e) { setSortBy(e.target.value) }} aria-label="Sort transfers"
                   className="absolute inset-0 w-full h-full opacity-0 cursor-pointer">
                   <option value="date_desc">Date (Newest)</option>
                   <option value="date_asc">Date (Oldest)</option>
                   <option value="amount_desc">Amount (High)</option>
                   <option value="amount_asc">Amount (Low)</option>
-                </select>
+                </SmartSelect>
               </label>
             </div>
             <div className="px-2 pb-2 overflow-x-auto">

@@ -1,3 +1,4 @@
+import SmartSelect from '../../components/ui/SmartSelect'
 import { useState, useEffect, useRef } from 'react'
 import { pushBack, unwind } from '../../lib/backNav'
 import { supabase } from '../../lib/supabase'
@@ -412,16 +413,16 @@ function Projects({ profile, inAdmin }) {
       </div>
 
       <div className="flex flex-wrap gap-2">
-        <select value={venueFilter} onChange={function (ev) { setVenueFilter(ev.target.value) }}
+        <SmartSelect value={venueFilter} onChange={function (ev) { setVenueFilter(ev.target.value) }}
           className="px-2 py-1.5 text-xs border border-gray-200 rounded-md bg-white" style={{ fontSize: '16px' }}>
           <option value="">All venues</option>
           {(refData.venues || []).map(function (v) { return <option key={v.id} value={v.id}>{v.code ? v.code + ' — ' + v.name : v.name}</option> })}
-        </select>
-        <select value={statusFilter} onChange={function (ev) { setStatusFilter(ev.target.value) }}
+        </SmartSelect>
+        <SmartSelect value={statusFilter} onChange={function (ev) { setStatusFilter(ev.target.value) }}
           className="px-2 py-1.5 text-xs border border-gray-200 rounded-md bg-white" style={{ fontSize: '16px' }}>
           <option value="">All status</option>
           {Object.keys(STATUS_CLS).map(function (s) { return <option key={s} value={s}>{s.replace(/_/g, ' ')}</option> })}
-        </select>
+        </SmartSelect>
       </div>
 
       <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">

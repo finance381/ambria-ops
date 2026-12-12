@@ -1,3 +1,4 @@
+import SmartSelect from '../../components/ui/SmartSelect'
 import { useState, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { supabase, isJwtExpiredError } from '../../lib/supabase'
@@ -538,20 +539,20 @@ function Requisitions({ profile, onBack, onNavigateToExpenses }) {
                 {(view === 'approve' || view === 'all') && userOptions.length > 0 && (
                   <div>
                     <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1">User</label>
-                    <select value={userFilter} onChange={function (e) { setUserFilter(e.target.value) }}
+                    <SmartSelect value={userFilter} onChange={function (e) { setUserFilter(e.target.value) }}
                       className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm bg-white"
                       style={{ fontSize: '16px' }}>
                       <option value="">All users</option>
                       {userOptions.map(function (u) {
                         return <option key={u.id} value={u.id}>{u.name || '—'}</option>
                       })}
-                    </select>
+                    </SmartSelect>
                   </div>
                 )}
                 <div className="grid grid-cols-2 gap-2">
                   <div>
                     <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1">Department</label>
-                    <select value={deptFilter}
+                    <SmartSelect value={deptFilter}
                       onChange={function (e) { setDeptFilter(e.target.value); setSubDeptFilter('') }}
                       className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm bg-white"
                       style={{ fontSize: '16px' }}>
@@ -559,11 +560,11 @@ function Requisitions({ profile, onBack, onNavigateToExpenses }) {
                       {departments.map(function (d) {
                         return <option key={d.id} value={d.id}>{d.name}</option>
                       })}
-                    </select>
+                    </SmartSelect>
                   </div>
                   <div>
                     <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1">Sub-Dept</label>
-                    <select value={subDeptFilter}
+                    <SmartSelect value={subDeptFilter}
                       onChange={function (e) { setSubDeptFilter(e.target.value) }}
                       className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm bg-white"
                       style={{ fontSize: '16px' }}>
@@ -571,11 +572,11 @@ function Requisitions({ profile, onBack, onNavigateToExpenses }) {
                       {subDeptFiltered.map(function (sd) {
                         return <option key={sd.id} value={sd.id}>{sd.name}</option>
                       })}
-                    </select>
+                    </SmartSelect>
                   </div>
                   <div>
                     <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1">Venue</label>
-                    <select value={venueFilter}
+                    <SmartSelect value={venueFilter}
                       onChange={function (e) { setVenueFilter(e.target.value) }}
                       className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm bg-white"
                       style={{ fontSize: '16px' }}>
@@ -583,7 +584,7 @@ function Requisitions({ profile, onBack, onNavigateToExpenses }) {
                       {venueOptions.map(function (v) {
                         return <option key={v.id} value={v.id}>{v.code ? (v.code + ' — ' + v.name) : v.name}</option>
                       })}
-                    </select>
+                    </SmartSelect>
                   </div>
                   <div>
                     <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1">From</label>
@@ -1243,12 +1244,12 @@ function RequisitionForm({ profile, editReq, editItems, onCancel, onSaved }) {
       <div className="grid gap-4 @2xl:grid-cols-2">
         <div>
           <label className="block text-[11.5px] font-bold uppercase tracking-[0.06em] text-slate-500 mb-1.5">Department <span className="text-red-500">*</span></label>
-          <select value={department} onChange={function (e) { changeDepartment(e.target.value) }}
+          <SmartSelect value={department} onChange={function (e) { changeDepartment(e.target.value) }}
             className={"w-full h-11 px-3.5 rounded-xl border bg-white text-slate-800 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 " + (errors.dept ? "border-red-300" : "border-slate-300")}
             style={{ fontSize: '15px' }}>
             <option value="">Select department...</option>
             {departments.map(function (d) { return <option key={d.id} value={d.name}>{d.name}</option> })}
-          </select>
+          </SmartSelect>
           {errors.dept && <p className="text-xs text-red-500 mt-1">{errors.dept}</p>}
         </div>
         <div>
@@ -1260,12 +1261,12 @@ function RequisitionForm({ profile, editReq, editItems, onCancel, onSaved }) {
         {deptSubDepts.length > 0 && (
           <div>
             <label className="block text-[11.5px] font-bold uppercase tracking-[0.06em] text-slate-500 mb-1.5">Sub-Department</label>
-            <select value={subDeptId} onChange={function (e) { changeSubDept(e.target.value) }}
+            <SmartSelect value={subDeptId} onChange={function (e) { changeSubDept(e.target.value) }}
               className="w-full h-11 px-3.5 rounded-xl border bg-white text-slate-800 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 border-slate-300"
               style={{ fontSize: '15px' }}>
               <option value="">Select sub-department...</option>
               {deptSubDepts.map(function (sd) { return <option key={sd.id} value={String(sd.id)}>{sd.name}</option> })}
-            </select>
+            </SmartSelect>
           </div>
         )}
         {deptSubDepts.length > 0 && subDeptId && (
@@ -1286,12 +1287,12 @@ function RequisitionForm({ profile, editReq, editItems, onCancel, onSaved }) {
         {subDeptCats.length > 0 && reqType === 'inventory' && (
           <div>
             <label className="block text-[11.5px] font-bold uppercase tracking-[0.06em] text-slate-500 mb-1.5">Category</label>
-            <select value={categoryId} onChange={function (e) { changeCategory(e.target.value) }}
+            <SmartSelect value={categoryId} onChange={function (e) { changeCategory(e.target.value) }}
               className="w-full h-11 px-3.5 rounded-xl border bg-white text-slate-800 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 border-slate-300"
               style={{ fontSize: '15px' }}>
               <option value="">Select category...</option>
               {subDeptCats.map(function (c) { return <option key={c.id} value={String(c.id)}>{c.name}</option> })}
-            </select>
+            </SmartSelect>
           </div>
         )}
         <div className="@2xl:col-span-2">
@@ -1351,7 +1352,7 @@ function RequisitionForm({ profile, editReq, editItems, onCancel, onSaved }) {
             {eventsLoading && <p className="text-xs text-gray-400">Loading events...</p>}
             {eventDate && !eventsLoading && events.length === 0 && <p className="text-xs text-gray-400">No events on this date</p>}
             {events.length > 0 && (
-              <select value={eventId} onChange={function (e) { setEventId(e.target.value) }}
+              <SmartSelect value={eventId} onChange={function (e) { setEventId(e.target.value) }}
                 className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white"
                 style={{ fontSize: '16px' }}>
                 <option value="">Select event...</option>
@@ -1359,7 +1360,7 @@ function RequisitionForm({ profile, editReq, editItems, onCancel, onSaved }) {
                   var venueBit = (ev.venue_name || '') + ((ev.location && ev.location !== ev.venue_name) ? ' / ' + ev.location : '')
                   return <option key={ev.id} value={String(ev.id)}>{ev.event_name + ' · ' + venueBit}</option>
                 })}
-              </select>
+              </SmartSelect>
             )}
             {(function () {
               var sel = eventId ? events.filter(function (ev) { return String(ev.id) === eventId })[0] : null
@@ -1483,13 +1484,13 @@ function RequisitionForm({ profile, editReq, editItems, onCancel, onSaved }) {
                     maxLength="200"
                     className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
                     style={{ fontSize: '16px' }} />
-                  <select value={item.category_id}
+                  <SmartSelect value={item.category_id}
                     onChange={function (e) { updateCart(index, 'category_id', e.target.value) }}
                     className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white"
                     style={{ fontSize: '16px' }}>
                     <option value="">Category (optional)</option>
                     {categories.map(function (c) { return <option key={c.id} value={String(c.id)}>{c.name}</option> })}
-                  </select>
+                  </SmartSelect>
                 </div>
               )}
 
@@ -1504,12 +1505,12 @@ function RequisitionForm({ profile, editReq, editItems, onCancel, onSaved }) {
                 </div>
                 <div className="flex-1">
                   <label className="block text-[11px] text-gray-400 mb-0.5">Unit</label>
-                  <select value={item.unit}
+                  <SmartSelect value={item.unit}
                     onChange={function (e) { updateCart(index, 'unit', e.target.value) }}
                     className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white"
                     style={{ fontSize: '16px' }}>
                     {UNITS.map(function (u) { return <option key={u} value={u}>{u}</option> })}
-                  </select>
+                  </SmartSelect>
                 </div>
               </div>
 
@@ -1572,13 +1573,13 @@ function RequisitionForm({ profile, editReq, editItems, onCancel, onSaved }) {
                     return (
                       <div className="flex gap-2 items-end">
                         <div className="flex-1">
-                          <select value={alloc.venue_id}
+                          <SmartSelect value={alloc.venue_id}
                             onChange={function (e) { updateAllocation(index, aIdx, 'venue_id', e.target.value) }}
                             className="w-full px-2 py-1.5 border border-gray-200 rounded-md text-[12px] focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white"
                             style={{ fontSize: '16px' }}>
                             <option value="">Venue...</option>
                             {venues.map(function (v) { return <option key={v.id} value={String(v.id)}>{v.code ? v.code + ' — ' + v.name : v.name}</option> })}
-                          </select>
+                          </SmartSelect>
                         </div>
                         <div className="w-20">
                           <input type="number" min="0" step="any" inputMode="numeric" value={alloc.qty}
@@ -1669,7 +1670,7 @@ function RequisitionForm({ profile, editReq, editItems, onCancel, onSaved }) {
             return (
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Sub-Type</label>
-                <select value={expSubTypeId}
+                <SmartSelect value={expSubTypeId}
                   onChange={function (e) {
                     setExpSubTypeId(e.target.value)
                     setExpFieldValues({})
@@ -1680,7 +1681,7 @@ function RequisitionForm({ profile, editReq, editItems, onCancel, onSaved }) {
                   style={{ fontSize: '16px' }}>
                   <option value="">Select sub-type...</option>
                   {subTypesForType.map(function (st) { return <option key={st.id} value={String(st.id)}>{st.name}</option> })}
-                </select>
+                </SmartSelect>
               </div>
             )
           })()}
@@ -1796,40 +1797,40 @@ function RequisitionForm({ profile, editReq, editItems, onCancel, onSaved }) {
                   return (
                     <div className="space-y-2">
                       <div className="grid grid-cols-2 gap-2">
-                        <select value={alloc.departmentId}
+                        <SmartSelect value={alloc.departmentId}
                           onChange={function (e) { setExpAllocations(function (p) { return p.map(function (a, j) { return j === aIdx ? Object.assign({}, a, { departmentId: e.target.value, subDepartmentId: '', venue_id: '' }) : a }) }) }}
                           className="w-full px-2 py-2 border border-gray-200 rounded-md text-xs focus:outline-none focus:ring-2 focus:ring-amber-500 bg-gray-50"
                           style={{ fontSize: '16px' }}>
                           <option value="">Dept</option>
                           {departments.map(function (d) { return <option key={d.id} value={String(d.id)}>{d.name}</option> })}
-                        </select>
+                        </SmartSelect>
                         {isVenueDept ? (
-                          <select value={alloc.venue_id}
+                          <SmartSelect value={alloc.venue_id}
                             onChange={function (e) { setExpAllocations(function (p) { return p.map(function (a, j) { return j === aIdx ? Object.assign({}, a, { venue_id: e.target.value }) : a }) }) }}
                             className="w-full px-2 py-2 border border-gray-200 rounded-md text-xs focus:outline-none focus:ring-2 focus:ring-amber-500 bg-gray-50"
                             style={{ fontSize: '16px' }}>
                             <option value="">Venue</option>
                             {venues.map(function (v) { return <option key={v.id} value={String(v.id)}>{v.code || v.name}</option> })}
-                          </select>
+                          </SmartSelect>
                         ) : allocSubDepts.length > 0 ? (
-                          <select value={alloc.subDepartmentId}
+                          <SmartSelect value={alloc.subDepartmentId}
                             onChange={function (e) { setExpAllocations(function (p) { return p.map(function (a, j) { return j === aIdx ? Object.assign({}, a, { subDepartmentId: e.target.value }) : a }) }) }}
                             className="w-full px-2 py-2 border border-gray-200 rounded-md text-xs focus:outline-none focus:ring-2 focus:ring-amber-500 bg-gray-50"
                             style={{ fontSize: '16px' }}>
                             <option value="">Sub-dept</option>
                             {allocSubDepts.map(function (sd) { return <option key={sd.id} value={String(sd.id)}>{sd.name}</option> })}
-                          </select>
+                          </SmartSelect>
                         ) : <div />}
                       </div>
                       <div className={"grid gap-2 " + (isVenueDept ? "" : "grid-cols-2")}>
                         {!isVenueDept && (
-                          <select value={alloc.venue_id}
+                          <SmartSelect value={alloc.venue_id}
                             onChange={function (e) { setExpAllocations(function (p) { return p.map(function (a, j) { return j === aIdx ? Object.assign({}, a, { venue_id: e.target.value }) : a }) }) }}
                             className="w-full px-2 py-2 border border-gray-200 rounded-md text-xs focus:outline-none focus:ring-2 focus:ring-amber-500 bg-gray-50"
                             style={{ fontSize: '16px' }}>
                             <option value="">Venue</option>
                             {venues.map(function (v) { return <option key={v.id} value={String(v.id)}>{v.code || v.name}</option> })}
-                          </select>
+                          </SmartSelect>
                         )}
                         <input type="number" min="0" step="any" inputMode="decimal" value={alloc.amount}
                           onChange={function (e) { setExpAllocations(function (p) { return p.map(function (a, j) { return j === aIdx ? Object.assign({}, a, { amount: e.target.value }) : a }) }) }}

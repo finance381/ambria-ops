@@ -1,3 +1,4 @@
+import SmartSelect from '../../components/ui/SmartSelect'
 import { useState, useEffect, useRef, useCallback, useDeferredValue, memo } from 'react'
 import { pushBack } from '../../lib/backNav'
 import { supabase } from '../../lib/supabase'
@@ -1357,13 +1358,13 @@ function VendorLedger({ profile, onNavigateToExpenses, inAdmin }) {
                 </button>
               </div>
             )}
-            <select value={vendorPageSize}
+            <SmartSelect value={vendorPageSize}
               onChange={function (e) { setVendorPageSize(Number(e.target.value)); setVendorPage(0); scrollToTopOf(vendorListRef.current) }}
               aria-label="Vendors per page"
               style={{ fontSize: '13px' }}
               className="h-8 px-2 rounded-lg border border-slate-300 bg-white text-[12px] font-bold text-slate-700 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20">
               {VENDOR_PAGE_SIZES.map(function (n) { return <option key={n} value={n}>{n} / page</option> })}
-            </select>
+            </SmartSelect>
           </div>
         </div>
       )

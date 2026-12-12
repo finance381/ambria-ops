@@ -1,19 +1,23 @@
+import SmartSelect from '../../components/ui/SmartSelect'
 import React, { useState, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { supabase } from '../../lib/supabase'
 import { hasPerm } from '../../lib/permissions'
 import { appConfirm } from '../../components/ui/AppDialog'
 import { loadRateCardConfig, saveRateCardKey } from './rateCardData'
+import { useDragReorder, moveItem, DragHandle, DropLine } from '../../components/ui/DragReorder'
 
 /* ═══════════════════════════════════════════════════════
    RATE CARD EDITOR — Fully dynamic, admin-only
    All sections: add/remove items, responsive layout
    ═══════════════════════════════════════════════════════ */
 
+// Same indigo/slate palette as the rest of Masters. Key names kept from
+// the old maroon theme so every editor below picks the new colours up.
 var C = {
-  maroon: '#4A1111', maroon2: '#8B2D2D', gold: '#D4872C',
-  cream: '#F5E6D3', border: '#E8DDD0', muted: '#8B7355', bg: '#FAF7F5',
-  red: '#991B1B', green: '#166534', blue: '#0369A1',
+  maroon: '#0F172A', maroon2: '#4F46E5', gold: '#4F46E5',
+  cream: '#EEF2FF', border: '#E2E8F0', muted: '#64748B', bg: '#F8FAFC',
+  red: '#B91C1C', green: '#047857', blue: '#0369A1',
 }
 var TIERS = ['q', 't', 'f']
 var TIER_LABELS = ['Quote', 'Target', 'Floor']
@@ -37,8 +41,8 @@ function roundHalf(n) { return Math.round(n * 2) / 2 }
 
 function Card({ title, children, style }) {
   return (
-    <div style={Object.assign({ background: '#fff', borderRadius: 12, padding: 16, marginBottom: 12, border: '1px solid ' + C.border }, style || {})}>
-      {title && <div style={{ fontSize: 11, fontWeight: 700, color: C.maroon2, textTransform: 'uppercase', letterSpacing: 1.2, paddingBottom: 8, borderBottom: '2px solid ' + C.cream, marginBottom: 12 }}>{title}</div>}
+    <div style={Object.assign({ background: '#fff', borderRadius: 16, padding: 18, marginBottom: 14, border: '1px solid ' + C.border, boxShadow: '0 1px 2px rgba(15,23,42,0.04), 0 1px 3px rgba(15,23,42,0.06)' }, style || {})}>
+      {title && <div style={{ fontSize: 16, fontWeight: 800, color: C.maroon, letterSpacing: '-0.01em', paddingBottom: 10, borderBottom: '1px solid ' + C.border, marginBottom: 14 }}>{title}</div>}
       {children}
     </div>
   )
@@ -50,11 +54,12 @@ function Btn({ label, onClick, disabled, variant, style }) {
   var isSmall = variant === 'small' || variant === 'danger'
   return (
     <button onClick={onClick} disabled={disabled} style={Object.assign({
-      padding: isSmall ? '5px 10px' : '12px 16px', borderRadius: isSmall ? 7 : 10, cursor: 'pointer',
-      border: isPrimary ? 'none' : isDanger ? '1px solid #FCA5A5' : '1px solid ' + C.border,
-      background: isPrimary ? 'linear-gradient(135deg,#4A1111,#8B2D2D)' : isDanger ? '#FEF2F2' : '#fff',
-      color: isPrimary ? '#fff' : isDanger ? C.red : C.muted,
-      fontSize: isSmall ? 11 : 13, fontWeight: 700, opacity: disabled ? 0.5 : 1,
+      padding: isSmall ? '5px 10px' : '11px 16px', borderRadius: isSmall ? 7 : 10, cursor: disabled ? 'not-allowed' : 'pointer',
+      border: isPrimary ? 'none' : isDanger ? '1px solid #FECACA' : '1px solid ' + C.border,
+      background: isPrimary ? '#4F46E5' : isDanger ? '#FEF2F2' : '#fff',
+      color: isPrimary ? '#fff' : isDanger ? C.red : '#334155',
+      fontSize: isSmall ? 11 : 14, fontWeight: 700, opacity: disabled ? 0.5 : 1,
+      boxShadow: isPrimary ? '0 1px 2px rgba(79,70,229,0.25)' : 'none',
     }, style || {})}>{label}</button>
   )
 }
@@ -87,7 +92,7 @@ function Num({ value, onChange }) {
       onBlur={function () { focused.current = false; setText(value == null ? '' : String(value)) }}
       onInput={handleInput}
       style={{
-        width: '100%', padding: '7px 4px', borderRadius: 7, border: '1px solid ' + C.border,
+        width: '100%', padding: '8px 4px', borderRadius: 8, border: '1px solid ' + C.border,
         fontSize: 13, fontWeight: 600, textAlign: 'center', color: C.maroon, background: C.bg,
         fontFamily: 'inherit', outline: 'none', minWidth: 0,
       }} />
@@ -99,8 +104,8 @@ function TextIn({ value, onChange, placeholder, style }) {
     <input value={value || ''} placeholder={placeholder}
       onChange={function (e) { onChange(e.target.value) }}
       style={Object.assign({
-        padding: 8, borderRadius: 7, border: '1px solid ' + C.border,
-        fontSize: 12, fontWeight: 600, color: C.maroon, fontFamily: 'inherit', minWidth: 0, width: '100%',
+        padding: '8px 10px', borderRadius: 8, border: '1px solid ' + C.border,
+        fontSize: 13, fontWeight: 600, color: C.maroon, fontFamily: 'inherit', minWidth: 0, width: '100%', background: '#fff',
       }, style || {})} />
   )
 }
@@ -108,8 +113,8 @@ function TextIn({ value, onChange, placeholder, style }) {
 function AddRow({ label, onClick }) {
   return (
     <button onClick={onClick} style={{
-      width: '100%', padding: 10, borderRadius: 9, border: '2px dashed ' + C.border,
-      background: 'transparent', color: C.gold, fontSize: 12, fontWeight: 700, cursor: 'pointer',
+      width: '100%', padding: 10, borderRadius: 10, border: '1.5px dashed #C7D2FE',
+      background: '#F5F7FF', color: C.gold, fontSize: 13, fontWeight: 700, cursor: 'pointer',
       marginTop: 8,
     }}>+ {label}</button>
   )
@@ -135,15 +140,32 @@ function SaveToast({ message }) {
   ), document.body)
 }
 
-function RemoveBtn({ onClick }) {
+// Quiet grey trash icon that only turns red on hover, so a column of them
+// doesn't shout louder than the values beside it.
+function RemoveBtn({ onClick, label }) {
   return (
-    <button onClick={onClick} style={{
-      width: 22, height: 22, borderRadius: 6, border: '1px solid #FCA5A5',
-      background: '#FEF2F2', color: C.red, fontSize: 12, fontWeight: 700,
-      cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
-      flexShrink: 0,
-    }}>×</button>
+    <button type="button" onClick={onClick} title={label || 'Remove'} aria-label={label || 'Remove'}
+      className="w-8 h-8 shrink-0 rounded-lg flex items-center justify-center text-slate-400 hover:bg-rose-50 hover:text-rose-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300 transition-colors">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M3 6h18" /><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" /><path d="M10 11v6" /><path d="M14 11v6" />
+      </svg>
+    </button>
   )
+}
+
+// After an "Add …" button appends a row, scroll the new (last) row of that
+// card into view and put the cursor in its name field.
+function focusNewRow(btn) {
+  var root = btn && btn.closest('.rounded-2xl')
+  setTimeout(function () {
+    if (!root) return
+    var rows = root.querySelectorAll('[data-row]')
+    var last = rows[rows.length - 1]
+    if (!last) return
+    last.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    var inp = last.querySelector('input')
+    if (inp) { inp.focus({ preventScroll: true }); if (inp.select) inp.select() }
+  }, 60)
 }
 
 function TierGrid({ cats, children }) {
@@ -230,73 +252,97 @@ function CategoriesEditor({ config, onSave, saving }) {
 
 function EventTypesEditor({ config, onSave, saving }) {
   var [types, setTypes] = useState(clone(config.event_types || []))
+  var [q, setQ] = useState('')
   useEffect(function () { setTypes(clone(config.event_types || [])) }, [config.event_types])
 
   function upd(idx, field, val) { var d = clone(types); d[idx][field] = val; setTypes(d) }
   function addType() { setTypes(types.concat([{ label: '', icon: '', wedding: false, pinned: false }])) }
   function rmType(idx) { var d = clone(types); d.splice(idx, 1); setTypes(d) }
-  function moveUp(idx) { if (idx === 0) return; var d = clone(types); var t = d[idx]; d[idx] = d[idx - 1]; d[idx - 1] = t; setTypes(d) }
+  // Drag-to-reorder by the grip (off while searching: hidden rows would make the drop spot ambiguous).
+  var dr = useDragReorder(function (from, to) { setTypes(moveItem(types, from, to)) })
+
+  function toggleCell(on, onClick, label) {
+    return (
+      <button type="button" role="switch" aria-checked={!!on} aria-label={label} onClick={onClick}
+        className={'relative inline-flex w-9 h-5 rounded-full transition-colors ' + (on ? 'bg-indigo-600' : 'bg-slate-300')}>
+        <span className={'absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow-sm transition-transform ' + (on ? 'translate-x-4' : '')} />
+      </button>
+    )
+  }
+  var COLS = 'grid grid-cols-[52px_minmax(0,1fr)_60px_56px_32px] gap-2 items-center'
+  var needle = q.trim().toLowerCase()
+  // Rows keep their real index (upd/rmType/drag work on the full list).
+  // A row with no label yet stays visible so a just-added one isn't hidden.
+  var visible = types.map(function (t, idx) { return { t: t, idx: idx } }).filter(function (r) {
+    return !needle || !r.t.label || r.t.label.toLowerCase().indexOf(needle) !== -1
+  })
+  var HEAD = 'text-[10.5px] font-bold uppercase tracking-[0.08em] text-slate-500'
 
   return (
-    <Card title="Event Types">
-      <div style={{ fontSize: 11, color: C.muted, marginBottom: 10 }}>Manage event types for quotes. Toggle Wedding for wedding-tier pricing. Pinned types show as quick-select chips.</div>
-      <div style={{ display: 'grid', gridTemplateColumns: '28px 40px 1fr 56px 56px 22px 22px', gap: 4, alignItems: 'center', marginBottom: 6 }}>
-        <div style={{ fontSize: 9, fontWeight: 700, color: C.muted, textAlign: 'center' }}>#</div>
-        <div style={{ fontSize: 9, fontWeight: 700, color: C.muted, textAlign: 'center' }}>Icon</div>
-        <div style={{ fontSize: 9, fontWeight: 700, color: C.muted }}>Label</div>
-        <div style={{ fontSize: 9, fontWeight: 700, color: C.muted, textAlign: 'center' }}>Wedding</div>
-        <div style={{ fontSize: 9, fontWeight: 700, color: C.muted, textAlign: 'center' }}>Pinned</div>
-        <div /><div />
-      </div>
-      {types.map(function (t, idx) {
-        return (
-          <div key={idx} style={{ display: 'grid', gridTemplateColumns: '28px 40px 1fr 56px 56px 22px 22px', gap: 4, alignItems: 'center', marginBottom: 4 }}>
-            <div style={{ fontSize: 10, fontWeight: 700, color: C.muted, textAlign: 'center' }}>{idx}</div>
-            <input value={t.icon || ''} onChange={function (e) { upd(idx, 'icon', e.target.value) }}
-              placeholder="💍" maxLength={4}
-              style={{ padding: 4, borderRadius: 6, border: '1px solid ' + C.border, fontSize: 14, textAlign: 'center', width: '100%', fontFamily: 'inherit' }} />
-            <TextIn value={t.label} onChange={function (v) { upd(idx, 'label', v) }} placeholder="Event name" />
-            <div style={{ textAlign: 'center' }}>
-              <button onClick={function () { upd(idx, 'wedding', !t.wedding) }} style={{
-                width: 36, height: 24, borderRadius: 12, border: 'none', cursor: 'pointer',
-                background: t.wedding ? '#8B2D2D' : '#E8DDD0',
-                position: 'relative', transition: 'background 0.2s',
-              }}>
-                <div style={{
-                  width: 18, height: 18, borderRadius: 9, background: '#fff',
-                  position: 'absolute', top: 3, transition: 'left 0.2s',
-                  left: t.wedding ? 15 : 3,
-                }} />
-              </button>
+    <div className="bg-white rounded-2xl border border-slate-200 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_1px_3px_rgba(15,23,42,0.06)] overflow-hidden flex flex-col">
+      <div className="px-4 sm:px-5 py-4 border-b border-slate-100 space-y-3">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h3 className="text-[18px] font-extrabold text-slate-900 leading-tight">Event Types</h3>
+              <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 text-[12px] font-bold tabular-nums">{types.length}</span>
             </div>
-            <div style={{ textAlign: 'center' }}>
-              <button onClick={function () { upd(idx, 'pinned', !t.pinned) }} style={{
-                width: 36, height: 24, borderRadius: 12, border: 'none', cursor: 'pointer',
-                background: t.pinned ? '#D4872C' : '#E8DDD0',
-                position: 'relative', transition: 'background 0.2s',
-              }}>
-                <div style={{
-                  width: 18, height: 18, borderRadius: 9, background: '#fff',
-                  position: 'absolute', top: 3, transition: 'left 0.2s',
-                  left: t.pinned ? 15 : 3,
-                }} />
-              </button>
-            </div>
-            <button onClick={function () { moveUp(idx) }} style={{
-              width: 22, height: 22, borderRadius: 6, border: '1px solid ' + C.border,
-              background: '#fff', color: C.muted, fontSize: 11, fontWeight: 700,
-              cursor: idx === 0 ? 'default' : 'pointer', opacity: idx === 0 ? 0.3 : 1,
-              display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
-            }}>↑</button>
-            <RemoveBtn onClick={function () { rmType(idx) }} />
+            <p className="mt-0.5 text-[12.5px] font-medium text-slate-500">Wedding turns on wedding-tier pricing · Pinned shows as a quick chip on the quote</p>
           </div>
-        )
-      })}
-      <AddRow label="Add Event Type" onClick={addType} />
-      <div style={{ marginTop: 12 }}>
-        <Btn label="Save Event Types" variant="primary" onClick={function () { onSave('event_types', types) }} disabled={saving} style={{ width: '100%' }} />
+        </div>
+        <div className="relative">
+          <svg className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="7" /><path d="m21 21-4.3-4.3" /></svg>
+          <input value={q} onChange={function (e) { setQ(e.target.value) }} placeholder="Search event types..." aria-label="Search event types"
+            className="w-full h-9 pl-9 pr-8 rounded-lg border border-slate-200 bg-white text-[16px] sm:text-[13.5px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-indigo-400 focus:ring-4 focus:ring-indigo-500/10" />
+          {q && (
+            <button type="button" onClick={function () { setQ('') }} aria-label="Clear search"
+              className="absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full flex items-center justify-center text-slate-400 hover:bg-slate-100 hover:text-slate-700">×</button>
+          )}
+        </div>
       </div>
-    </Card>
+
+      <div className={COLS + ' px-4 sm:px-5 py-2 bg-slate-50 border-b border-slate-200'}>
+        <span className={HEAD + ' text-center'}>#</span>
+        <span className={HEAD + ' pl-3'}>Label</span>
+        <span className={HEAD + ' text-center'}>Wedding</span>
+        <span className={HEAD + ' text-center'}>Pinned</span>
+        <span />
+      </div>
+      <div className="divide-y divide-slate-100">
+        {visible.map(function (r) {
+          var t = r.t, idx = r.idx
+          return (
+            <div key={idx} data-row {...dr.rowProps(idx)} className={COLS + ' relative px-4 sm:px-5 py-1 transition-colors ' + (dr.isDragged(idx) ? 'bg-indigo-50/70 opacity-60' : 'hover:bg-slate-50/70')}>
+              <DropLine edge={dr.dropEdge(idx)} />
+              <span className="flex items-center gap-0.5">
+                <DragHandle {...dr.handleProps(idx, !!needle)} label={'Drag to reorder ' + (t.label || 'event type')} title={needle ? 'Clear search to reorder' : 'Drag to reorder'} />
+                <span className="w-5 text-center text-[12px] font-bold text-slate-400 tabular-nums">{idx + 1}</span>
+              </span>
+              <input value={t.label || ''} onChange={function (e) { upd(idx, 'label', e.target.value) }} placeholder="Event name" aria-label="Event name"
+                className="w-full min-w-0 h-9 px-3 rounded-lg border border-transparent bg-transparent text-[14px] font-semibold text-slate-900 placeholder:text-slate-400 hover:border-slate-200 focus:bg-white focus:border-indigo-400 focus:outline-none focus:ring-4 focus:ring-indigo-500/10" />
+              <div className="flex justify-center">{toggleCell(t.wedding, function () { upd(idx, 'wedding', !t.wedding) }, 'Wedding')}</div>
+              <div className="flex justify-center">{toggleCell(t.pinned, function () { upd(idx, 'pinned', !t.pinned) }, 'Pinned')}</div>
+              <div className="flex items-center justify-end">
+                <RemoveBtn onClick={function () { rmType(idx) }} label={'Remove ' + (t.label || 'event type')} />
+              </div>
+            </div>
+          )
+        })}
+        {visible.length === 0 && (
+          <p className="px-4 py-6 text-center text-[13px] font-medium text-slate-500">No event types match "{q.trim()}".</p>
+        )}
+      </div>
+
+      <div className="px-4 sm:px-5 py-3 border-t border-slate-100">
+        <button type="button" onClick={function (e) { setQ(''); addType(); focusNewRow(e.currentTarget) }}
+          className="w-full h-10 rounded-xl border-2 border-dashed border-indigo-200 bg-indigo-50/30 text-indigo-600 text-[13.5px] font-bold hover:bg-indigo-50 hover:border-indigo-300 transition-colors flex items-center justify-center gap-1.5">
+          <span className="text-[18px] leading-none">+</span> Add event type
+        </button>
+      </div>
+      <div className="mt-auto px-4 sm:px-5 py-3 bg-slate-50/70 border-t border-slate-200">
+        <Btn label={saving ? 'Saving...' : 'Save event types'} variant="primary" onClick={function () { onSave('event_types', types) }} disabled={saving} style={{ width: '100%' }} />
+      </div>
+    </div>
   )
 }
 
@@ -313,22 +359,45 @@ function InquiryModesEditor({ config, onSave, saving }) {
   function rmMode(idx) { var d = clone(modes); d.splice(idx, 1); setModes(d) }
 
   return (
-    <Card title="Inquiry Modes">
-      <div style={{ fontSize: 11, color: C.muted, marginBottom: 10 }}>Modes of inquiry shown in quote form dropdown. Maps to LMS fis_enq_mode.</div>
-      {modes.map(function (m, idx) {
-        return (
-          <div key={idx} style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 6 }}>
-            <div style={{ width: 24, textAlign: 'center', fontSize: 11, fontWeight: 700, color: C.muted, flexShrink: 0 }}>{idx}</div>
-            <TextIn value={m} onChange={function (v) { updMode(idx, v) }} placeholder="Mode name" style={{ flex: 1 }} />
-            {modes.length > 1 && <RemoveBtn onClick={function () { rmMode(idx) }} />}
-          </div>
-        )
-      })}
-      <AddRow label="Add Mode" onClick={addMode} />
-      <div style={{ marginTop: 12 }}>
-        <Btn label="Save Inquiry Modes" variant="primary" onClick={function () { onSave('inquiry_modes', modes) }} disabled={saving} style={{ width: '100%' }} />
+    <div className="bg-white rounded-2xl border border-slate-200 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_1px_3px_rgba(15,23,42,0.06)] overflow-hidden flex flex-col">
+      <div className="px-4 sm:px-5 py-4 border-b border-slate-100">
+        <div className="flex items-center gap-2">
+          <h3 className="text-[18px] font-extrabold text-slate-900 leading-tight">Inquiry Modes</h3>
+          <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 text-[12px] font-bold tabular-nums">{modes.length}</span>
+        </div>
+        <p className="mt-0.5 text-[12.5px] font-medium text-slate-500">Shown in the quote form's "Mode of inquiry" dropdown</p>
+        <p className="mt-2 flex items-start gap-1.5 rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-1.5 text-[12px] font-medium text-amber-800">
+          <span aria-hidden="true">⚠</span>
+          <span>The number is the code sent to LMS (fis_enq_mode). Removing a mode shifts the codes of every mode below it.</span>
+        </p>
       </div>
-    </Card>
+      <div className="grid grid-cols-[44px_minmax(0,1fr)_32px] gap-2 items-center px-4 sm:px-5 py-2 bg-slate-50 border-b border-slate-200">
+        <span className="text-[10.5px] font-bold uppercase tracking-[0.08em] text-slate-500 text-center">Code</span>
+        <span className="pl-3 text-[10.5px] font-bold uppercase tracking-[0.08em] text-slate-500">Mode</span>
+        <span />
+      </div>
+      <div className="divide-y divide-slate-100">
+        {modes.map(function (m, idx) {
+          return (
+            <div key={idx} data-row className="grid grid-cols-[44px_minmax(0,1fr)_32px] gap-2 items-center px-4 sm:px-5 py-1 hover:bg-slate-50/70 transition-colors">
+              <span className="mx-auto min-w-8 h-6 px-1.5 rounded-md bg-slate-100 text-[12px] font-bold text-slate-600 tabular-nums flex items-center justify-center">{idx}</span>
+              <input value={m || ''} onChange={function (e) { updMode(idx, e.target.value) }} placeholder="Mode name" aria-label="Mode name"
+                className="w-full min-w-0 h-9 px-3 rounded-lg border border-transparent bg-transparent text-[14px] font-semibold text-slate-900 placeholder:text-slate-400 hover:border-slate-200 focus:bg-white focus:border-indigo-400 focus:outline-none focus:ring-4 focus:ring-indigo-500/10" />
+              <div className="flex justify-end">{modes.length > 1 && <RemoveBtn onClick={function () { rmMode(idx) }} label={'Remove ' + (m || 'mode')} />}</div>
+            </div>
+          )
+        })}
+      </div>
+      <div className="px-4 sm:px-5 py-3 border-t border-slate-100">
+        <button type="button" onClick={function (e) { addMode(); focusNewRow(e.currentTarget) }}
+          className="w-full h-10 rounded-xl border-2 border-dashed border-indigo-200 bg-indigo-50/30 text-indigo-600 text-[13.5px] font-bold hover:bg-indigo-50 hover:border-indigo-300 transition-colors flex items-center justify-center gap-1.5">
+          <span className="text-[18px] leading-none">+</span> Add mode
+        </button>
+      </div>
+      <div className="mt-auto px-4 sm:px-5 py-3 bg-slate-50/70 border-t border-slate-200">
+        <Btn label={saving ? 'Saving...' : 'Save inquiry modes'} variant="primary" onClick={function () { onSave('inquiry_modes', modes) }} disabled={saving} style={{ width: '100%' }} />
+      </div>
+    </div>
   )
 }
 
@@ -339,6 +408,7 @@ function InquiryModesEditor({ config, onSave, saving }) {
 function VenuesEditor({ config, onSave, saving }) {
   var raw = config.venues || []
   var [draft, setDraft] = useState(clone(raw))
+  var [q, setQ] = useState('')
   useEffect(function () { setDraft(clone(config.venues || [])) }, [config.venues])
 
   function slugify(name) {
@@ -406,99 +476,205 @@ function VenuesEditor({ config, onSave, saving }) {
     onSave('venues', out)
   }
 
+  var subTotal = draft.reduce(function (n, p) { return n + ((p.sub_venues || []).length) }, 0)
+  // Always-visible light border so it's obvious every cell can be edited;
+  // it darkens on hover and turns indigo on focus.
+  var CELL = 'w-full min-w-0 h-9 px-2.5 rounded-lg border border-slate-200 bg-white shadow-[0_1px_0_rgba(15,23,42,0.03)] text-[16px] md:text-[13.5px] text-slate-900 placeholder:text-slate-400 placeholder:font-normal hover:border-slate-300 focus:outline-none focus:border-indigo-400 focus:ring-4 focus:ring-indigo-500/10 transition-colors'
+  var SEL = 'w-full min-w-0 h-9 pl-2.5 pr-7 rounded-lg border border-slate-200 bg-white text-[16px] md:text-[13px] font-semibold focus:outline-none focus:border-indigo-400 focus:ring-4 focus:ring-indigo-500/10'
+  var HEAD = 'text-[10.5px] font-bold uppercase tracking-[0.08em] text-slate-500'
+  var MLABEL = 'md:hidden block mb-1 ' + HEAD
+  var COLS = 'grid grid-cols-2 md:grid-cols-[minmax(0,2fr)_minmax(0,1.3fr)_88px_minmax(0,1.2fr)_minmax(0,1fr)_72px] gap-x-3 gap-y-2 md:items-center'
+
+  var needle = q.trim().toLowerCase()
+  function hit(v) { return !!v && String(v).toLowerCase().indexOf(needle) !== -1 }
+  // A parent shows if it (or any of its subs) matches; when only subs match,
+  // just those subs show under it. Unnamed rows always show so a newly added
+  // one isn't hidden by the search.
+  var rowsShown = draft.map(function (p, pIdx) {
+    var subs = (p.sub_venues || []).map(function (s, sIdx) { return { s: s, sIdx: sIdx } })
+    if (!needle || !p.name) return { p: p, pIdx: pIdx, subs: subs }
+    if (hit(p.name) || hit(p.location) || hit(p.id) || hit(p.lms_venue_id)) return { p: p, pIdx: pIdx, subs: subs }
+    var subHits = subs.filter(function (r) { return !r.s.name || hit(r.s.name) || hit(r.s.id) })
+    return subHits.length ? { p: p, pIdx: pIdx, subs: subHits } : null
+  }).filter(Boolean)
+
+  function decorSelect(value, onChange) {
+    return (
+      <SmartSelect value={value || ''} onChange={function (e) { onChange(e.target.value || null) }} className={SEL + ' text-slate-700'} aria-label="Décor">
+        {DECOR_OPTS.map(function (o) { return <option key={o.val} value={o.val}>{o.label}</option> })}
+      </SmartSelect>
+    )
+  }
+  function statusSelect(value, onChange) {
+    var ph = value === 'placeholder'
+    return (
+      <div className="relative">
+        <span className={'absolute left-2.5 top-1/2 -translate-y-1/2 w-2 h-2 rounded-full pointer-events-none ' + (ph ? 'bg-amber-500' : 'bg-emerald-500')} />
+        <SmartSelect value={value || 'live'} onChange={function (e) { onChange(e.target.value) }} aria-label="Status"
+          className={SEL + ' pl-6 ' + (ph ? 'text-amber-700 bg-amber-50/60 border-amber-200' : 'text-emerald-700 bg-emerald-50/50 border-emerald-200')}>
+          <option value="live">Live</option>
+          <option value="placeholder">Placeholder</option>
+        </SmartSelect>
+      </div>
+    )
+  }
+  function iconBtn(title, onClick, path, danger) {
+    return (
+      <button type="button" onClick={onClick} title={title} aria-label={title}
+        className={'w-8 h-8 shrink-0 rounded-lg flex items-center justify-center text-slate-400 transition-colors ' +
+          (danger ? 'hover:bg-rose-50 hover:text-rose-600' : 'hover:bg-indigo-50 hover:text-indigo-600')}>
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={path} /></svg>
+      </button>
+    )
+  }
+  var TRASH = 'M3 6h18 M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2 M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6 M10 11v6 M14 11v6'
+  var PLUS = 'M12 5v14 M5 12h14'
+
+  // Name box with the venue's id tucked inside it on the right, so a row
+  // stays one line tall instead of growing a second line for the id.
+  function nameInput(value, id, placeholder, onChange, bold) {
+    return (
+      <div className="relative">
+        <input value={value || ''} onChange={function (e) { onChange(e.target.value) }} placeholder={placeholder} aria-label={placeholder}
+          className={CELL + ' pr-28 ' + (bold ? '!font-bold' : 'font-semibold')} />
+        <span title={id ? 'id: ' + id : 'id is made from the name on save'}
+          className={'absolute right-2 top-1/2 -translate-y-1/2 max-w-[45%] truncate h-5 px-1.5 rounded inline-flex items-center text-[11.5px] font-semibold pointer-events-auto ' +
+            (id ? 'bg-slate-100 text-slate-500' : 'bg-amber-50 text-amber-600')}>
+          {id || 'new'}
+        </span>
+      </div>
+    )
+  }
+
   return (
-    <Card title="Venues">
-      {draft.map(function (p, pIdx) {
-        var hasSubs = Array.isArray(p.sub_venues) && p.sub_venues.length > 0
-        return (
-          <div key={pIdx} style={{
-            marginBottom: 10, padding: 12, borderRadius: 10,
-            border: '1px solid ' + (hasSubs ? C.maroon : C.border),
-            background: p.status === 'placeholder' ? '#F9F5F0' : '#fff',
-          }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, gap: 8 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, flexWrap: 'wrap' }}>
-                <div style={{ fontSize: 10, fontWeight: 700, color: C.muted, letterSpacing: 1 }}>PARENT</div>
-                {p.id && <div style={{ fontSize: 10, fontWeight: 600, color: C.maroon, background: '#FFF8F0', padding: '2px 6px', borderRadius: 4 }}>{p.id}</div>}
-                <div style={{ fontSize: 10, color: hasSubs ? C.maroon : '#5F5E5A' }}>
-                  {hasSubs ? p.sub_venues.length + ' sub-venues · prices per sub' : 'no subs · prices here'}
+    <div className="bg-white rounded-2xl border border-slate-200 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_1px_3px_rgba(15,23,42,0.06)] overflow-hidden">
+      <div className="px-4 sm:px-5 py-4 flex flex-wrap items-center gap-3 border-b border-slate-100">
+        <div className="min-w-0 mr-auto">
+          <h3 className="text-[18px] font-extrabold text-slate-900 leading-tight">Venues</h3>
+          <p className="mt-0.5 text-[12.5px] font-medium text-slate-500">
+            {draft.length} parent venue{draft.length === 1 ? '' : 's'} · {subTotal} sub-venue{subTotal === 1 ? '' : 's'}
+          </p>
+        </div>
+        <div className="relative w-full sm:w-64 order-last sm:order-none">
+          <svg className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="7" /><path d="m21 21-4.3-4.3" /></svg>
+          <input value={q} onChange={function (e) { setQ(e.target.value) }} placeholder="Search venues..." aria-label="Search venues"
+            className="w-full h-9 pl-9 pr-8 rounded-lg border border-slate-200 bg-white text-[16px] sm:text-[13.5px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-indigo-400 focus:ring-4 focus:ring-indigo-500/10" />
+          {q && <button type="button" onClick={function () { setQ('') }} aria-label="Clear search" className="absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full flex items-center justify-center text-slate-400 hover:bg-slate-100 hover:text-slate-700">×</button>}
+        </div>
+        <button type="button" onClick={function () { setQ(''); addParent() }}
+          className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-indigo-600 text-white text-[13px] font-bold shadow-sm hover:bg-indigo-700 transition-colors">
+          <span className="text-[16px] leading-none">+</span> Add parent venue
+        </button>
+      </div>
+
+      {/* Column headings, once, instead of a label over every field */}
+      <div className={COLS + ' hidden md:grid px-5 py-2.5 bg-slate-50 border-b border-slate-200'}>
+        <span className={HEAD}>Venue</span>
+        <span className={HEAD}>Location</span>
+        <span className={HEAD}>LMS ID</span>
+        <span className={HEAD}>Décor</span>
+        <span className={HEAD}>Status</span>
+        <span />
+      </div>
+
+      {/* Each parent venue is its own card, so one group never runs into the next */}
+      <div className="p-3 md:p-4 space-y-3 bg-slate-100/60">
+        {rowsShown.map(function (r, gi) {
+          var p = r.p, pIdx = r.pIdx
+          var hasSubs = Array.isArray(p.sub_venues) && p.sub_venues.length > 0
+          return (
+            <div key={pIdx} className="relative rounded-xl border border-slate-200 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.05)] overflow-hidden">
+              <span aria-hidden="true" className="absolute left-0 top-0 bottom-0 w-1 bg-indigo-500" />
+              {/* Parent row */}
+              <div className={COLS + ' px-3 md:px-5 py-3'}>
+                <div className="col-span-2 md:col-span-1 min-w-0">
+                  <span className={MLABEL}>Venue</span>
+                  {nameInput(p.name, p.id, 'Venue name', function (v) { updParent(pIdx, 'name', v) }, true)}
+                </div>
+                <div>
+                  <span className={MLABEL}>Location</span>
+                  <input value={p.location || ''} onChange={function (e) { updParent(pIdx, 'location', e.target.value) }} placeholder="Add location" aria-label="Location" className={CELL + ' font-medium'} />
+                </div>
+                <div>
+                  <span className={MLABEL}>LMS ID</span>
+                  <input value={p.lms_venue_id || ''} onChange={function (e) { updParent(pIdx, 'lms_venue_id', e.target.value) }} placeholder="—" aria-label="LMS venue ID" className={CELL + ' tabular-nums font-medium'} />
+                </div>
+                {hasSubs ? (
+                  <div className="hidden md:flex col-span-2 items-center">
+                    <span className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full bg-indigo-50 text-indigo-700 text-[12px] font-bold">
+                      {p.sub_venues.length} sub-venues · prices set on each
+                    </span>
+                  </div>
+                ) : (
+                  <>
+                    <div>
+                      <span className={MLABEL}>Décor</span>
+                      {decorSelect(p.decor_mode, function (v) { updParent(pIdx, 'decor_mode', v) })}
+                    </div>
+                    <div>
+                      <span className={MLABEL}>Status</span>
+                      {statusSelect(p.status, function (v) { updParent(pIdx, 'status', v) })}
+                    </div>
+                  </>
+                )}
+                <div className="col-span-2 md:col-span-1 flex items-center justify-end gap-0.5">
+                  {!hasSubs && iconBtn('Add sub-venue (makes this a grouped parent)', function () { addSub(pIdx) }, PLUS)}
+                  {draft.length > 1 && iconBtn('Remove parent venue', function () { rmParent(pIdx) }, TRASH, true)}
                 </div>
               </div>
-              {draft.length > 1 && <RemoveBtn onClick={function () { rmParent(pIdx) }} />}
-            </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8, marginBottom: 8 }}>
-              <TextIn value={p.name} onChange={function (v) { updParent(pIdx, 'name', v) }} placeholder="Parent name" />
-              <TextIn value={p.location} onChange={function (v) { updParent(pIdx, 'location', v) }} placeholder="Location" />
-              <TextIn value={p.lms_venue_id || ''} onChange={function (v) { updParent(pIdx, 'lms_venue_id', v) }} placeholder="LMS venue ID" />
-            </div>
-
-            {!hasSubs && (
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 8 }}>
-                <select value={p.decor_mode || ''}
-                  onChange={function (e) { updParent(pIdx, 'decor_mode', e.target.value || null) }}
-                  style={{ padding: 8, borderRadius: 7, border: '1px solid ' + C.border, fontSize: 16, color: C.muted, background: '#fff', fontFamily: 'inherit' }}>
-                  {DECOR_OPTS.map(function (o) { return <option key={o.val} value={o.val}>{o.label}</option> })}
-                </select>
-                <select value={p.status || 'live'}
-                  onChange={function (e) { updParent(pIdx, 'status', e.target.value) }}
-                  style={{ padding: 8, borderRadius: 7, border: '1px solid ' + C.border, fontSize: 16, color: p.status === 'placeholder' ? '#D97706' : C.green, background: '#fff', fontFamily: 'inherit' }}>
-                  <option value="live">Live</option>
-                  <option value="placeholder">Placeholder</option>
-                </select>
-              </div>
-            )}
-
-            {hasSubs && (
-              <div style={{ background: '#FAF7F5', borderRadius: 8, padding: 10, marginTop: 4 }}>
-                <div style={{ fontSize: 10, fontWeight: 700, color: C.maroon, letterSpacing: 1, marginBottom: 8 }}>SUB-VENUES</div>
-                {p.sub_venues.map(function (s, sIdx) {
-                  return (
-                    <div key={sIdx} style={{
-                      background: s.status === 'placeholder' ? '#F9F5F0' : '#fff',
-                      border: '1px solid ' + C.border, borderRadius: 8, padding: 10, marginBottom: 6,
-                    }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 }}>
-                        <div style={{ fontSize: 10, fontWeight: 600, color: s.id ? C.muted : '#B45309', background: s.id ? '#fff' : '#FEF3C7', padding: '2px 6px', borderRadius: 4, flex: 1 }}>
-                          {s.id || '(id from name)'}
+              {/* Sub-venues sit in the same columns as the parent above */}
+              {hasSubs && (
+                <div className="pt-1.5 pb-2 bg-slate-50 border-t border-slate-200">
+                  {r.subs.map(function (sr, si) {
+                    var s = sr.s, sIdx = sr.sIdx
+                    var last = si === r.subs.length - 1 && needle
+                    return (
+                      <div key={sIdx} className={COLS + ' px-3 md:px-5 py-1.5'}>
+                        <div className="col-span-2 md:col-span-1 min-w-0 relative pl-6">
+                          <span aria-hidden="true" className={'absolute left-2 -top-1.5 w-3 border-l-2 border-slate-300 ' + (last ? 'h-[calc(50%+6px)]' : '-bottom-1.5')} />
+                          <span aria-hidden="true" className="absolute left-2 top-1/2 w-3 border-t-2 border-slate-300" />
+                          {nameInput(s.name, s.id, 'Sub-venue name', function (v) { updSub(pIdx, sIdx, 'name', v) }, false)}
                         </div>
-                        <RemoveBtn onClick={function () { rmSub(pIdx, sIdx) }} />
+                        <span className="hidden md:block" />
+                        <span className="hidden md:block" />
+                        <div>
+                          <span className={MLABEL}>Décor</span>
+                          {decorSelect(s.decor_mode, function (v) { updSub(pIdx, sIdx, 'decor_mode', v) })}
+                        </div>
+                        <div>
+                          <span className={MLABEL}>Status</span>
+                          {statusSelect(s.status, function (v) { updSub(pIdx, sIdx, 'status', v) })}
+                        </div>
+                        <div className="col-span-2 md:col-span-1 flex items-center justify-end">
+                          {iconBtn('Remove sub-venue', function () { rmSub(pIdx, sIdx) }, TRASH, true)}
+                        </div>
                       </div>
-                      <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr 1fr', gap: 6 }}>
-                        <TextIn value={s.name} onChange={function (v) { updSub(pIdx, sIdx, 'name', v) }} placeholder="Sub-venue name" />
-                        <select value={s.decor_mode || ''}
-                          onChange={function (e) { updSub(pIdx, sIdx, 'decor_mode', e.target.value || null) }}
-                          style={{ padding: 7, borderRadius: 6, border: '1px solid ' + C.border, fontSize: 16, color: C.muted, background: '#fff', fontFamily: 'inherit' }}>
-                          {DECOR_OPTS.map(function (o) { return <option key={o.val} value={o.val}>{o.label}</option> })}
-                        </select>
-                        <select value={s.status || 'live'}
-                          onChange={function (e) { updSub(pIdx, sIdx, 'status', e.target.value) }}
-                          style={{ padding: 7, borderRadius: 6, border: '1px solid ' + C.border, fontSize: 16, color: s.status === 'placeholder' ? '#D97706' : C.green, background: '#fff', fontFamily: 'inherit' }}>
-                          <option value="live">Live</option>
-                          <option value="placeholder">Placeholder</option>
-                        </select>
-                      </div>
+                    )
+                  })}
+                  {!needle && (
+                    <div className="px-3 md:px-5 py-1 relative">
+                      <span aria-hidden="true" className="absolute left-5 md:left-7 -top-1.5 h-[calc(50%+6px)] w-3 border-l-2 border-b-2 border-slate-300 rounded-bl-md" />
+                      <button type="button" onClick={function () { addSub(pIdx) }}
+                        className="ml-6 inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[12.5px] font-bold text-indigo-600 hover:bg-indigo-50 transition-colors">
+                        <span className="text-[15px] leading-none">+</span> Add sub-venue
+                      </button>
                     </div>
-                  )
-                })}
-                <AddRow label="Add sub-venue" onClick={function () { addSub(pIdx) }} />
-              </div>
-            )}
+                  )}
+                </div>
+              )}
+            </div>
+          )
+        })}
+        {rowsShown.length === 0 && (
+          <p className="px-5 py-10 text-center text-[13px] font-medium text-slate-500">No venues match "{q.trim()}".</p>
+        )}
+      </div>
 
-            {!hasSubs && (
-              <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px dashed ' + C.border }}>
-                <button onClick={function () { addSub(pIdx) }} style={{
-                  width: '100%', padding: 6, borderRadius: 6, border: '1px dashed #D4872C',
-                  background: 'transparent', color: '#D4872C', fontSize: 11, fontFamily: 'inherit', cursor: 'pointer',
-                }}>+ Add sub-venue (converts to grouped)</button>
-              </div>
-            )}
-          </div>
-        )
-      })}
-      <AddRow label="Add Parent Venue" onClick={addParent} />
-      <Btn label="Save Venues" variant="primary" onClick={handleSave} disabled={saving} style={{ width: '100%', marginTop: 12 }} />
-    </Card>
+      <div className="px-4 sm:px-5 py-3 bg-slate-50/70 border-t border-slate-200">
+        <Btn label={saving ? 'Saving...' : 'Save Venues'} variant="primary" onClick={handleSave} disabled={saving} style={{ width: '100%' }} />
+      </div>
+    </div>
   )
 }
 
@@ -509,18 +685,17 @@ function VenuesEditor({ config, onSave, saving }) {
 function CollapsibleSection({ title, subtitle, defaultOpen, children }) {
   var [open, setOpen] = useState(!!defaultOpen)
   return (
-    <div style={{ marginBottom: 14, borderRadius: 9, background: '#FFF8F0', border: '1px solid ' + C.border, overflow: 'hidden' }}>
-      <button onClick={function () { setOpen(!open) }} style={{
-        width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10,
-        padding: 10, background: 'transparent', border: 'none', cursor: 'pointer', textAlign: 'left',
-      }}>
-        <div>
-          <div style={{ fontSize: 11, fontWeight: 700, color: C.maroon, letterSpacing: 0.5 }}>{title}</div>
-          {subtitle && <div style={{ fontSize: 10, color: C.muted, marginTop: 2 }}>{subtitle}</div>}
+    <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+      <button type="button" onClick={function () { setOpen(!open) }} aria-expanded={open}
+        className="w-full flex items-center justify-between gap-3 px-4 py-3 text-left hover:bg-slate-50/70 transition-colors">
+        <div className="min-w-0">
+          <p className="text-[14px] font-extrabold text-slate-900">{title}</p>
+          {subtitle && <p className="mt-0.5 text-[12px] text-slate-500">{subtitle}</p>}
         </div>
-        <span style={{ fontSize: 11, fontWeight: 700, color: C.maroon2, flexShrink: 0, transform: open ? 'rotate(180deg)' : 'none', transition: 'transform .15s' }}>▾</span>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"
+          className={'shrink-0 text-slate-400 transition-transform ' + (open ? 'rotate-180' : '')}><path d="m6 9 6 6 6-6" /></svg>
       </button>
-      {open && <div style={{ padding: '0 10px 10px' }}>{children}</div>}
+      {open && <div className="px-4 pb-4 pt-4 bg-slate-50/50 border-t border-slate-100">{children}</div>}
     </div>
   )
 }
@@ -846,181 +1021,177 @@ function RentalsEditor({ config, onSave, saving }) {
   var vd = padRental(draft[selV] || emptyRental())
   var selLeaf = leaves.find(function (lf) { return lf.id === selV })
   var selPct = getTierPct(selV)
+  var selGroup = groups.find(function (g) { return g.items.some(function (it) { return it.id === selV }) })
+  // Where this venue's numbers get auto-filled from, so nobody edits a grid
+  // that the next Pushpanjali change will overwrite.
+  var autoFrom = null
+  if (selV && pushLeafId && selV !== pushLeafId) {
+    if (manaktalaIds.indexOf(selV) !== -1) autoFrom = { off: offsetPM, name: 'Manaktala' }
+    if (exoticaIds.indexOf(selV) !== -1) autoFrom = { off: offsetPE, name: 'Exotica' }
+  }
+
+  var SUB = 'text-[12px] text-slate-500 leading-snug'
+  function offsetTile(title, desc, value, onChange, key) {
+    return (
+      <div className="rounded-xl border border-slate-200 bg-white p-3.5 flex flex-col gap-3">
+        <div className="min-w-0">
+          <p className="text-[13.5px] font-bold text-slate-900">{title}</p>
+          {desc && <p className={SUB + ' mt-0.5'}>{desc}</p>}
+        </div>
+        <div className="mt-auto flex items-center gap-2">
+          <div className="relative w-28">
+            <Num value={value} onChange={onChange} />
+            <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] font-bold text-slate-400 pointer-events-none">₹L</span>
+          </div>
+          <button type="button" onClick={function () { onSave(key, value) }} disabled={saving}
+            className="h-9 px-3.5 rounded-lg border border-slate-200 bg-white text-[12.5px] font-bold text-slate-700 hover:bg-slate-50 hover:border-slate-300 disabled:opacity-50 transition-colors">
+            Save
+          </button>
+        </div>
+      </div>
+    )
+  }
 
   return (
-    <Card title="Rental Rates (₹L)">
-      <CollapsibleSection title="CASCADE OFFSETS" subtitle="King's → Perfect → Filler, and Pushpanjali as the base for Manaktala/Exotica" defaultOpen={true}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 10, marginBottom: 10 }}>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontSize: 12, fontWeight: 700, color: C.maroon2 }}>King's → Perfect offset (₹L)</div>
-            <div style={{ fontSize: 10, color: C.muted, marginTop: 1 }}>Flat subtraction, shared by every venue and sub-venue. Filling a King's cell autofills Perfect as King's − this.</div>
-          </div>
-          <div style={{ width: 80, flexShrink: 0 }}>
-            <Num value={offset} onChange={updateOffset} />
-          </div>
-          <Btn label="Save" variant="small" onClick={function () { onSave('rental_perfect_offset', offset) }} disabled={saving} />
+    <div className="bg-white rounded-2xl border border-slate-200 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_1px_3px_rgba(15,23,42,0.06)] overflow-hidden">
+      <div className="px-4 sm:px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="text-[18px] font-extrabold text-slate-900 leading-tight">Rental Rates</h3>
+          <p className="mt-0.5 text-[12.5px] font-medium text-slate-500">All amounts in ₹ lakh · pick a venue, then fill its grid</p>
         </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14 }}>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontSize: 12, fontWeight: 700, color: C.maroon2 }}>Perfect → Filler offset (₹L)</div>
-            <div style={{ fontSize: 10, color: C.muted, marginTop: 1 }}>Flat subtraction, shared by every venue and sub-venue. Filling a Perfect cell (directly, or via King's) autofills Filler as Perfect − this.</div>
-          </div>
-          <div style={{ width: 80, flexShrink: 0 }}>
-            <Num value={offsetPF} onChange={updateOffsetPF} />
-          </div>
-          <Btn label="Save" variant="small" onClick={function () { onSave('rental_filler_offset', offsetPF) }} disabled={saving} />
-        </div>
-
-        <div style={{ paddingTop: 10, borderTop: '1px dashed ' + C.border }}>
-          <div style={{ fontSize: 11, fontWeight: 700, color: C.maroon, letterSpacing: 0.5, marginBottom: 8 }}>PUSHPANJALI AS BASE</div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ fontSize: 12, fontWeight: 700, color: C.maroon2 }}>Pushpanjali → Manaktala offset (₹L)</div>
-              <div style={{ fontSize: 10, color: C.muted, marginTop: 1 }}>Flat subtraction off every Pushpanjali cell. Editing Pushpanjali's grid autofills every Manaktala sub-venue as Pushpanjali − this.</div>
-            </div>
-            <div style={{ width: 80, flexShrink: 0 }}>
-              <Num value={offsetPM} onChange={updateOffsetPM} />
-            </div>
-            <Btn label="Save" variant="small" onClick={function () { onSave('rental_pushpanjali_manaktala_offset', offsetPM) }} disabled={saving} />
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ fontSize: 12, fontWeight: 700, color: C.maroon2 }}>Pushpanjali → Exotica offset (₹L)</div>
-              <div style={{ fontSize: 10, color: C.muted, marginTop: 1 }}>Flat subtraction off every Pushpanjali cell. Editing Pushpanjali's grid autofills every Exotica sub-venue as Pushpanjali − this.</div>
-            </div>
-            <div style={{ width: 80, flexShrink: 0 }}>
-              <Num value={offsetPE} onChange={updateOffsetPE} />
-            </div>
-            <Btn label="Save" variant="small" onClick={function () { onSave('rental_pushpanjali_exotica_offset', offsetPE) }} disabled={saving} />
-          </div>
-          {!pushLeafId && (
-            <div style={{ fontSize: 10, color: C.red, marginTop: 8 }}>No venue matching "Pushpanjali" found — this won't autofill until one exists.</div>
-          )}
-        </div>
-      </CollapsibleSection>
-
-      <CollapsibleSection title="LUNCH SESSION OVERRIDES" subtitle="Same four cascades as above, applied only to the Lunch slot's own column. Leave at 0 to fall back to the main offsets." defaultOpen={false}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 10, marginBottom: 10 }}>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontSize: 12, fontWeight: 700, color: C.maroon2 }}>King's → Perfect (Lunch, ₹L)</div>
-          </div>
-          <div style={{ width: 80, flexShrink: 0 }}>
-            <Num value={offsetLunch} onChange={updateOffsetLunch} />
-          </div>
-          <Btn label="Save" variant="small" onClick={function () { onSave('rental_perfect_offset_lunch', offsetLunch) }} disabled={saving} />
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontSize: 12, fontWeight: 700, color: C.maroon2 }}>Perfect → Filler (Lunch, ₹L)</div>
-          </div>
-          <div style={{ width: 80, flexShrink: 0 }}>
-            <Num value={offsetPFLunch} onChange={updateOffsetPFLunch} />
-          </div>
-          <Btn label="Save" variant="small" onClick={function () { onSave('rental_filler_offset_lunch', offsetPFLunch) }} disabled={saving} />
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontSize: 12, fontWeight: 700, color: C.maroon2 }}>Pushpanjali → Manaktala (Lunch, ₹L)</div>
-          </div>
-          <div style={{ width: 80, flexShrink: 0 }}>
-            <Num value={offsetPMLunch} onChange={updateOffsetPMLunch} />
-          </div>
-          <Btn label="Save" variant="small" onClick={function () { onSave('rental_pushpanjali_manaktala_offset_lunch', offsetPMLunch) }} disabled={saving} />
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontSize: 12, fontWeight: 700, color: C.maroon2 }}>Pushpanjali → Exotica (Lunch, ₹L)</div>
-          </div>
-          <div style={{ width: 80, flexShrink: 0 }}>
-            <Num value={offsetPELunch} onChange={updateOffsetPELunch} />
-          </div>
-          <Btn label="Save" variant="small" onClick={function () { onSave('rental_pushpanjali_exotica_offset_lunch', offsetPELunch) }} disabled={saving} />
-        </div>
-        {lunchIdx === -1 && (
-          <div style={{ fontSize: 10, color: C.red, marginTop: 8 }}>No slot named "Lunch" found — these overrides won't apply to anything until one exists.</div>
-        )}
-      </CollapsibleSection>
-
-      <div style={{ marginBottom: 14, padding: 10, background: C.bg, borderRadius: 8 }}>
-        {groups.map(function (g, gi) {
-          return (
-            <div key={gi} style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap', marginBottom: gi === groups.length - 1 ? 0 : 8 }}>
-              <span style={{ fontSize: 10, fontWeight: 700, color: C.muted, letterSpacing: 1, marginRight: 4, minWidth: 90 }}>{(g.parent || '').toUpperCase()}</span>
-              {g.items.map(function (it) {
-                var on = selV === it.id
-                var isPh = it.status === 'placeholder'
-                return (
-                  <button key={it.id} onClick={function () { setSelV(it.id) }} style={{
-                    padding: '6px 11px', borderRadius: 8, border: '2px solid ' + (on ? C.maroon2 : C.border),
-                    background: on ? C.cream : (isPh ? '#F9F5F0' : '#fff'),
-                    color: on ? C.maroon : (isPh ? '#888' : C.muted),
-                    fontSize: 11, fontWeight: on ? 700 : 600, cursor: 'pointer', opacity: isPh ? 0.7 : 1,
-                  }}>{it.name}{isPh ? ' · placeholder' : ''}</button>
-                )
-              })}
-            </div>
-          )
-        })}
-
-        {selLeaf && (
-          <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px dashed ' + C.border }}>
-            <div style={{ fontSize: 10, fontWeight: 700, color: C.maroon, letterSpacing: 1, marginBottom: 8 }}>
-              TARGET/FLOOR % — {selLeaf.name.toUpperCase()} ONLY
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8, flexWrap: 'wrap' }}>
-              <div style={{ flex: 1, minWidth: 140 }}>
-                <div style={{ fontSize: 11, fontWeight: 700, color: C.maroon2 }}>Quote → Target (%)</div>
-                <div style={{ fontSize: 9, color: C.muted }}>Filling any Quote cell autofills that row's Target.</div>
-              </div>
-              <div style={{ width: 70, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 4 }}>
-                <Num value={Math.round(selPct.target * 10000) / 100} onChange={function (v) { updateVenueTierPct('target', v / 100) }} />
-                <span style={{ fontSize: 11, fontWeight: 700, color: C.muted }}>%</span>
-              </div>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10, flexWrap: 'wrap' }}>
-              <div style={{ flex: 1, minWidth: 140 }}>
-                <div style={{ fontSize: 11, fontWeight: 700, color: C.maroon2 }}>Target → Floor (%)</div>
-                <div style={{ fontSize: 9, color: C.muted }}>Filling any Quote cell also autofills that row's Floor, off the Target it just computed.</div>
-              </div>
-              <div style={{ width: 70, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 4 }}>
-                <Num value={Math.round(selPct.floor * 10000) / 100} onChange={function (v) { updateVenueTierPct('floor', v / 100) }} />
-                <span style={{ fontSize: 11, fontWeight: 700, color: C.muted }}>%</span>
-              </div>
-            </div>
-            <Btn label={'Save % for ' + selLeaf.name} variant="small" onClick={function () { onSave('rental_tier_pct', tierPct) }} disabled={saving} style={{ width: '100%' }} />
-          </div>
-        )}
+        <button type="button" onClick={applyToAllVenues} disabled={saving}
+          className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg border border-slate-200 bg-white text-[13px] font-bold text-slate-700 hover:bg-slate-50 hover:border-slate-300 disabled:opacity-50 transition-colors">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8" /><path d="M21 3v5h-5" /></svg>
+          Apply all offsets to all venues
+        </button>
       </div>
 
-      <Btn label="Apply all offsets to all venues now" onClick={applyToAllVenues} disabled={saving} style={{ width: '100%', marginBottom: 16 }} />
+      <div className="p-4 sm:p-5 space-y-5">
+        {/* Venue picker, grouped by parent */}
+        <div className="flex flex-wrap gap-2.5">
+          {groups.map(function (g, gi) {
+            return (
+              <div key={gi} className="rounded-xl border border-slate-200 bg-slate-50/70 px-2.5 pt-2 pb-2.5">
+                <p className="px-0.5 mb-1.5 text-[10.5px] font-bold uppercase tracking-[0.08em] text-slate-500">{g.parent}</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {g.items.map(function (it) {
+                    var on = selV === it.id
+                    var isPh = it.status === 'placeholder'
+                    return (
+                      <button key={it.id} type="button" onClick={function () { setSelV(it.id) }}
+                        className={'h-8 px-3 rounded-lg text-[13px] font-bold transition-colors ' +
+                          (on ? 'bg-indigo-600 text-white shadow-sm'
+                            : isPh ? 'bg-white text-slate-400 border border-dashed border-slate-300 hover:text-slate-600'
+                              : 'bg-white text-slate-700 border border-slate-200 hover:border-indigo-300 hover:text-indigo-700')}>
+                        {it.name}{isPh && <span className="ml-1 font-semibold text-[11px]">· placeholder</span>}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            )
+          })}
+        </div>
 
-      {cats.map(function (cat, catIdx) {
-        var slotCols = '56px ' + slots.map(function () { return '1fr' }).join(' ')
-        return (
-          <div key={catIdx} style={{ marginBottom: 18 }}>
-            <div style={{ fontSize: 12, fontWeight: 700, color: cat.color || C.muted, marginBottom: 6 }}>{cat.label}</div>
-            <div style={{ display: 'grid', gridTemplateColumns: slotCols, gap: 5, alignItems: 'center' }}>
-              <div />
-              {slots.map(function (s, si) {
-                return <div key={si} style={{ fontSize: 10, fontWeight: 700, color: C.muted, textAlign: 'center' }}>{s}</div>
-              })}
-              {TIERS.map(function (tier, ti) {
+        {selLeaf && (
+          <div className="rounded-2xl border border-indigo-100 bg-gradient-to-b from-indigo-50/60 to-white">
+            {/* Selected venue: name, where it auto-fills from, its own % */}
+            <div className="px-4 py-3.5 flex flex-wrap items-end justify-between gap-4 border-b border-indigo-100/70">
+              <div className="min-w-0">
+                <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-indigo-500">{selGroup && selGroup.parent !== selLeaf.name ? selGroup.parent : 'Venue'}</p>
+                <h4 className="text-[20px] font-extrabold text-slate-900 leading-tight">{selLeaf.name}</h4>
+                {autoFrom ? (
+                  <p className="mt-1 inline-flex items-center gap-1.5 text-[12px] font-semibold text-amber-700 bg-amber-50 ring-1 ring-amber-200 rounded-md px-2 py-0.5">
+                    Auto-filled from Pushpanjali − {autoFrom.off} ₹L. Edits here are overwritten when Pushpanjali changes.
+                  </p>
+                ) : selV === pushLeafId ? (
+                  <p className="mt-1 text-[12px] font-medium text-slate-500">Base grid: Manaktala and Exotica sub-venues fill from this.</p>
+                ) : null}
+              </div>
+              <div className="flex flex-wrap items-end gap-3">
+                <div>
+                  <p className="mb-1 text-[11px] font-bold text-slate-600" title="Filling any Quote cell autofills that row's Target">Quote → Target</p>
+                  <div className="relative w-24">
+                    <Num value={Math.round(selPct.target * 10000) / 100} onChange={function (v) { updateVenueTierPct('target', v / 100) }} />
+                    <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[12px] font-bold text-slate-400 pointer-events-none">%</span>
+                  </div>
+                </div>
+                <div>
+                  <p className="mb-1 text-[11px] font-bold text-slate-600" title="Floor is worked out off the Target just computed">Target → Floor</p>
+                  <div className="relative w-24">
+                    <Num value={Math.round(selPct.floor * 10000) / 100} onChange={function (v) { updateVenueTierPct('floor', v / 100) }} />
+                    <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[12px] font-bold text-slate-400 pointer-events-none">%</span>
+                  </div>
+                </div>
+                <button type="button" onClick={function () { onSave('rental_tier_pct', tierPct) }} disabled={saving}
+                  className="h-9 px-3.5 rounded-lg border border-indigo-200 bg-white text-[12.5px] font-bold text-indigo-700 hover:bg-indigo-50 disabled:opacity-50 transition-colors">
+                  Save %
+                </button>
+              </div>
+            </div>
+
+            {/* Rate grid: one card per category, side by side on wide screens */}
+            <div className="p-4 grid gap-3 grid-cols-1 lg:grid-cols-3">
+              {cats.map(function (cat, catIdx) {
+                var cols = '64px repeat(' + slots.length + ', minmax(0,1fr))'
                 return (
-                  <React.Fragment key={tier}>
-                    <div style={{ fontSize: 10, fontWeight: 700, color: TIER_COLORS[ti] }}>{TIER_LABELS[ti]}</div>
-                    {slots.map(function (s, si) {
-                      return <Num key={si} value={vd[tier][catIdx] ? vd[tier][catIdx][si] : 0} onChange={function (v) { updateCell(tier, catIdx, si, v) }} />
-                    })}
-                  </React.Fragment>
+                  <div key={catIdx} className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+                    <div className="px-3.5 py-2.5 flex items-center gap-2 border-b border-slate-100">
+                      <span className="w-2.5 h-2.5 rounded-full" style={{ background: cat.color || C.muted }} />
+                      <span className="text-[14px] font-extrabold text-slate-900">{cat.label}</span>
+                    </div>
+                    <div className="p-3" style={{ display: 'grid', gridTemplateColumns: cols, gap: 6, alignItems: 'center' }}>
+                      <span />
+                      {slots.map(function (s, si) {
+                        return <span key={si} className="text-center text-[11px] font-bold text-slate-500 truncate">{s}</span>
+                      })}
+                      {TIERS.map(function (tier, ti) {
+                        return (
+                          <React.Fragment key={tier}>
+                            <span className="text-[12px] font-bold" style={{ color: TIER_COLORS[ti] }}>{TIER_LABELS[ti]}</span>
+                            {slots.map(function (s, si) {
+                              return <Num key={si} value={vd[tier][catIdx] ? vd[tier][catIdx][si] : 0} onChange={function (v) { updateCell(tier, catIdx, si, v) }} />
+                            })}
+                          </React.Fragment>
+                        )
+                      })}
+                    </div>
+                  </div>
                 )
               })}
             </div>
           </div>
-        )
-      })}
-      <Btn label="Save Rentals" variant="primary" onClick={function () { onSave('rentals', draft) }} disabled={saving} style={{ width: '100%', marginTop: 8 }} />
-    </Card>
+        )}
+
+        <CollapsibleSection title="Cascade offsets" subtitle="King's → Perfect → Filler, and Pushpanjali as the base for Manaktala / Exotica. Shared by every venue." defaultOpen={false}>
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            {offsetTile("King's → Perfect", "Filling a King's cell autofills Perfect as King's − this.", offset, updateOffset, 'rental_perfect_offset')}
+            {offsetTile('Perfect → Filler', 'Filling a Perfect cell autofills Filler as Perfect − this.', offsetPF, updateOffsetPF, 'rental_filler_offset')}
+            {offsetTile('Pushpanjali → Manaktala', 'Every Manaktala sub-venue = Pushpanjali − this.', offsetPM, updateOffsetPM, 'rental_pushpanjali_manaktala_offset')}
+            {offsetTile('Pushpanjali → Exotica', 'Every Exotica sub-venue = Pushpanjali − this.', offsetPE, updateOffsetPE, 'rental_pushpanjali_exotica_offset')}
+          </div>
+          {!pushLeafId && (
+            <p className="mt-3 text-[12px] font-semibold text-rose-600">No venue matching "Pushpanjali" found — the Pushpanjali offsets won't autofill until one exists.</p>
+          )}
+        </CollapsibleSection>
+
+        <CollapsibleSection title="Lunch session overrides" subtitle="Same four offsets, applied only to the Lunch column. Leave at 0 to use the main offsets." defaultOpen={false}>
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            {offsetTile("King's → Perfect", null, offsetLunch, updateOffsetLunch, 'rental_perfect_offset_lunch')}
+            {offsetTile('Perfect → Filler', null, offsetPFLunch, updateOffsetPFLunch, 'rental_filler_offset_lunch')}
+            {offsetTile('Pushpanjali → Manaktala', null, offsetPMLunch, updateOffsetPMLunch, 'rental_pushpanjali_manaktala_offset_lunch')}
+            {offsetTile('Pushpanjali → Exotica', null, offsetPELunch, updateOffsetPELunch, 'rental_pushpanjali_exotica_offset_lunch')}
+          </div>
+          {lunchIdx === -1 && (
+            <p className="mt-3 text-[12px] font-semibold text-rose-600">No slot named "Lunch" found — these overrides won't apply until one exists.</p>
+          )}
+        </CollapsibleSection>
+      </div>
+
+      <div className="px-4 sm:px-5 py-3 bg-slate-50/70 border-t border-slate-200">
+        <Btn label={saving ? 'Saving...' : 'Save Rentals'} variant="primary" onClick={function () { onSave('rentals', draft) }} disabled={saving} style={{ width: '100%' }} />
+      </div>
+    </div>
   )
 }
 
@@ -1087,64 +1258,80 @@ function DJEditor({ config, onSave, saving }) {
     setDraft(d)
   }
 
-  return (
-    <>
-      <div style={{ display: 'flex', gap: 6, marginBottom: 14, flexWrap: 'wrap' }}>
-        {DJ_SECTIONS.map(function (s, idx) {
-          var on = subTab === idx
-          var isPh = s.status === 'placeholder'
-          return (
-            <button key={idx} onClick={function () { setSubTab(idx) }} style={{
-              padding: '7px 12px', borderRadius: 9, border: '2px solid ' + (on ? C.gold : C.border),
-              background: on ? '#FFF8F0' : (isPh ? '#F9F5F0' : '#fff'),
-              color: on ? C.gold : (isPh ? '#888' : C.muted),
-              fontSize: 12, fontWeight: 700, cursor: 'pointer', opacity: isPh ? 0.7 : 1,
-            }}>{s.label}{isPh ? ' · placeholder' : ''}</button>
-          )
-        })}
-      </div>
+  function saveDj() {
+    if (!sec.key) return
+    var merged = Object.assign({}, config.dj || {})
+    merged[sec.key] = draft
+    onSave('dj', merged)
+  }
+  var labels = draft.labels || []
 
-      <Card title={sec.label + ' DJ Rates (₹L)'}>
-        <div style={{ marginBottom: 12 }}>
-          {(draft.labels || []).map(function (l, i) {
+  return (
+    <div className="bg-white rounded-2xl border border-slate-200 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_1px_3px_rgba(15,23,42,0.06)] overflow-hidden">
+      <div className="px-4 sm:px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="text-[18px] font-extrabold text-slate-900 leading-tight">DJ Rates</h3>
+          <p className="mt-0.5 text-[12.5px] font-medium text-slate-500">All amounts in ₹ lakh · one set per venue, shared by its sub-venues</p>
+        </div>
+        <div className="inline-flex flex-wrap gap-1 p-1 rounded-xl bg-slate-100">
+          {DJ_SECTIONS.map(function (s, idx) {
+            var on = subTab === idx
+            var isPh = s.status === 'placeholder'
             return (
-              <div key={i} style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 6 }}>
-                <TextIn value={l} onChange={function (v) { updateLabel(i, v) }} style={{ flex: 1 }} />
-                {draft.labels.length > 1 && <RemoveBtn onClick={function () { rmOption(i) }} />}
-              </div>
+              <button key={idx} type="button" onClick={function () { setSubTab(idx) }}
+                className={'h-8 px-3.5 rounded-lg text-[13px] font-bold transition-colors ' +
+                  (on ? 'bg-white text-indigo-700 shadow-sm' : isPh ? 'text-slate-400 hover:text-slate-600' : 'text-slate-600 hover:text-slate-900')}>
+                {s.label}{isPh && <span className="ml-1 text-[11px] font-semibold">· placeholder</span>}
+              </button>
             )
           })}
-          <AddRow label="Add DJ Option" onClick={addOption} />
         </div>
+      </div>
 
-        {(draft.labels || []).map(function (optLabel, optIdx) {
+      <div className="p-4 sm:p-5 grid gap-4 grid-cols-1 lg:grid-cols-2">
+        {labels.map(function (optLabel, optIdx) {
           return (
-            <div key={optIdx} style={{ marginBottom: 18 }}>
-              <div style={{ fontSize: 12, fontWeight: 700, color: C.maroon2, marginBottom: 6 }}>{optLabel}</div>
-              <TierGrid>
+            <div key={optIdx} data-row className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+              <div className="px-3 py-2.5 flex items-center gap-2 bg-slate-50/70 border-b border-slate-100">
+                <span className="w-7 h-7 shrink-0 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 18V5l12-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="16" r="3" /></svg>
+                </span>
+                <input value={optLabel || ''} onChange={function (e) { updateLabel(optIdx, e.target.value) }} placeholder="Option name" aria-label="DJ option name"
+                  className="flex-1 min-w-0 h-9 px-2.5 rounded-lg border border-slate-200 bg-white text-[16px] sm:text-[14px] font-bold text-slate-900 placeholder:text-slate-400 hover:border-slate-300 focus:outline-none focus:border-indigo-400 focus:ring-4 focus:ring-indigo-500/10" />
+                {labels.length > 1 && <RemoveBtn onClick={function () { rmOption(optIdx) }} label="Remove DJ option" />}
+              </div>
+              <div className="p-3" style={{ display: 'grid', gridTemplateColumns: '112px repeat(3, minmax(0,1fr))', gap: 6, alignItems: 'center' }}>
+                <span />
+                {TIER_LABELS.map(function (l, i) {
+                  return <span key={i} className="text-center text-[11.5px] font-bold" style={{ color: TIER_COLORS[i] }}>{l}</span>
+                })}
                 {cats.map(function (cat, catIdx) {
                   return (
                     <React.Fragment key={catIdx}>
-                      <div style={{ fontSize: 10, fontWeight: 600, color: cat.color || C.muted }}>{cat.label}</div>
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <span className="w-2 h-2 shrink-0 rounded-full" style={{ background: cat.color || C.muted }} />
+                        <span className="text-[12.5px] font-bold text-slate-700 truncate" title={cat.label}>{cat.label}</span>
+                      </span>
                       {TIERS.map(function (tier) {
                         return <Num key={tier} value={(draft[tier][optIdx] || [])[catIdx] || 0} onChange={function (v) { updateTiered(tier, optIdx, catIdx, v) }} />
                       })}
                     </React.Fragment>
                   )
                 })}
-              </TierGrid>
+              </div>
             </div>
           )
         })}
+        <button type="button" onClick={function (e) { addOption(); focusNewRow(e.currentTarget) }}
+          className="lg:col-span-2 h-11 rounded-xl border-2 border-dashed border-indigo-200 bg-indigo-50/30 text-indigo-600 text-[13.5px] font-bold hover:bg-indigo-50 hover:border-indigo-300 transition-colors flex items-center justify-center gap-1.5">
+          <span className="text-[18px] leading-none">+</span> Add DJ option
+        </button>
+      </div>
 
-        <Btn label={'Save ' + sec.label + ' DJ'} variant="primary" onClick={function () {
-          if (!sec.key) return
-          var merged = Object.assign({}, config.dj || {})
-          merged[sec.key] = draft
-          onSave('dj', merged)
-        }} disabled={saving} style={{ width: '100%', marginTop: 8 }} />
-      </Card>
-    </>
+      <div className="px-4 sm:px-5 py-3 bg-slate-50/70 border-t border-slate-200">
+        <Btn label={saving ? 'Saving...' : 'Save ' + sec.label + ' DJ'} variant="primary" onClick={saveDj} disabled={saving} style={{ width: '100%' }} />
+      </div>
+    </div>
   )
 }
 
@@ -1179,44 +1366,70 @@ function TTDEditor({ config, onSave, saving }) {
 
   var tabs = [{ k: 'ttd', l: 'Default' }, { k: 'ttd_restro', l: 'Restro' }]
 
+  var tierLabels = draft.labels || []
+  var COLS = 'grid grid-cols-[28px_minmax(0,1fr)_104px_32px] md:grid-cols-[28px_minmax(0,1fr)_120px_32px] gap-2.5 items-center'
+
   return (
-    <Card title="Time-to-Date Discounts">
-      <div style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
-        {tabs.map(function (t, i) {
-          var on = subTab === i
-          return (<button key={t.k} onClick={function () { setSubTab(i) }} style={{
-            flex: 1, padding: '8px 12px', borderRadius: 8, fontSize: 12, fontWeight: 700,
-            border: '2px solid ' + (on ? C.gold : C.border),
-            background: on ? '#FFF8F0' : '#fff', color: on ? C.maroon : C.muted, cursor: 'pointer',
-          }}>{t.l}</button>)
-        })}
+    <div className="bg-white rounded-2xl border border-slate-200 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_1px_3px_rgba(15,23,42,0.06)] overflow-hidden">
+      <div className="px-4 sm:px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="text-[18px] font-extrabold text-slate-900 leading-tight">Time-to-Date Discounts</h3>
+          <p className="mt-0.5 text-[12.5px] font-medium text-slate-500">
+            Discount on rental only · {subTab === 0 ? 'all non-Restro venues' : 'Restro venues only'}
+          </p>
+        </div>
+        <div className="inline-flex gap-1 p-1 rounded-xl bg-slate-100">
+          {tabs.map(function (t, i) {
+            var on = subTab === i
+            return (
+              <button key={t.k} type="button" onClick={function () { setSubTab(i) }}
+                className={'h-8 px-4 rounded-lg text-[13px] font-bold transition-colors ' +
+                  (on ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-600 hover:text-slate-900')}>
+                {t.l}
+              </button>
+            )
+          })}
+        </div>
       </div>
-      <div style={{ fontSize: 11, color: C.muted, marginBottom: 10 }}>Applied to rental only. {subTab === 0 ? 'Non-Restro venues.' : 'Restro venues only.'} Enter discount as percentage.</div>
-      {(draft.labels || []).map(function (label, idx) {
-        var pct = Math.round((draft.discounts[idx] || 0) * 10000) / 100
-        return (
-          <div key={idx} style={{
-            display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8,
-            padding: '8px 10px', borderRadius: 9, border: '1px solid ' + C.border,
-          }}>
-            <TextIn value={label} onChange={function (v) { updateLabel(idx, v) }} style={{ flex: 1 }} />
-            <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0, width: 80 }}>
-              <input type="number" inputMode="decimal" step="0.5" value={pct}
-                onInput={function (e) { updateDiscount(idx, +e.target.value || 0) }}
-                style={{
-                  width: '100%', padding: '7px 4px', borderRadius: 7, border: '1px solid ' + C.border,
-                  fontSize: 13, fontWeight: 700, textAlign: 'center', color: pct > 0 ? C.red : C.green, background: C.bg,
-                  fontFamily: 'inherit', outline: 'none',
-                }} />
-              <span style={{ fontSize: 12, fontWeight: 700, color: C.muted }}>%</span>
-            </div>
-            {draft.labels.length > 1 && <RemoveBtn onClick={function () { rmTier(idx) }} />}
-          </div>
-        )
-      })}
-      <AddRow label="Add TTD Tier" onClick={addTier} />
-      <Btn label={'Save ' + (subTab === 0 ? 'Default' : 'Restro') + ' TTD'} variant="primary" onClick={function () { onSave(key, draft) }} disabled={saving} style={{ width: '100%', marginTop: 12 }} />
-    </Card>
+
+      <div className="p-4 sm:p-5">
+        <div className={COLS + ' px-3 pb-2 text-[11px] font-bold uppercase tracking-wide text-slate-400'}>
+          <span>#</span>
+          <span>Booking window</span>
+          <span className="text-center">Discount</span>
+          <span />
+        </div>
+
+        <div className="rounded-xl border border-slate-200 divide-y divide-slate-100 overflow-hidden">
+          {tierLabels.map(function (label, idx) {
+            var pct = Math.round((draft.discounts[idx] || 0) * 10000) / 100
+            return (
+              <div key={idx} data-row className={COLS + ' px-3 py-2.5 bg-white hover:bg-slate-50/60 transition-colors'}>
+                <span className="w-7 h-7 rounded-lg bg-slate-100 text-slate-500 text-[12px] font-bold flex items-center justify-center">{idx + 1}</span>
+                <input value={label || ''} onChange={function (e) { updateLabel(idx, e.target.value) }} placeholder="e.g. 3 months" aria-label="Tier name"
+                  className="w-full min-w-0 h-9 px-2.5 rounded-lg border border-slate-200 bg-white text-[16px] sm:text-[14px] font-semibold text-slate-900 placeholder:text-slate-400 hover:border-slate-300 focus:outline-none focus:border-indigo-400 focus:ring-4 focus:ring-indigo-500/10" />
+                <div className={'flex items-center h-9 rounded-lg border bg-white focus-within:border-indigo-400 focus-within:ring-4 focus-within:ring-indigo-500/10 ' + (pct > 0 ? 'border-rose-200' : 'border-emerald-200')}>
+                  <input type="number" inputMode="decimal" step="0.5" value={pct} aria-label="Discount percent"
+                    onInput={function (e) { updateDiscount(idx, +e.target.value || 0) }}
+                    className={'w-full min-w-0 h-full pl-2 bg-transparent text-center text-[16px] sm:text-[14px] font-extrabold tabular-nums focus:outline-none ' + (pct > 0 ? 'text-rose-600' : 'text-emerald-600')} />
+                  <span className="pr-2.5 text-[13px] font-bold text-slate-400">%</span>
+                </div>
+                {tierLabels.length > 1 ? <RemoveBtn onClick={function () { rmTier(idx) }} label="Remove tier" /> : <span />}
+              </div>
+            )
+          })}
+        </div>
+
+        <button type="button" onClick={function (e) { addTier(); focusNewRow(e.currentTarget) }}
+          className="mt-3 w-full h-11 rounded-xl border-2 border-dashed border-indigo-200 bg-indigo-50/30 text-indigo-600 text-[13.5px] font-bold hover:bg-indigo-50 hover:border-indigo-300 transition-colors flex items-center justify-center gap-1.5">
+          <span className="text-[18px] leading-none">+</span> Add TTD tier
+        </button>
+      </div>
+
+      <div className="px-4 sm:px-5 py-3 bg-slate-50/70 border-t border-slate-200">
+        <Btn label={saving ? 'Saving...' : 'Save ' + (subTab === 0 ? 'Default' : 'Restro') + ' TTD'} variant="primary" onClick={function () { onSave(key, draft) }} disabled={saving} style={{ width: '100%' }} />
+      </div>
+    </div>
   )
 }
 
@@ -1298,85 +1511,129 @@ function MenuEditor({ config, onSave, saving }) {
     setMenu(d)
   }
 
-  var fl = { fontSize: 10, fontWeight: 600, color: C.muted, marginBottom: 3 }
+  var menuLabels = menu.labels || []
+  var COLS = 'grid grid-cols-2 md:grid-cols-[28px_minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_128px_32px] gap-x-3 gap-y-2 md:items-center'
+  var MOBILE_LBL = 'md:hidden text-[11px] font-bold uppercase tracking-wide text-slate-400 mb-1'
 
   return (
-    <>
-      <Card title={'Menu Rates (' + variantLabel + ')'}>
-        <div style={{ display: 'flex', gap: 6, marginBottom: 12, padding: 4, background: C.bg, borderRadius: 9, border: '1px solid ' + C.border, alignItems: 'center' }}>
-          <button onClick={function () { setVariant('qc') }} style={{
-            flex: 1, padding: '7px 10px', borderRadius: 7, fontSize: 11, fontWeight: 700, cursor: 'pointer',
-            border: 'none', background: variant === 'qc' ? '#fff' : 'transparent',
-            color: variant === 'qc' ? C.maroon2 : C.muted,
-            boxShadow: variant === 'qc' ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
-            fontFamily: 'inherit',
-          }}>Quote Calc</button>
-          <button onClick={function () { setVariant('lms') }} style={{
-            flex: 1, padding: '7px 10px', borderRadius: 7, fontSize: 11, fontWeight: 700, cursor: 'pointer',
-            border: 'none', background: variant === 'lms' ? '#fff' : 'transparent',
-            color: variant === 'lms' ? C.maroon2 : C.muted,
-            boxShadow: variant === 'lms' ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
-            fontFamily: 'inherit',
-          }}>LMS Push</button>
-          {variant === 'lms' && (
-            <button onClick={copyFromQc} title="Copy structure + rates from Quote Calc" style={{
-              padding: '7px 10px', borderRadius: 7, fontSize: 11, fontWeight: 700, cursor: 'pointer',
-              border: '1px solid ' + C.gold, background: '#FFF8F0', color: C.gold, fontFamily: 'inherit', whiteSpace: 'nowrap',
-            }}>Copy from QC</button>
-          )}
+    <div className="bg-white rounded-2xl border border-slate-200 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_1px_3px_rgba(15,23,42,0.06)] overflow-hidden">
+      <div className="px-4 sm:px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="text-[18px] font-extrabold text-slate-900 leading-tight">Menu Rates</h3>
+          <p className="mt-0.5 text-[12.5px] font-medium text-slate-500">
+            {variant === 'qc' ? 'Rates used by the Quote Calculator' : 'Rates pushed to LMS'} · ₹ per head unless noted
+          </p>
         </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {variant === 'lms' && (
+            <button type="button" onClick={copyFromQc} title="Copy structure + rates from Quote Calc"
+              className="h-9 px-3 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 text-[12.5px] font-bold hover:bg-indigo-100 transition-colors">
+              Copy from Quote Calc
+            </button>
+          )}
+          <div className="inline-flex gap-1 p-1 rounded-xl bg-slate-100">
+            {[{ k: 'qc', l: 'Quote Calc' }, { k: 'lms', l: 'LMS Push' }].map(function (t) {
+              var on = variant === t.k
+              return (
+                <button key={t.k} type="button" onClick={function () { setVariant(t.k) }}
+                  className={'h-8 px-4 rounded-lg text-[13px] font-bold transition-colors ' +
+                    (on ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-600 hover:text-slate-900')}>
+                  {t.l}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14, padding: 10, borderRadius: 9, background: C.bg, border: '1px solid ' + C.border }}>
-          <div style={{ fontSize: 12, fontWeight: 700, color: C.maroon2, flex: 1 }}>NV Upgrade (₹/hd)</div>
-          <div style={{ width: 80 }}>
+      <div className="p-4 sm:p-5">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-100 bg-gradient-to-r from-rose-50 to-white px-4 py-3">
+          <div className="flex items-center gap-2.5">
+            <span className="w-8 h-8 rounded-lg bg-white border border-rose-200 flex items-center justify-center" aria-hidden="true">
+              <span className="w-3.5 h-3.5 border-2 border-rose-600 rounded-[3px] flex items-center justify-center"><span className="w-1.5 h-1.5 rounded-full bg-rose-600" /></span>
+            </span>
+            <div>
+              <div className="text-[13.5px] font-bold text-slate-900">Non-veg upgrade</div>
+              <div className="text-[12px] font-medium text-slate-500">Added per head on top of any menu</div>
+            </div>
+          </div>
+          <div className="w-36 flex items-center gap-1.5 rounded-lg border border-rose-200 bg-white pl-3 pr-1 py-1 [&_input]:!bg-white [&_input]:!border-transparent">
+            <span className="text-[13px] font-bold text-rose-500">₹</span>
             <Num value={menu.nv_upgrade} onChange={function (v) { var d = clone(menu); d.nv_upgrade = v; setMenu(d) }} />
           </div>
         </div>
 
-        {(menu.labels || []).map(function (label, idx) {
-          return (
-            <div key={idx} style={{ marginBottom: 10, padding: 12, borderRadius: 10, border: '1px solid ' + C.border }}>
-              <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 10 }}>
-                <TextIn value={label} onChange={function (v) { updArr('labels', idx, v) }} style={{ flex: 1, fontWeight: 700 }} />
-                {menu.labels.length > 1 && <RemoveBtn onClick={function () { rmMenu(idx) }} />}
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8, marginBottom: 8 }}>
-                <div><div style={fl}>Base Rate (₹/hd)</div><Num value={menu.base_rate[idx]} onChange={function (v) { updArr('base_rate', idx, v) }} /></div>
-                <div><div style={fl}>Flat Add (₹L)</div><Num value={menu.flat_add[idx]} onChange={function (v) { updArr('flat_add', idx, v) }} /></div>
-                <div><div style={fl}>Max Pax (0=∞)</div><Num value={menu.max_pax[idx]} onChange={function (v) { updArr('max_pax', idx, v) }} /></div>
-              </div>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <button onClick={function () { toggleRestroOnly(idx) }}
-                  style={{
-                    padding: '5px 12px', borderRadius: 7, fontSize: 11, fontWeight: 700, cursor: 'pointer',
-                    border: '2px solid ' + (menu.restro_only[idx] ? C.maroon : C.border),
-                    background: menu.restro_only[idx] ? '#FBECEC' : '#fff',
-                    color: menu.restro_only[idx] ? C.maroon : C.muted,
-                  }}>{menu.restro_only[idx] ? '🍽️ Restro Only: YES' : 'Restro Only: NO'}</button>
-              </div>
-              {menu.restro_only[idx] && nonRestroParents.length > 0 && (
-                <div style={{ marginTop: 10, padding: 8, borderRadius: 7, background: C.bg, border: '1px dashed ' + C.border }}>
-                  <div style={{ fontSize: 10, color: C.muted, marginBottom: 6, fontWeight: 600 }}>Also available on (overrides):</div>
-                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+        <div className={COLS + ' hidden md:grid px-3 pb-2 text-[11px] font-bold uppercase tracking-wide text-slate-400'}>
+          <span>#</span>
+          <span>Menu</span>
+          <span className="text-center">Base rate ₹/hd</span>
+          <span className="text-center">Flat add ₹L</span>
+          <span className="text-center">Max pax</span>
+          <span className="text-center">Restro only</span>
+          <span />
+        </div>
+
+        <div className="rounded-xl border border-slate-200 divide-y divide-slate-100 overflow-hidden">
+          {menuLabels.map(function (label, idx) {
+            var ro = !!menu.restro_only[idx]
+            return (
+              <div key={idx} data-row className="px-3 py-3 bg-white hover:bg-slate-50/60 transition-colors">
+                <div className={COLS}>
+                  <span className="hidden md:flex w-7 h-7 rounded-lg bg-slate-100 text-slate-500 text-[12px] font-bold items-center justify-center">{idx + 1}</span>
+                  <div className="col-span-2 md:col-span-1 flex items-center gap-2 min-w-0">
+                    <input value={label || ''} onChange={function (e) { updArr('labels', idx, e.target.value) }} placeholder="Menu name" aria-label="Menu name"
+                      className="w-full min-w-0 h-9 px-2.5 rounded-lg border border-slate-200 bg-white text-[16px] sm:text-[14px] font-bold text-slate-900 placeholder:text-slate-400 hover:border-slate-300 focus:outline-none focus:border-indigo-400 focus:ring-4 focus:ring-indigo-500/10" />
+                    <span className="md:hidden">{menuLabels.length > 1 && <RemoveBtn onClick={function () { rmMenu(idx) }} label="Remove menu" />}</span>
+                  </div>
+                  <div><div className={MOBILE_LBL}>Base rate ₹/hd</div><Num value={menu.base_rate[idx]} onChange={function (v) { updArr('base_rate', idx, v) }} /></div>
+                  <div><div className={MOBILE_LBL}>Flat add ₹L</div><Num value={menu.flat_add[idx]} onChange={function (v) { updArr('flat_add', idx, v) }} /></div>
+                  <div>
+                    <div className={MOBILE_LBL}>Max pax</div>
+                    <Num value={menu.max_pax[idx]} onChange={function (v) { updArr('max_pax', idx, v) }} />
+                    {!(menu.max_pax[idx] > 0) && <div className="mt-0.5 text-center text-[10.5px] font-semibold text-slate-400">no limit</div>}
+                  </div>
+                  <div className="flex md:justify-center items-center">
+                    <button type="button" role="switch" aria-checked={ro} onClick={function () { toggleRestroOnly(idx) }}
+                      className="flex items-center gap-2">
+                      <span className={'relative w-9 h-5 rounded-full transition-colors ' + (ro ? 'bg-indigo-600' : 'bg-slate-300')}>
+                        <span className={'absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition-all ' + (ro ? 'left-[18px]' : 'left-0.5')} />
+                      </span>
+                      <span className={'text-[12.5px] font-bold ' + (ro ? 'text-indigo-700' : 'text-slate-400')}>{ro ? 'Restro only' : 'All venues'}</span>
+                    </button>
+                  </div>
+                  <span className="hidden md:block">{menuLabels.length > 1 && <RemoveBtn onClick={function () { rmMenu(idx) }} label="Remove menu" />}</span>
+                </div>
+
+                {ro && nonRestroParents.length > 0 && (
+                  <div className="mt-2.5 md:ml-[40px] flex flex-wrap items-center gap-1.5 rounded-lg bg-slate-50 border border-dashed border-slate-200 px-3 py-2">
+                    <span className="text-[12px] font-semibold text-slate-500 mr-1">Also available at:</span>
                     {nonRestroParents.map(function (p) {
                       var on = (menu.also_available_on[idx] || []).indexOf(p.id) >= 0
-                      return (<button key={p.id} onClick={function () { toggleOverride(idx, p.id) }} style={{
-                        padding: '4px 10px', borderRadius: 6, fontSize: 10, fontWeight: 700, cursor: 'pointer',
-                        border: '2px solid ' + (on ? C.gold : C.border),
-                        background: on ? '#FFF8F0' : '#fff',
-                        color: on ? C.maroon : C.muted,
-                      }}>{on ? '✓ ' : ''}{p.name}</button>)
+                      return (
+                        <button key={p.id} type="button" onClick={function () { toggleOverride(idx, p.id) }}
+                          className={'h-7 px-2.5 rounded-full text-[12px] font-bold border transition-colors ' +
+                            (on ? 'bg-indigo-600 border-indigo-600 text-white' : 'bg-white border-slate-200 text-slate-500 hover:border-slate-300 hover:text-slate-700')}>
+                          {on ? '✓ ' : ''}{p.name}
+                        </button>
+                      )
                     })}
                   </div>
-                </div>
-              )}
-            </div>
-          )
-        })}
-        <AddRow label="Add Menu" onClick={addMenu} />
-        <Btn label={'Save ' + variantLabel + ' Menu Rates'} variant="primary" onClick={function () { onSave(variantKey, menu) }} disabled={saving} style={{ width: '100%', marginTop: 12 }} />
-      </Card>
-    </>
+                )}
+              </div>
+            )
+          })}
+        </div>
+
+        <button type="button" onClick={function (e) { addMenu(); focusNewRow(e.currentTarget) }}
+          className="mt-3 w-full h-11 rounded-xl border-2 border-dashed border-indigo-200 bg-indigo-50/30 text-indigo-600 text-[13.5px] font-bold hover:bg-indigo-50 hover:border-indigo-300 transition-colors flex items-center justify-center gap-1.5">
+          <span className="text-[18px] leading-none">+</span> Add menu
+        </button>
+      </div>
+
+      <div className="px-4 sm:px-5 py-3 bg-slate-50/70 border-t border-slate-200">
+        <Btn label={saving ? 'Saving...' : 'Save ' + variantLabel + ' menu rates'} variant="primary" onClick={function () { onSave(variantKey, menu) }} disabled={saving} style={{ width: '100%' }} />
+      </div>
+    </div>
   )
 }
 
@@ -1456,78 +1713,106 @@ function DecorEditor({ config, onSave, saving }) {
     setDraft(d)
   }
 
+  function saveDecor() {
+    if (!sec.key) return
+    var merged = Object.assign({}, config.decor || {})
+    var existing = merged[sec.key] || {}
+    var out = Object.assign({}, draft)
+    if (existing.lunch_override) out.lunch_override = existing.lunch_override
+    merged[sec.key] = out
+    onSave('decor', merged)
+  }
+  var tierLabels = draft.labels || []
+
   return (
-    <>
-      <div style={{ display: 'flex', gap: 6, marginBottom: 14, flexWrap: 'wrap' }}>
-        {DECOR_SECTIONS.map(function (s, idx) {
-          var on = subTab === idx
-          var isPh = s.status === 'placeholder'
-          return (
-            <button key={idx} onClick={function () { setSubTab(idx) }} style={{
-              padding: '7px 12px', borderRadius: 9, border: '2px solid ' + (on ? C.gold : C.border),
-              background: on ? '#FFF8F0' : (isPh ? '#F9F5F0' : '#fff'),
-              color: on ? C.gold : (isPh ? '#888' : C.muted),
-              fontSize: 12, fontWeight: 700, cursor: 'pointer', opacity: isPh ? 0.7 : 1,
-            }}>{s.label}{isPh ? ' · placeholder' : ''}</button>
-          )
-        })}
+    <div className="bg-white rounded-2xl border border-slate-200 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_1px_3px_rgba(15,23,42,0.06)] overflow-hidden">
+      <div className="px-4 sm:px-5 py-4 border-b border-slate-100">
+        <h3 className="text-[18px] font-extrabold text-slate-900 leading-tight">Décor Rates</h3>
+        <p className="mt-0.5 text-[12.5px] font-medium text-slate-500">All amounts in ₹ lakh · one price list per venue / sub-venue</p>
+        <div className="mt-3 flex flex-wrap gap-1.5">
+          {DECOR_SECTIONS.map(function (s, idx) {
+            var on = subTab === idx
+            var isPh = s.status === 'placeholder'
+            var parts = s.label.split(' › ')
+            return (
+              <button key={idx} type="button" onClick={function () { setSubTab(idx) }}
+                className={'h-8 px-3 rounded-lg border text-[13px] font-bold transition-colors ' +
+                  (on ? 'bg-indigo-600 border-indigo-600 text-white shadow-sm'
+                    : isPh ? 'bg-slate-50 border-slate-200 text-slate-400 hover:text-slate-600'
+                      : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300 hover:text-slate-900')}>
+                {parts.length > 1 && <span className={on ? 'text-indigo-200 font-semibold' : 'text-slate-400 font-semibold'}>{parts[0]} › </span>}
+                {parts[parts.length - 1]}
+                {isPh && <span className="ml-1 text-[11px] font-semibold">· placeholder</span>}
+              </button>
+            )
+          })}
+        </div>
       </div>
 
-      <Card title={sec.label + ' Décor (₹L)'}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14, padding: 10, borderRadius: 9, background: C.bg, border: '1px solid ' + C.border }}>
-          <div style={{ fontSize: 12, fontWeight: 700, color: C.maroon2, flex: 1 }}>NW Offset (₹L)</div>
-          <div style={{ width: 80 }}><Num value={draft.nw_offset} onChange={updateOffset} /></div>
+      <div className="p-4 sm:p-5">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-indigo-100 bg-gradient-to-r from-indigo-50 to-white px-4 py-3">
+          <div>
+            <div className="text-[13.5px] font-bold text-slate-900">Non-wedding offset</div>
+            <div className="text-[12px] font-medium text-slate-500">Added to every décor rate below for non-wedding events (use minus for a discount)</div>
+          </div>
+          <div className="w-36 flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-white pl-3 pr-1 py-1 [&_input]:!bg-white [&_input]:!border-transparent">
+            <span className="text-[13px] font-bold text-indigo-500">₹L</span>
+            <Num value={draft.nw_offset} onChange={updateOffset} />
+          </div>
         </div>
 
-        {draft.labels && draft.labels.length > 0 && (
-          <div style={{ marginBottom: 12 }}>
-            {draft.labels.map(function (l, i) {
+        {tierLabels.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-slate-200 py-8 text-center text-[13px] font-medium text-slate-500">
+            No décor tiers for {sec.label} yet — add one below.
+          </div>
+        ) : (
+          <div className="grid gap-4 grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3">
+            {tierLabels.map(function (tierLabel, tierIdx) {
               return (
-                <div key={i} style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 6 }}>
-                  <TextIn value={l} onChange={function (v) { updateLabel(i, v) }} style={{ flex: 1 }} />
-                  {draft.labels.length > 1 && <RemoveBtn onClick={function () { rmTier(i) }} />}
+                <div key={tierIdx} data-row className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+                  <div className="px-3 py-2.5 flex items-center gap-2 bg-slate-50/70 border-b border-slate-100">
+                    <span className="w-7 h-7 shrink-0 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center" aria-hidden="true">
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2l2.4 4.9 5.4.8-3.9 3.8.9 5.4L12 14.4l-4.8 2.5.9-5.4-3.9-3.8 5.4-.8z" /><path d="M12 14.4V22" /></svg>
+                    </span>
+                    <input value={tierLabel || ''} onChange={function (e) { updateLabel(tierIdx, e.target.value) }} placeholder="Tier name" aria-label="Décor tier name"
+                      className="flex-1 min-w-0 h-9 px-2.5 rounded-lg border border-slate-200 bg-white text-[16px] sm:text-[14px] font-bold text-slate-900 placeholder:text-slate-400 hover:border-slate-300 focus:outline-none focus:border-indigo-400 focus:ring-4 focus:ring-indigo-500/10" />
+                    {tierLabels.length > 1 && <RemoveBtn onClick={function () { rmTier(tierIdx) }} label="Remove décor tier" />}
+                  </div>
+                  <div className="p-3" style={{ display: 'grid', gridTemplateColumns: '112px repeat(3, minmax(0,1fr))', gap: 6, alignItems: 'center' }}>
+                    <span />
+                    {TIER_LABELS.map(function (l, i) {
+                      return <span key={i} className="text-center text-[11.5px] font-bold" style={{ color: TIER_COLORS[i] }}>{l}</span>
+                    })}
+                    {cats.map(function (cat, catIdx) {
+                      return (
+                        <React.Fragment key={catIdx}>
+                          <span className="flex items-center gap-1.5 min-w-0">
+                            <span className="w-2 h-2 shrink-0 rounded-full" style={{ background: cat.color || C.muted }} />
+                            <span className="text-[12.5px] font-bold text-slate-700 truncate" title={cat.label}>{cat.label}</span>
+                          </span>
+                          {TIERS.map(function (tier) {
+                            return <Num key={tier} value={(draft[tier][tierIdx] || [])[catIdx] || 0} onChange={function (v) { updateTiered(tier, tierIdx, catIdx, v) }} />
+                          })}
+                        </React.Fragment>
+                      )
+                    })}
+                  </div>
                 </div>
               )
             })}
           </div>
         )}
-        <AddRow label="Add Décor Tier" onClick={addTier} />
 
-        {(draft.labels || []).map(function (tierLabel, tierIdx) {
-          return (
-            <div key={tierIdx} style={{ marginTop: 18 }}>
-              <div style={{ fontSize: 12, fontWeight: 700, color: C.maroon2, marginBottom: 6 }}>{tierLabel}</div>
-              <TierGrid>
-                {cats.map(function (cat, catIdx) {
-                  return (
-                    <React.Fragment key={catIdx}>
-                      <div style={{ fontSize: 10, fontWeight: 600, color: cat.color || C.muted }}>{cat.label}</div>
-                      {TIERS.map(function (tier) {
-                        return <Num key={tier} value={(draft[tier][tierIdx] || [])[catIdx] || 0} onChange={function (v) { updateTiered(tier, tierIdx, catIdx, v) }} />
-                      })}
-                    </React.Fragment>
-                  )
-                })}
-              </TierGrid>
-            </div>
-          )
-        })}
+        <button type="button" onClick={function (e) { addTier(); focusNewRow(e.currentTarget) }}
+          className="mt-4 w-full h-11 rounded-xl border-2 border-dashed border-indigo-200 bg-indigo-50/30 text-indigo-600 text-[13.5px] font-bold hover:bg-indigo-50 hover:border-indigo-300 transition-colors flex items-center justify-center gap-1.5">
+          <span className="text-[18px] leading-none">+</span> Add décor tier
+        </button>
+      </div>
 
-        {(!draft.labels || draft.labels.length === 0) && (
-          <div style={{ fontSize: 11, color: C.muted, textAlign: 'center', padding: '12px 0' }}>No décor tiers for this venue yet — add one above.</div>
-        )}
-
-        <Btn label={'Save ' + sec.label} variant="primary" onClick={function () {
-          if (!sec.key) return
-          var merged = Object.assign({}, config.decor || {})
-          var existing = merged[sec.key] || {}
-          var out = Object.assign({}, draft)
-          if (existing.lunch_override) out.lunch_override = existing.lunch_override
-          merged[sec.key] = out
-          onSave('decor', merged)
-        }} disabled={saving} style={{ width: '100%', marginTop: 12 }} />
-      </Card>
-    </>
+      <div className="px-4 sm:px-5 py-3 bg-slate-50/70 border-t border-slate-200">
+        <Btn label={saving ? 'Saving...' : 'Save ' + sec.label + ' décor'} variant="primary" onClick={saveDecor} disabled={saving} style={{ width: '100%' }} />
+      </div>
+    </div>
   )
 }
 
@@ -1603,78 +1888,115 @@ function LunchRatesEditor({ config, onSave, saving }) {
     setDraft(d)
   }
 
+  function saveLunch() {
+    if (!sec.key) return
+    var merged = Object.assign({}, config.decor || {})
+    var existing = merged[sec.key] || {}
+    merged[sec.key] = Object.assign({}, existing, { lunch_override: draft })
+    onSave('decor', merged)
+  }
+  var tierLabels = draft.labels || []
+  var hasOverride = tierLabels.length > 0
+
   return (
-    <>
-      <div style={{ display: 'flex', gap: 6, marginBottom: 14, flexWrap: 'wrap' }}>
-        {LUNCH_SECTIONS.map(function (s, idx) {
-          var on = subTab === idx
-          var isPh = s.status === 'placeholder'
-          return (
-            <button key={idx} onClick={function () { setSubTab(idx) }} style={{
-              padding: '7px 12px', borderRadius: 9, border: '2px solid ' + (on ? C.gold : C.border),
-              background: on ? '#FFF8F0' : (isPh ? '#F9F5F0' : '#fff'),
-              color: on ? C.gold : (isPh ? '#888' : C.muted),
-              fontSize: 12, fontWeight: 700, cursor: 'pointer', opacity: isPh ? 0.7 : 1,
-            }}>{s.label}{isPh ? ' · placeholder' : ''}</button>
-          )
-        })}
+    <div className="bg-white rounded-2xl border border-slate-200 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_1px_3px_rgba(15,23,42,0.06)] overflow-hidden">
+      <div className="px-4 sm:px-5 py-4 border-b border-slate-100">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h3 className="text-[18px] font-extrabold text-slate-900 leading-tight">Lunch Décor Rates</h3>
+            <p className="mt-0.5 text-[12.5px] font-medium text-slate-500">All amounts in ₹ lakh · used instead of standard décor when the Lunch slot is picked</p>
+          </div>
+          <span className={'inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full text-[12px] font-bold border ' +
+            (hasOverride ? 'bg-amber-50 border-amber-200 text-amber-700' : 'bg-slate-50 border-slate-200 text-slate-500')}>
+            <span className={'w-1.5 h-1.5 rounded-full ' + (hasOverride ? 'bg-amber-500' : 'bg-slate-400')} />
+            {hasOverride ? 'Lunch override on' : 'Using standard décor'}
+          </span>
+        </div>
+        <div className="mt-3 flex flex-wrap gap-1.5">
+          {LUNCH_SECTIONS.map(function (s, idx) {
+            var on = subTab === idx
+            var isPh = s.status === 'placeholder'
+            var parts = s.label.split(' › ')
+            return (
+              <button key={idx} type="button" onClick={function () { setSubTab(idx) }}
+                className={'h-8 px-3 rounded-lg border text-[13px] font-bold transition-colors ' +
+                  (on ? 'bg-indigo-600 border-indigo-600 text-white shadow-sm'
+                    : isPh ? 'bg-slate-50 border-slate-200 text-slate-400 hover:text-slate-600'
+                      : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300 hover:text-slate-900')}>
+                {parts.length > 1 && <span className={on ? 'text-indigo-200 font-semibold' : 'text-slate-400 font-semibold'}>{parts[0]} › </span>}
+                {parts[parts.length - 1]}
+                {isPh && <span className="ml-1 text-[11px] font-semibold">· placeholder</span>}
+              </button>
+            )
+          })}
+        </div>
       </div>
 
-      <Card title={sec.label + ' Lunch Décor (₹L)'}>
-        <div style={{ fontSize: 11, color: C.muted, marginBottom: 10 }}>Décor rates applied when Lunch slot is selected. Overrides standard décor for lunch bookings. No tiers = no override — standard décor applies even for Lunch.</div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14, padding: 10, borderRadius: 9, background: C.bg, border: '1px solid ' + C.border }}>
-          <div style={{ fontSize: 12, fontWeight: 700, color: C.maroon2, flex: 1 }}>NW Offset (₹L)</div>
-          <div style={{ width: 80 }}><Num value={draft.nw_offset} onChange={updateOffset} /></div>
+      <div className="p-4 sm:p-5">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-indigo-100 bg-gradient-to-r from-indigo-50 to-white px-4 py-3">
+          <div>
+            <div className="text-[13.5px] font-bold text-slate-900">Non-wedding offset</div>
+            <div className="text-[12px] font-medium text-slate-500">Added to every lunch décor rate below for non-wedding events (use minus for a discount)</div>
+          </div>
+          <div className="w-36 flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-white pl-3 pr-1 py-1 [&_input]:!bg-white [&_input]:!border-transparent">
+            <span className="text-[13px] font-bold text-indigo-500">₹L</span>
+            <Num value={draft.nw_offset} onChange={updateOffset} />
+          </div>
         </div>
 
-        {draft.labels && draft.labels.length > 0 && (
-          <div style={{ marginBottom: 12 }}>
-            {draft.labels.map(function (l, i) {
+        {!hasOverride ? (
+          <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/50 px-4 py-8 text-center">
+            <div className="text-[14px] font-bold text-slate-700">No lunch override for {sec.label}</div>
+            <div className="mt-1 text-[12.5px] font-medium text-slate-500">Lunch bookings use the standard décor rates. Add a tier below to set separate lunch prices.</div>
+          </div>
+        ) : (
+          <div className="grid gap-4 grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3">
+            {tierLabels.map(function (tierLabel, tierIdx) {
               return (
-                <div key={i} style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 6 }}>
-                  <TextIn value={l} onChange={function (v) { updateLabel(i, v) }} style={{ flex: 1 }} />
-                  {draft.labels.length > 1 && <RemoveBtn onClick={function () { rmTier(i) }} />}
+                <div key={tierIdx} data-row className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+                  <div className="px-3 py-2.5 flex items-center gap-2 bg-slate-50/70 border-b border-slate-100">
+                    <span className="w-7 h-7 shrink-0 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center" aria-hidden="true">
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" /></svg>
+                    </span>
+                    <input value={tierLabel || ''} onChange={function (e) { updateLabel(tierIdx, e.target.value) }} placeholder="Tier name" aria-label="Lunch tier name"
+                      className="flex-1 min-w-0 h-9 px-2.5 rounded-lg border border-slate-200 bg-white text-[16px] sm:text-[14px] font-bold text-slate-900 placeholder:text-slate-400 hover:border-slate-300 focus:outline-none focus:border-indigo-400 focus:ring-4 focus:ring-indigo-500/10" />
+                    {tierLabels.length > 1 && <RemoveBtn onClick={function () { rmTier(tierIdx) }} label="Remove lunch tier" />}
+                  </div>
+                  <div className="p-3" style={{ display: 'grid', gridTemplateColumns: '112px repeat(3, minmax(0,1fr))', gap: 6, alignItems: 'center' }}>
+                    <span />
+                    {TIER_LABELS.map(function (l, i) {
+                      return <span key={i} className="text-center text-[11.5px] font-bold" style={{ color: TIER_COLORS[i] }}>{l}</span>
+                    })}
+                    {cats.map(function (cat, catIdx) {
+                      return (
+                        <React.Fragment key={catIdx}>
+                          <span className="flex items-center gap-1.5 min-w-0">
+                            <span className="w-2 h-2 shrink-0 rounded-full" style={{ background: cat.color || C.muted }} />
+                            <span className="text-[12.5px] font-bold text-slate-700 truncate" title={cat.label}>{cat.label}</span>
+                          </span>
+                          {TIERS.map(function (tier) {
+                            return <Num key={tier} value={(draft[tier][tierIdx] || [])[catIdx] || 0} onChange={function (v) { updateTiered(tier, tierIdx, catIdx, v) }} />
+                          })}
+                        </React.Fragment>
+                      )
+                    })}
+                  </div>
                 </div>
               )
             })}
           </div>
         )}
-        <AddRow label="Add Lunch Tier" onClick={addTier} />
 
-        {(draft.labels || []).map(function (tierLabel, tierIdx) {
-          return (
-            <div key={tierIdx} style={{ marginTop: 18 }}>
-              <div style={{ fontSize: 12, fontWeight: 700, color: C.maroon2, marginBottom: 6 }}>{tierLabel}</div>
-              <TierGrid>
-                {cats.map(function (cat, catIdx) {
-                  return (
-                    <React.Fragment key={catIdx}>
-                      <div style={{ fontSize: 10, fontWeight: 600, color: cat.color || C.muted }}>{cat.label}</div>
-                      {TIERS.map(function (tier) {
-                        return <Num key={tier} value={(draft[tier][tierIdx] || [])[catIdx] || 0} onChange={function (v) { updateTiered(tier, tierIdx, catIdx, v) }} />
-                      })}
-                    </React.Fragment>
-                  )
-                })}
-              </TierGrid>
-            </div>
-          )
-        })}
+        <button type="button" onClick={function (e) { addTier(); focusNewRow(e.currentTarget) }}
+          className="mt-4 w-full h-11 rounded-xl border-2 border-dashed border-indigo-200 bg-indigo-50/30 text-indigo-600 text-[13.5px] font-bold hover:bg-indigo-50 hover:border-indigo-300 transition-colors flex items-center justify-center gap-1.5">
+          <span className="text-[18px] leading-none">+</span> Add lunch tier
+        </button>
+      </div>
 
-        {(!draft.labels || draft.labels.length === 0) && (
-          <div style={{ fontSize: 11, color: C.muted, textAlign: 'center', padding: '12px 0' }}>No lunch override for this venue — add a tier above to create one.</div>
-        )}
-
-        <Btn label={'Save ' + sec.label + ' Lunch'} variant="primary" onClick={function () {
-          if (!sec.key) return
-          var merged = Object.assign({}, config.decor || {})
-          var existing = merged[sec.key] || {}
-          merged[sec.key] = Object.assign({}, existing, { lunch_override: draft })
-          onSave('decor', merged)
-        }} disabled={saving} style={{ width: '100%', marginTop: 12 }} />
-      </Card>
-    </>
+      <div className="px-4 sm:px-5 py-3 bg-slate-50/70 border-t border-slate-200">
+        <Btn label={saving ? 'Saving...' : 'Save ' + sec.label + ' lunch'} variant="primary" onClick={saveLunch} disabled={saving} style={{ width: '100%' }} />
+      </div>
+    </div>
   )
 }
 
@@ -1893,60 +2215,92 @@ function SeasonCalendar({ config, onSave, saving }) {
     }
   }
 
+  var totalDays = (viewYear % 4 === 0 && (viewYear % 100 !== 0 || viewYear % 400 === 0)) ? 366 : 365
+  var taggedDays = 0
+  cats.forEach(function (c, i) { taggedDays += counts[i] || 0 })
+  var untagged = totalDays - taggedDays
+  var lastCat = cats[cats.length - 1]
+  var SM_BTN = 'h-9 px-3 rounded-lg border border-slate-200 bg-white text-[13px] font-bold text-slate-700 hover:border-slate-300 hover:bg-slate-50 transition-colors inline-flex items-center gap-1.5'
+
   return (
-    <Card title="Season Dates">
-      {/* Brush selector */}
-      <div style={{ display: 'flex', gap: 6, marginBottom: 12, flexWrap: 'wrap' }}>
-        {cats.map(function (c, idx) {
-          var on = brush === idx
-          return (
-            <button key={idx} onClick={function () { setBrush(idx) }} style={{
-              flex: 1, minWidth: 70, padding: '8px 6px', borderRadius: 9,
-              border: '2px solid ' + (on ? c.color : C.border),
-              background: on ? c.color + '18' : '#fff', color: on ? c.color : C.muted,
-              fontSize: 11, fontWeight: 700, cursor: 'pointer',
-            }}>{c.label} ({counts[idx] || 0})</button>
-          )
-        })}
+    <div className="bg-white rounded-2xl border border-slate-200 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_1px_3px_rgba(15,23,42,0.06)] overflow-hidden">
+      <div className="px-4 sm:px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="text-[18px] font-extrabold text-slate-900 leading-tight">Season Dates</h3>
+          <p className="mt-0.5 text-[12.5px] font-medium text-slate-500">Pick a category, then click or drag on dates to paint them · click a painted date again to clear it</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white overflow-hidden">
+            <button type="button" onClick={function () { setViewYear(viewYear - 1) }} aria-label="Previous year"
+              className="w-9 h-9 flex items-center justify-center text-slate-500 hover:bg-slate-50 hover:text-slate-900">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M15 18l-6-6 6-6" /></svg>
+            </button>
+            <span className="px-2 text-[15px] font-extrabold text-slate-900 tabular-nums">{viewYear}</span>
+            <button type="button" onClick={function () { setViewYear(viewYear + 1) }} aria-label="Next year"
+              className="w-9 h-9 flex items-center justify-center text-slate-500 hover:bg-slate-50 hover:text-slate-900">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M9 18l6-6-6-6" /></svg>
+            </button>
+          </div>
+          <input ref={csvRef} type="file" accept=".csv" style={{ display: 'none' }} onChange={handleImport} />
+          <button type="button" onClick={function () { csvRef.current && csvRef.current.click() }} className={SM_BTN}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="M17 8l-5-5-5 5" /><path d="M12 3v12" /></svg>
+            Import CSV
+          </button>
+          <button type="button" onClick={handleExport} className={SM_BTN}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="M7 10l5 5 5-5" /><path d="M12 15V3" /></svg>
+            Export CSV
+          </button>
+        </div>
       </div>
 
-      <div style={{ fontSize: 10, color: C.muted, marginBottom: 10, textAlign: 'center' }}>
-        Click or drag to paint. Untagged dates default to last category.
-      </div>
+      <div className="p-4 sm:p-5">
+        {/* Brush selector */}
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          <span className="text-[12px] font-bold uppercase tracking-wide text-slate-400 mr-1">Paint with</span>
+          {cats.map(function (c, idx) {
+            var on = brush === idx
+            return (
+              <button key={idx} type="button" onClick={function () { setBrush(idx) }} aria-pressed={on}
+                className={'h-10 pl-2.5 pr-3 rounded-xl border-2 inline-flex items-center gap-2 text-[13.5px] font-bold transition-colors ' + (on ? '' : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300')}
+                style={on ? { borderColor: c.color, background: c.color + '14', color: c.color } : undefined}>
+                <span className="w-4 h-4 rounded-md flex items-center justify-center" style={{ background: c.color }}>
+                  {on && <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6L9 17l-5-5" /></svg>}
+                </span>
+                {c.label}
+                <span className={'min-w-[28px] h-5 px-1.5 rounded-full text-[11.5px] font-bold tabular-nums flex items-center justify-center ' + (on ? 'bg-white/80' : 'bg-slate-100 text-slate-500')}>{counts[idx] || 0}</span>
+              </button>
+            )
+          })}
+          <span className="ml-auto text-[12.5px] font-medium text-slate-500">
+            <span className="font-bold text-slate-700 tabular-nums">{untagged}</span> dates not set{lastCat ? <> · counted as <span className="font-bold" style={{ color: lastCat.color }}>{lastCat.label}</span></> : null}
+          </span>
+        </div>
 
-      {/* Year nav */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 16, marginBottom: 14 }}>
-        <button onClick={function () { setViewYear(viewYear - 1) }} style={{ width: 30, height: 30, borderRadius: 8, border: '1px solid ' + C.border, background: '#fff', cursor: 'pointer', fontSize: 14, fontWeight: 700, color: C.maroon }}>‹</button>
-        <div style={{ fontSize: 16, fontWeight: 800, color: C.maroon }}>{viewYear}</div>
-        <button onClick={function () { setViewYear(viewYear + 1) }} style={{ width: 30, height: 30, borderRadius: 8, border: '1px solid ' + C.border, background: '#fff', cursor: 'pointer', fontSize: 14, fontWeight: 700, color: C.maroon }}>›</button>
-      </div>
-
-      <div style={{ display: 'flex', justifyContent: 'center', gap: 10, marginBottom: 14 }}>
-        <input ref={csvRef} type="file" accept=".csv" style={{ display: 'none' }} onChange={handleImport} />
-        <button onClick={function () { csvRef.current && csvRef.current.click() }} style={{ padding: '5px 14px', borderRadius: 7, border: '1px solid ' + C.border, background: '#fff', fontSize: 11, fontWeight: 600, color: C.maroon, cursor: 'pointer' }}>Import CSV</button>
-        <button onClick={handleExport} style={{ padding: '5px 14px', borderRadius: 7, border: '1px solid ' + C.border, background: '#fff', fontSize: 11, fontWeight: 600, color: C.maroon, cursor: 'pointer' }}>Export CSV</button>
-      </div>
-      {/* Month grids — responsive */}
-      <div onPointerDown={onGridDown} onPointerOver={onGridOver}
-        onPointerUp={function () { pointerRef.current = false; setDraft(Object.assign({}, draftRef.current)) }} onPointerLeave={function () { pointerRef.current = false; setDraft(Object.assign({}, draftRef.current)) }}
-        style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 12 }}>
-        {MONTH_NAMES.map(function (mName, mIdx) {
-          return (
-            <div key={mIdx} style={{ padding: 10, borderRadius: 10, border: '1px solid ' + C.border, background: '#fff' }}>
-              <div style={{ fontSize: 12, fontWeight: 700, color: C.maroon2, marginBottom: 6, textAlign: 'center' }}>{mName}</div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 2 }}>
-                {DAY_HEADERS.map(function (dh) {
-                  return <div key={dh} style={{ textAlign: 'center', fontSize: 9, fontWeight: 700, color: C.muted, paddingBottom: 2 }}>{dh}</div>
-                })}
-                {renderMonth(mIdx)}
+        {/* Month grids — responsive */}
+        <div onPointerDown={onGridDown} onPointerOver={onGridOver}
+          onPointerUp={function () { pointerRef.current = false; setDraft(Object.assign({}, draftRef.current)) }} onPointerLeave={function () { pointerRef.current = false; setDraft(Object.assign({}, draftRef.current)) }}
+          className="select-none"
+          style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 12 }}>
+          {MONTH_NAMES.map(function (mName, mIdx) {
+            return (
+              <div key={mIdx} className="rounded-xl border border-slate-200 bg-white p-3">
+                <div className="mb-2 text-[13px] font-extrabold text-slate-800">{mName}</div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 2 }}>
+                  {DAY_HEADERS.map(function (dh) {
+                    return <div key={dh} className="text-center text-[10px] font-bold text-slate-400 pb-1">{dh}</div>
+                  })}
+                  {renderMonth(mIdx)}
+                </div>
               </div>
-            </div>
-          )
-        })}
+            )
+          })}
+        </div>
       </div>
 
-      <Btn label="Save Season Dates" variant="primary" onClick={function () { onSave('season_dates', draftRef.current) }} disabled={saving} style={{ width: '100%', marginTop: 14 }} />
-    </Card>
+      <div className="px-4 sm:px-5 py-3 bg-slate-50/70 border-t border-slate-200">
+        <Btn label={saving ? 'Saving...' : 'Save season dates'} variant="primary" onClick={function () { onSave('season_dates', draftRef.current) }} disabled={saving} style={{ width: '100%' }} />
+      </div>
+    </div>
   )
 }
 
@@ -1966,7 +2320,6 @@ var TABS = [
   { key: 'lunch', label: 'Lunch' },
   { key: 'season', label: 'Season' },
 ]
-var WIDE_TABS = ['season', 'rentals']
 
 function RateCardEditor({ profile }) {
   var canEdit = profile.role === 'admin' || hasPerm(profile.permsNew, 'events.ratecard')
@@ -2014,29 +2367,34 @@ function RateCardEditorBody() {
 
   if (loading) return <div style={{ padding: 40, textAlign: 'center', color: C.muted }}>Loading config...</div>
 
-  var isWide = WIDE_TABS.indexOf(tab) >= 0
 
   return (
-    <div style={{ fontFamily: 'Segoe UI, sans-serif', color: '#3D2B2B', maxWidth: isWide ? 960 : 560, margin: '0 auto', overflow: 'hidden' }}>
-      {/* Tab bar */}
-      <div style={{ display: 'flex', gap: 4, marginBottom: 14, flexWrap: 'wrap' }}>
-        {TABS.map(function (t) {
-          var on = tab === t.key
-          return (
-            <button key={t.key} onClick={function () { setTab(t.key) }} style={{
-              padding: '7px 0', borderRadius: 8, flex: '1 1 auto', minWidth: 'calc(25% - 4px)', textAlign: 'center',
-              border: '2px solid ' + (on ? C.maroon2 : C.border),
-              background: on ? 'linear-gradient(135deg,#4A1111,#8B2D2D)' : '#fff',
-              color: on ? '#fff' : C.muted, fontSize: 11, fontWeight: 700, cursor: 'pointer',
-            }}>{t.label}</button>
-          )
-        })}
+    <div style={{ color: '#0F172A', overflow: 'hidden' }}>
+      {/* Tab bar: one scrollable row of pills instead of three wrapped rows */}
+      <div className="mb-4 -mx-1 px-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <div className="inline-flex min-w-full gap-1 p-1 rounded-xl bg-white border border-slate-200 shadow-[0_1px_2px_rgba(15,23,42,0.05)]">
+          {TABS.map(function (t) {
+            var on = tab === t.key
+            return (
+              <button key={t.key} type="button" onClick={function () { setTab(t.key) }}
+                className={'flex-1 shrink-0 h-9 px-3.5 rounded-lg text-[13px] font-bold whitespace-nowrap transition-colors ' +
+                  (on ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-900')}>
+                {t.label}
+              </button>
+            )
+          })}
+        </div>
       </div>
 
       {/* Save feedback */}
       <SaveToast message={saveMsg} />
 
-      {tab === 'masters' && <><EventTypesEditor config={config} onSave={saveKey} saving={saving} /><InquiryModesEditor config={config} onSave={saveKey} saving={saving} /></>}
+      {tab === 'masters' && (
+        <div className="grid gap-4 grid-cols-1 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] items-start">
+          <EventTypesEditor config={config} onSave={saveKey} saving={saving} />
+          <InquiryModesEditor config={config} onSave={saveKey} saving={saving} />
+        </div>
+      )}
       {tab === 'config' && <CategoriesEditor config={config} onSave={saveKey} saving={saving} />}
       {tab === 'venues' && <VenuesEditor config={config} onSave={saveKey} saving={saving} />}
       {tab === 'rentals' && <RentalsEditor config={config} onSave={saveKey} saving={saving} />}

@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { supabase } from '../../lib/supabase'
 import { formatDate, formatDateTime, formatPoints, parseAmountQuery } from '../../lib/format'
 import { APPROVAL_STATUS_COLORS, APPROVAL_STATUS_LABELS } from '../../lib/constants'
@@ -135,10 +135,18 @@ function AllExpenses({ onBack, onOpenDetail, embedded, scopeDeptIds, glass, prof
     var m = {}; venueOptions.forEach(function (v) { m[v.id] = v.code || v.name }); return m
   }, [venueOptions])
 
+  // Clearing the box shows the full list straight away; typing still waits
+  // 400ms so each keystroke doesn't fire its own query.
   useEffect(function () {
+    if (!allExpSearch) { setAllExpSearchD(''); return }
     var timer = setTimeout(function () { setAllExpSearchD(allExpSearch) }, 400)
     return function () { clearTimeout(timer) }
   }, [allExpSearch])
+
+  // Every fresh load takes a number; a response that comes back after a newer
+  // load has started is dropped. Without it a slow search ("moti") finishing
+  // after the box was cleared overwrote the full list with its results.
+  var loadSeqRef = useRef(0)
 
   // Persist every filter change to the module-level cache so re-mount (after opening a detail) restores state.
   useEffect(function () {
@@ -165,7 +173,35 @@ function AllExpenses({ onBack, onOpenDetail, embedded, scopeDeptIds, glass, prof
     loadAllExps(false)
   }, [allExpStatus, allExpFrom, allExpTo, ackDateFilter, allExpSearchD, deptFilter, expTypeFilter, expSubTypeFilter, venueFilter, userFilter, amountMin, amountMax, (scopeDeptIds || []).join(',')])
 
+  // Same filters as the page fetch, but every matching row's amount (no
+  // pagination) for the "N of M · total" line.
+  function buildTotalQuery() {
+    var hasScope = scopeDeptIds && scopeDeptIds.length > 0
+    var hasAllocFilter = !!(deptFilter || expTypeFilter || expSubTypeFilter || venueFilter) || hasScope
+    var totalQuery = supabase.from('expenses')
+      .select('amount_paise, deduction_type, status' + (hasAllocFilter ? ', expense_allocations!inner(id)' : ''), { count: 'exact' })
+    if (allExpStatus === 'deleted') totalQuery = totalQuery.not('deleted_at', 'is', null)
+    else if (allExpStatus) totalQuery = totalQuery.eq('status', allExpStatus).is('deleted_at', null)
+    if (allExpFrom) totalQuery = totalQuery.gte('expense_date', allExpFrom)
+    if (allExpTo) totalQuery = totalQuery.lte('expense_date', allExpTo)
+    if (allExpStatus === 'acknowledged' && ackDateFilter) {
+      totalQuery = totalQuery.gte('acknowledged_at', ackDateFilter).lt('acknowledged_at', nextDay(ackDateFilter))
+    }
+    if (allExpSearchD) totalQuery = applyExpenseSearch(totalQuery, allExpSearchD, parseAmountQuery(allExpSearchD))
+    if (userFilter) totalQuery = totalQuery.eq('user_id', userFilter)
+    if (deptFilter) totalQuery = totalQuery.eq('expense_allocations.department_id', Number(deptFilter))
+    if (expTypeFilter) totalQuery = totalQuery.eq('expense_allocations.expense_type_id', Number(expTypeFilter))
+    if (expSubTypeFilter) totalQuery = totalQuery.eq('expense_allocations.expense_sub_type_id', Number(expSubTypeFilter))
+    if (venueFilter) totalQuery = totalQuery.eq('expense_allocations.venue_id', Number(venueFilter))
+    if (hasScope) totalQuery = totalQuery.in('expense_allocations.department_id', scopeDeptIds)
+    if (amountMin) totalQuery = totalQuery.gte('amount_paise', Math.round(Number(amountMin) * 100))
+    if (amountMax) totalQuery = totalQuery.lte('amount_paise', Math.round(Number(amountMax) * 100))
+    return totalQuery
+  }
+
   async function loadAllExps(append) {
+    var seq = append ? loadSeqRef.current : ++loadSeqRef.current
+    function stale() { return seq !== loadSeqRef.current }
     var offset = append ? allExps.length : 0
     if (append) setAllExpLoadingMore(true)
     else setAllExpLoading(true)
@@ -206,6 +242,7 @@ function AllExpenses({ onBack, onOpenDetail, embedded, scopeDeptIds, glass, prof
     if (amountMax) query = query.lte('amount_paise', Math.round(Number(amountMax) * 100))
 
     var { data, error } = await query
+    if (stale()) { if (append) setAllExpLoadingMore(false); return }
     if (error) { alert('Failed: ' + error.message); setAllExpLoading(false); setAllExpLoadingMore(false); return }
 
     var rows = data || []
@@ -226,6 +263,7 @@ function AllExpenses({ onBack, onOpenDetail, embedded, scopeDeptIds, glass, prof
     var aMap = {}
     if (aUserIds.length > 0) {
       var { data: aNames } = await supabase.rpc('get_profile_names', { p_ids: aUserIds })
+      if (stale()) { if (append) setAllExpLoadingMore(false); return }
       ;(aNames || []).forEach(function (n) { aMap[n.id] = n.name })
     }
     rows = rows.map(function (r) {
@@ -250,25 +288,10 @@ function AllExpenses({ onBack, onOpenDetail, embedded, scopeDeptIds, glass, prof
 
     // Full-match total across all filters (ignores pagination). Only on fresh loads.
     if (!append) {
-      var totalQuery = supabase.from('expenses')
-        .select('amount_paise, deduction_type, status' + (hasAllocFilter ? ', expense_allocations!inner(id)' : ''), { count: 'exact' })
-      if (allExpStatus === 'deleted') totalQuery = totalQuery.not('deleted_at', 'is', null)
-      else if (allExpStatus) totalQuery = totalQuery.eq('status', allExpStatus).is('deleted_at', null)
-      if (allExpFrom) totalQuery = totalQuery.gte('expense_date', allExpFrom)
-      if (allExpTo) totalQuery = totalQuery.lte('expense_date', allExpTo)
-      if (allExpStatus === 'acknowledged' && ackDateFilter) {
-        totalQuery = totalQuery.gte('acknowledged_at', ackDateFilter).lt('acknowledged_at', nextDay(ackDateFilter))
-      }
-      if (allExpSearchD) totalQuery = applyExpenseSearch(totalQuery, allExpSearchD, parseAmountQuery(allExpSearchD))
-      if (userFilter) totalQuery = totalQuery.eq('user_id', userFilter)
-      if (deptFilter) totalQuery = totalQuery.eq('expense_allocations.department_id', Number(deptFilter))
-      if (expTypeFilter) totalQuery = totalQuery.eq('expense_allocations.expense_type_id', Number(expTypeFilter))
-      if (expSubTypeFilter) totalQuery = totalQuery.eq('expense_allocations.expense_sub_type_id', Number(expSubTypeFilter))
-      if (venueFilter) totalQuery = totalQuery.eq('expense_allocations.venue_id', Number(venueFilter))
-      if (hasScope) totalQuery = totalQuery.in('expense_allocations.department_id', scopeDeptIds)
-      if (amountMin) totalQuery = totalQuery.gte('amount_paise', Math.round(Number(amountMin) * 100))
-      if (amountMax) totalQuery = totalQuery.lte('amount_paise', Math.round(Number(amountMax) * 100))
-      var totalRes = await totalQuery
+      // Started only after the list is on screen: it pulls every matching
+      // row's amount, and running it alongside the page fetch slowed the list.
+      var totalRes = await buildTotalQuery()
+      if (stale()) return
       if (!totalRes.error) {
         // A PO-return reversal row's amount_paise is stored POSITIVE (migration
         // 00275 — the amount_paise>0 CHECK constraint forced that; the real

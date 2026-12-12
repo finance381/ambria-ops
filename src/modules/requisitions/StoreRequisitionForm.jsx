@@ -1,3 +1,4 @@
+import SmartSelect from '../../components/ui/SmartSelect'
 import { useState, useEffect, useRef } from 'react'
 import { supabase } from '../../lib/supabase'
 import { fetchPickableDepartments } from '../../lib/departments'
@@ -1268,25 +1269,25 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
               <div className={'grid grid-cols-1 sm:grid-cols-2 gap-3 ' + (sectionOptions ? '@3xl:grid-cols-4' : '@3xl:grid-cols-3')}>
                 <div>
                   <label className={LABEL}>Department{REQ}</label>
-                  <select value={row.departmentId} onChange={function (e) { onChangeDepartment(row.id, e) }} className={CTRL}>
+                  <SmartSelect value={row.departmentId} onChange={function (e) { onChangeDepartment(row.id, e) }} className={CTRL}>
                     <option value="">Select Department</option>
                     {departments.map(function (d) { return <option key={d.id} value={d.id}>{d.name}</option> })}
-                  </select>
+                  </SmartSelect>
                 </div>
                 <div>
                   <label className={LABEL}>Sub-Department{REQ}</label>
-                  <select value={row.subDepartmentId} onChange={function (e) { onChangeSubDepartment(row.id, e) }} disabled={!row.departmentId} className={CTRL}>
+                  <SmartSelect value={row.subDepartmentId} onChange={function (e) { onChangeSubDepartment(row.id, e) }} disabled={!row.departmentId} className={CTRL}>
                     <option value="">Select Sub-Department</option>
                     {subDeptsFor(row.departmentId).map(function (sd) { return <option key={sd.id} value={sd.id}>{sd.name}</option> })}
-                  </select>
+                  </SmartSelect>
                 </div>
                 {sectionOptions && (
                   <div>
                     <label className={LABEL}>{sectionLabel}</label>
-                    <select value={row.section} onChange={function (e) { onChangeSection(row.id, e) }} className={CTRL + ' bg-amber-50 border-amber-300'}>
+                    <SmartSelect value={row.section} onChange={function (e) { onChangeSection(row.id, e) }} className={CTRL + ' bg-amber-50 border-amber-300'}>
                       <option value="">Select…</option>
                       {sectionOptions.map(function (s) { return <option key={s} value={s}>{s}</option> })}
-                    </select>
+                    </SmartSelect>
                   </div>
                 )}
                 <div>

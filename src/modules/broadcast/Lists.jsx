@@ -1,3 +1,4 @@
+import SmartSelect from '../../components/ui/SmartSelect'
 import { useState, useEffect } from 'react'
 import { supabase } from '../../lib/supabase'
 import { hasPerm } from '../../lib/permissions'
@@ -112,9 +113,9 @@ function ListFormModal({ open, list, onClose, onSaved }) {
               </Labeled>
             </div>
             <Labeled label="Source">
-              <select value={source} onChange={function (ev) { setSource(ev.target.value) }} className={CTRL}>
+              <SmartSelect value={source} onChange={function (ev) { setSource(ev.target.value) }} className={CTRL}>
                 {SOURCE_OPTIONS.map(function (s) { return <option key={s} value={s}>{s || 'Any'}</option> })}
-              </select>
+              </SmartSelect>
             </Labeled>
             <Labeled label="Min days since last sent">
               <input type="number" min="0" value={minDays} onChange={function (ev) { setMinDays(ev.target.value) }}

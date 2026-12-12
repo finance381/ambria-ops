@@ -1,3 +1,4 @@
+import SmartSelect from '../../components/ui/SmartSelect'
 import { useState, useEffect, useMemo } from 'react'
 import { createPortal } from 'react-dom'
 import { supabase } from '../../lib/supabase'
@@ -349,7 +350,7 @@ function Payments({ profile }) {
         />
 
         <div className="flex flex-wrap items-center gap-2">
-          <select value={vendorTypeFilter}
+          <SmartSelect value={vendorTypeFilter}
             onChange={function (ev) { setVendorTypeFilter(ev.target.value) }}
             className="px-3 py-1.5 border border-gray-200 rounded-lg text-xs bg-white focus:ring-2 focus:ring-indigo-300"
             style={{ fontSize: '16px' }}>
@@ -358,15 +359,15 @@ function Payments({ profile }) {
             <option value="Contractor">Contractor</option>
             <option value="Service Provider">Service Provider</option>
             <option value="Rental">Rental</option>
-          </select>
+          </SmartSelect>
 
-          <select value={deptFilter}
+          <SmartSelect value={deptFilter}
             onChange={function (ev) { setDeptFilter(ev.target.value) }}
             className="px-3 py-1.5 border border-gray-200 rounded-lg text-xs bg-white focus:ring-2 focus:ring-indigo-300"
             style={{ fontSize: '16px' }}>
             <option value="">All Depts</option>
             {departments.map(function (d) { return <option key={d.id} value={String(d.id)}>{d.name}</option> })}
-          </select>
+          </SmartSelect>
 
           <div className="inline-flex bg-gray-100 rounded-lg p-0.5">
             {[['all', 'All'], ['overdue', 'Overdue'], ['due_week', 'Due ≤ 7d'], ['due_later', 'Later'], ['no_deadline', 'No date']].map(function (opt) {
@@ -391,7 +392,7 @@ function Payments({ profile }) {
             <span className="text-[11px] text-gray-500">pts</span>
           </div>
 
-          <select value={sortMode}
+          <SmartSelect value={sortMode}
             onChange={function (ev) { setSortMode(ev.target.value) }}
             className="px-3 py-1.5 border border-gray-200 rounded-lg text-xs bg-white focus:ring-2 focus:ring-indigo-300 ml-auto"
             style={{ fontSize: '16px' }}>
@@ -399,7 +400,7 @@ function Payments({ profile }) {
             <option value="amount_desc">Amount high → low</option>
             <option value="name">Name A → Z</option>
             <option value="oldest">Oldest due first</option>
-          </select>
+          </SmartSelect>
 
           {(vendorTypeFilter || deptFilter || agingBucket !== 'all' || minAmount || sortMode !== 'priority') && (
             <button type="button"

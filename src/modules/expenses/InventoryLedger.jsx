@@ -1,3 +1,4 @@
+import SmartSelect from '../../components/ui/SmartSelect'
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { supabase, fetchAll } from '../../lib/supabase'
 import { formatDate, formatDateTime, formatPaise, matchesAmountQuery } from '../../lib/format'
@@ -956,7 +957,7 @@ function InventoryLedger({ profile, deepLinkInventoryItem, onDeepLinkInventoryIt
 
         <div className="ml-auto min-w-0 flex items-center gap-2">
           <span className="hidden @lg:inline text-[11px] font-bold uppercase tracking-[0.08em] text-slate-500">Sort by</span>
-          <select value={sortBy} onChange={function (e) { setSortBy(e.target.value) }} aria-label="Sort by"
+          <SmartSelect value={sortBy} onChange={function (e) { setSortBy(e.target.value) }} aria-label="Sort by"
             style={{ fontSize: '13px' }}
             className="w-[8.5rem] @lg:w-auto min-w-0 h-8 pl-2.5 pr-7 rounded-full border border-slate-300 bg-white text-[12.5px] font-bold text-slate-700 truncate focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20">
             <option value="name">Name A–Z</option>
@@ -964,7 +965,7 @@ function InventoryLedger({ profile, deepLinkInventoryItem, onDeepLinkInventoryIt
             <option value="value_asc">Value: low → high</option>
             <option value="rate_desc">Avg rate paid: high → low</option>
             <option value="rate_asc">Avg rate paid: low → high</option>
-          </select>
+          </SmartSelect>
         </div>
       </div>
 
@@ -1179,13 +1180,13 @@ function InventoryLedger({ profile, deepLinkInventoryItem, onDeepLinkInventoryIt
             {/* Changing the page size already resets to page one; without
                 the scroll you were left at the foot of a list that had just
                 grown or shrunk under you. */}
-            <select value={pageSize}
+            <SmartSelect value={pageSize}
               onChange={function (e) { setPageSize(Number(e.target.value)); scrollToTopOf(listRef.current) }}
               aria-label="Rows per page"
               style={{ fontSize: '13px' }}
               className="h-8 px-2 rounded-lg border border-slate-300 bg-white text-[12px] font-bold text-slate-700 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20">
               {PAGE_SIZES.map(function (n) { return <option key={n} value={n}>{n} / page</option> })}
-            </select>
+            </SmartSelect>
           </div>
         </div>
       )}

@@ -1,3 +1,4 @@
+import SmartSelect from '../../components/ui/SmartSelect'
 import { useState, useEffect, useRef } from 'react'
 import { supabase } from '../../lib/supabase'
 import { fetchPickableDepartments } from '../../lib/departments'
@@ -370,35 +371,35 @@ function Boxes({ profile }) {
           <div className="grid grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-semibold text-gray-500 mb-1">Department *</label>
-              <select value={formDept} onChange={function (e) { setFormDept(e.target.value) }}
+              <SmartSelect value={formDept} onChange={function (e) { setFormDept(e.target.value) }}
                 className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
                 <option value="">Select...</option>
                 {departments.map(function (d) {
                   return <option key={d.id} value={d.name}>{d.name}</option>
                 })}
-              </select>
+              </SmartSelect>
             </div>
             <div>
               <label className="block text-xs font-semibold text-gray-500 mb-1">Category</label>
-              <select value={formCategory} onChange={function (e) { setFormCategory(e.target.value) }}
+              <SmartSelect value={formCategory} onChange={function (e) { setFormCategory(e.target.value) }}
                 className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
                 <option value="">None</option>
                 {categories.map(function (c) {
                   return <option key={c.id} value={c.id}>{c.name}</option>
                 })}
-              </select>
+              </SmartSelect>
             </div>
           </div>
 
           <div>
             <label className="block text-xs font-semibold text-gray-500 mb-1">Home Venue (where box is stored)</label>
-            <select value={formVenue} onChange={function (e) { setFormVenue(e.target.value) }}
+            <SmartSelect value={formVenue} onChange={function (e) { setFormVenue(e.target.value) }}
               className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
               <option value="">Select...</option>
               {venues.map(function (v) {
                 return <option key={v.id} value={v.id}>{v.code + ' — ' + v.name}</option>
               })}
-            </select>
+            </SmartSelect>
           </div>
 
           <div>
@@ -587,21 +588,21 @@ function Boxes({ profile }) {
           className="w-full px-3 py-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
           style={{ fontSize: '16px' }} />
         <div className="flex gap-2 flex-wrap items-center">
-          <select value={deptFilter} onChange={function (e) { setDeptFilter(e.target.value) }}
+          <SmartSelect value={deptFilter} onChange={function (e) { setDeptFilter(e.target.value) }}
             className="flex-1 min-w-[90px] px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
             <option value="">All Depts</option>
             {departments.map(function (d) { return <option key={d.id} value={d.name}>{d.name}</option> })}
-          </select>
-          <select value={venueFilter} onChange={function (e) { setVenueFilter(e.target.value) }}
+          </SmartSelect>
+          <SmartSelect value={venueFilter} onChange={function (e) { setVenueFilter(e.target.value) }}
             className="flex-1 min-w-[90px] px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
             <option value="">All Venues</option>
             {venues.map(function (v) { return <option key={v.id} value={v.id}>{v.code}</option> })}
-          </select>
-          <select value={statusFilter} onChange={function (e) { setStatusFilter(e.target.value) }}
+          </SmartSelect>
+          <SmartSelect value={statusFilter} onChange={function (e) { setStatusFilter(e.target.value) }}
             className="flex-1 min-w-[90px] px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
             <option value="">All Status</option>
             {Object.keys(STATUS_LABELS).map(function (k) { return <option key={k} value={k}>{STATUS_LABELS[k]}</option> })}
-          </select>
+          </SmartSelect>
           <button onClick={function () { openForm(null) }}
             className="px-4 py-2 bg-indigo-600 text-white text-sm font-semibold rounded-lg hover:bg-indigo-700 transition-colors whitespace-nowrap">
             + New Box

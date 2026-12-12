@@ -1,3 +1,4 @@
+import SmartSelect from '../../components/ui/SmartSelect'
 import { useState, useEffect, useRef, useMemo } from 'react'
 import { supabase } from '../../lib/supabase'
 import { formatPoints, formatDate, formatDateTime, matchesAmountQuery } from '../../lib/format'
@@ -1430,18 +1431,18 @@ function Ledgers({ profile, onNavigateToExpenses, inAdmin }) {
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="contents">
             <div className="relative flex-1 min-w-[118px]">
-            <select value={drillUserFilter} onChange={function (e) { setDrillUserFilter(e.target.value) }}
+            <SmartSelect value={drillUserFilter} onChange={function (e) { setDrillUserFilter(e.target.value) }}
               aria-label="Filter by user"
               className="h-11 pl-2 pr-7 bg-white border border-slate-200 rounded-xl text-[12.5px] text-slate-700 appearance-none hover:border-slate-300 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 transition-[border-color,box-shadow] duration-150 w-full min-w-[118px]" style={{ fontSize: '16px' }}>
               <option value="">All Users</option>
               {users.map(function (u) { return <option key={u.id} value={u.id}>{u.name}</option> })}
-            </select>
+            </SmartSelect>
             <span aria-hidden="true" className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400">
               <Icon name="chevronDown" size={14} />
             </span>
             </div>
             <div className="relative flex-1 min-w-[118px]">
-            <select value={drillStatusFilter} onChange={function (e) { setDrillStatusFilter(e.target.value) }}
+            <SmartSelect value={drillStatusFilter} onChange={function (e) { setDrillStatusFilter(e.target.value) }}
               aria-label="Filter by status"
               className="h-11 pl-2 pr-7 bg-white border border-slate-200 rounded-xl text-[12.5px] text-slate-700 appearance-none hover:border-slate-300 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 transition-[border-color,box-shadow] duration-150 w-full min-w-[118px]" style={{ fontSize: '16px' }}>
               <option value="">All Status</option>
@@ -1449,18 +1450,18 @@ function Ledgers({ profile, onNavigateToExpenses, inAdmin }) {
               <option value="flagged">Resubmit</option>
               <option value="acknowledged">Acknowledged</option>
               <option value="deducted">Deducted</option>
-            </select>
+            </SmartSelect>
             <span aria-hidden="true" className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400">
               <Icon name="chevronDown" size={14} />
             </span>
             </div>
             <div className="relative flex-1 min-w-[118px]">
-            <select value={drillVenueFilter} onChange={function (e) { setDrillVenueFilter(e.target.value) }}
+            <SmartSelect value={drillVenueFilter} onChange={function (e) { setDrillVenueFilter(e.target.value) }}
               aria-label="Filter by venue"
               className="h-11 pl-2 pr-7 bg-white border border-slate-200 rounded-xl text-[12.5px] text-slate-700 appearance-none hover:border-slate-300 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 transition-[border-color,box-shadow] duration-150 w-full min-w-[118px]" style={{ fontSize: '16px' }}>
               <option value="">All Venues</option>
               {venues.map(function (v) { return <option key={v.id} value={v.id}>{v.code ? (v.code + ' — ' + v.name) : v.name}</option> })}
-            </select>
+            </SmartSelect>
             <span aria-hidden="true" className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400">
               <Icon name="chevronDown" size={14} />
             </span>
@@ -1990,12 +1991,12 @@ function Ledgers({ profile, onNavigateToExpenses, inAdmin }) {
             <span aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400">
               <Icon name="users" size={15} />
             </span>
-            <select value={userFilter} onChange={function (e) { setUserFilter(e.target.value) }}
+            <SmartSelect value={userFilter} onChange={function (e) { setUserFilter(e.target.value) }}
               aria-label="Filter by user"
               className={SELECT_FIELD} style={{ fontSize: '16px' }}>
               <option value="">All users</option>
               {users.map(function (u) { return <option key={u.id} value={u.id}>{u.name}</option> })}
-            </select>
+            </SmartSelect>
             <span aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-400">
               <Icon name="chevronDown" size={14} />
             </span>
@@ -2008,12 +2009,12 @@ function Ledgers({ profile, onNavigateToExpenses, inAdmin }) {
             <span aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400">
               <Icon name="mapPin" size={15} />
             </span>
-            <select value={venueFilter} onChange={function (e) { setVenueFilter(e.target.value) }}
+            <SmartSelect value={venueFilter} onChange={function (e) { setVenueFilter(e.target.value) }}
               aria-label="Filter by venue"
               className={SELECT_FIELD} style={{ fontSize: '16px' }}>
               <option value="">All venues</option>
               {venues.map(function (v) { return <option key={v.id} value={v.id}>{v.code ? (v.code + ' — ' + v.name) : v.name}</option> })}
-            </select>
+            </SmartSelect>
             <span aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-400">
               <Icon name="chevronDown" size={14} />
             </span>
@@ -2026,7 +2027,7 @@ function Ledgers({ profile, onNavigateToExpenses, inAdmin }) {
             <span aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400">
               <Icon name="filter" size={15} />
             </span>
-            <select value={statusFilter} onChange={function (e) { setStatusFilter(e.target.value) }}
+            <SmartSelect value={statusFilter} onChange={function (e) { setStatusFilter(e.target.value) }}
               aria-label="Filter by status"
               className={SELECT_FIELD} style={{ fontSize: '16px' }}>
               <option value="">All status</option>
@@ -2034,7 +2035,7 @@ function Ledgers({ profile, onNavigateToExpenses, inAdmin }) {
               <option value="flagged">Resubmit</option>
               <option value="acknowledged">Acknowledged</option>
               <option value="deducted">Deducted</option>
-            </select>
+            </SmartSelect>
             <span aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-400">
               <Icon name="chevronDown" size={14} />
             </span>

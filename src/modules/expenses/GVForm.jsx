@@ -1,3 +1,4 @@
+import SmartSelect from '../../components/ui/SmartSelect'
 import { useState, useEffect, useRef } from 'react'
 import { supabase } from '../../lib/supabase'
 import { fetchPickableDepartments } from '../../lib/departments'
@@ -609,12 +610,12 @@ function GVForm({ exp, profile, onCancel, onSaved }) {
                       </div>
                       <div>
                         <label className="block text-[11px] font-semibold text-gray-600 mb-1">Category <span className="text-gray-500">(optional)</span></label>
-                        <select value={im.itemMatchedCategoryId || ''}
+                        <SmartSelect value={im.itemMatchedCategoryId || ''}
                           onChange={function (e) { updateItem(iIdx, 'itemMatchedCategoryId', e.target.value ? Number(e.target.value) : null) }}
                           className="w-full px-3 py-2.5 bg-white border border-gray-200 rounded-xl text-[13px] text-gray-900 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20" style={{ fontSize: '16px' }}>
                           <option value="">Category (optional)</option>
                           {itemCategories.map(function (c) { return <option key={c.id} value={String(c.id)}>{c.name}</option> })}
-                        </select>
+                        </SmartSelect>
                       </div>
                     </div>
                   ) : (
@@ -675,10 +676,10 @@ function GVForm({ exp, profile, onCancel, onSaved }) {
                     </div>
                     <div>
                       <label className="block text-[11px] font-semibold text-gray-600 mb-1">Unit</label>
-                      <select value={im.itemUnit} onChange={function (e) { updateItem(iIdx, 'itemUnit', e.target.value) }}
+                      <SmartSelect value={im.itemUnit} onChange={function (e) { updateItem(iIdx, 'itemUnit', e.target.value) }}
                         className="w-full px-3 py-2.5 bg-white border border-gray-200 rounded-xl text-[13px] text-gray-900 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20" style={{ fontSize: '16px' }}>
                         {ITEM_UNITS.map(function (u) { return <option key={u} value={u}>{u}</option> })}
-                      </select>
+                      </SmartSelect>
                     </div>
                     <div>
                       <label className="block text-[11px] font-semibold text-gray-600 mb-1">Rate <span className="text-red-500">*</span></label>
@@ -756,24 +757,24 @@ function GVForm({ exp, profile, onCancel, onSaved }) {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <div>
                     <label className="block text-[10px] font-bold text-gray-500 uppercase mb-1">New expense type</label>
-                    <select value={newTypeId}
+                    <SmartSelect value={newTypeId}
                       onChange={function (e) { setNewTypeId(e.target.value); setNewSubTypeId('') }}
                       className="w-full px-2 py-2 border border-gray-200 rounded-lg text-sm bg-white focus:ring-2 focus:ring-indigo-300"
                       style={{ fontSize: '16px' }}>
                       <option value="">— Select —</option>
                       {expenseTypes.map(function (t) { return <option key={t.id} value={String(t.id)}>{t.name}</option> })}
-                    </select>
+                    </SmartSelect>
                   </div>
                   <div>
                     <label className="block text-[10px] font-bold text-gray-500 uppercase mb-1">New sub-type</label>
-                    <select value={newSubTypeId}
+                    <SmartSelect value={newSubTypeId}
                       onChange={function (e) { setNewSubTypeId(e.target.value) }}
                       disabled={!newTypeId}
                       className="w-full px-2 py-2 border border-gray-200 rounded-lg text-sm bg-white focus:ring-2 focus:ring-indigo-300 disabled:bg-gray-100 disabled:text-gray-400"
                       style={{ fontSize: '16px' }}>
                       <option value="">— None —</option>
                       {subOpts.map(function (s) { return <option key={s.id} value={String(s.id)}>{s.name}</option> })}
-                    </select>
+                    </SmartSelect>
                   </div>
                 </div>
                 {willUpdate ? (
@@ -805,21 +806,21 @@ function GVForm({ exp, profile, onCancel, onSaved }) {
               <div key={alloc._key} className="flex gap-2 items-start border-t border-gray-100 pt-3 first:border-0 first:pt-0">
                 <div className="flex-1 space-y-1.5">
                   <div className="grid grid-cols-2 gap-2">
-                    <select value={alloc.departmentId}
+                    <SmartSelect value={alloc.departmentId}
                       onChange={function (e) { updateAlloc(aIdx, 'departmentId', e.target.value); updateAlloc(aIdx, 'expenseTypeId', ''); updateAlloc(aIdx, 'expenseSubTypeId', '') }}
                       className="px-2 py-1.5 border border-gray-200 rounded-lg text-xs bg-white focus:ring-2 focus:ring-indigo-300" style={{ fontSize: '16px' }}>
                       <option value="">Dept *</option>
                       {departments.map(function (d) { return <option key={d.id} value={String(d.id)}>{d.name}</option> })}
-                    </select>
-                    <select value={alloc.venueId}
+                    </SmartSelect>
+                    <SmartSelect value={alloc.venueId}
                       onChange={function (e) { updateAlloc(aIdx, 'venueId', e.target.value) }}
                       className="px-2 py-1.5 border border-gray-200 rounded-lg text-xs bg-white focus:ring-2 focus:ring-indigo-300" style={{ fontSize: '16px' }}>
                       <option value="">Venue</option>
                       {venues.map(function (v) { return <option key={v.id} value={String(v.id)}>{v.code}</option> })}
-                    </select>
+                    </SmartSelect>
                   </div>
                   <div className="grid grid-cols-2 gap-2">
-                    <select value={alloc.expenseTypeId}
+                    <SmartSelect value={alloc.expenseTypeId}
                       onChange={function (e) { updateAlloc(aIdx, 'expenseTypeId', e.target.value); updateAlloc(aIdx, 'expenseSubTypeId', '') }}
                       className="px-2 py-1.5 border border-gray-200 rounded-lg text-xs bg-white focus:ring-2 focus:ring-indigo-300" style={{ fontSize: '16px' }}>
                       <option value="">Type</option>
@@ -833,14 +834,14 @@ function GVForm({ exp, profile, onCancel, onSaved }) {
                           {genericTypes.map(function (t) { return <option key={t.id} value={String(t.id)}>{t.name}</option> })}
                         </optgroup>
                       )}
-                    </select>
-                    <select value={alloc.expenseSubTypeId}
+                    </SmartSelect>
+                    <SmartSelect value={alloc.expenseSubTypeId}
                       onChange={function (e) { updateAlloc(aIdx, 'expenseSubTypeId', e.target.value) }}
                       disabled={!alloc.expenseTypeId}
                       className="px-2 py-1.5 border border-gray-200 rounded-lg text-xs bg-white focus:ring-2 focus:ring-indigo-300 disabled:bg-gray-100 disabled:text-gray-400" style={{ fontSize: '16px' }}>
                       <option value="">Sub-type</option>
                       {subOpts.map(function (s) { return <option key={s.id} value={String(s.id)}>{s.name}</option> })}
-                    </select>
+                    </SmartSelect>
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     <input type="number" inputMode="decimal" step="0.01" value={alloc.amountPts}

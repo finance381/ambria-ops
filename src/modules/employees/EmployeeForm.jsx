@@ -1,3 +1,4 @@
+import SmartSelect from '../../components/ui/SmartSelect'
 import { useState, useEffect } from 'react'
 import { supabase } from '../../lib/supabase'
 import { logActivity } from '../../lib/logger'
@@ -514,29 +515,29 @@ function EmployeeForm({ employee, profile, jobDepartments, managers, canSeeSalar
               style={{ fontSize: '16px' }} className={inp} />
           </Field>
           <Field label="Gender" required>
-            <select value={gender} onChange={function (e) { setGender(e.target.value) }}
+            <SmartSelect value={gender} onChange={function (e) { setGender(e.target.value) }}
               style={{ fontSize: '16px' }} className={inp}>
               <option value="">Select...</option>
               {GENDERS.map(function (g) { return <option key={g.value} value={g.value}>{g.label}</option> })}
-            </select>
+            </SmartSelect>
           </Field>
           <Field label="Father's Name" required>
             <input type="text" value={fatherName} onChange={function (e) { setFatherName(e.target.value) }}
               style={{ fontSize: '16px' }} className={inp} />
           </Field>
           <Field label="Blood Group">
-            <select value={bloodGroup} onChange={function (e) { setBloodGroup(e.target.value) }}
+            <SmartSelect value={bloodGroup} onChange={function (e) { setBloodGroup(e.target.value) }}
               style={{ fontSize: '16px' }} className={inp}>
               <option value="">—</option>
               {BLOOD_GROUPS.map(function (b) { return <option key={b} value={b}>{b}</option> })}
-            </select>
+            </SmartSelect>
           </Field>
           <Field label="Marital Status" required>
-            <select value={maritalStatus} onChange={function (e) { setMaritalStatus(e.target.value) }}
+            <SmartSelect value={maritalStatus} onChange={function (e) { setMaritalStatus(e.target.value) }}
               style={{ fontSize: '16px' }} className={inp}>
               <option value="">Select...</option>
               {MARITAL.map(function (m) { return <option key={m.value} value={m.value}>{m.label}</option> })}
-            </select>
+            </SmartSelect>
           </Field>
           <Field label="Contact Number" required>
             <input type="tel" value={contactNumber} onChange={function (e) { setContactNumber(e.target.value) }}
@@ -645,10 +646,10 @@ function EmployeeForm({ employee, profile, jobDepartments, managers, canSeeSalar
           </div>
 
           <Field label="Status" required>
-            <select value={status} onChange={function (e) { setStatus(e.target.value) }}
+            <SmartSelect value={status} onChange={function (e) { setStatus(e.target.value) }}
               style={{ fontSize: '16px' }} className={inp}>
               {STATUSES.map(function (s) { return <option key={s.value} value={s.value}>{s.label}</option> })}
-            </select>
+            </SmartSelect>
           </Field>
 
           {(status === 'terminated' || status === 'resigned') && (

@@ -1,3 +1,4 @@
+import SmartSelect from '../../components/ui/SmartSelect'
 import { useState, useEffect, useRef } from 'react'
 import { supabase } from '../../lib/supabase'
 import { formatDate } from '../../lib/format'
@@ -897,25 +898,25 @@ function Challans({ profile }) {
           {/* Type */}
           <div>
             <label className="block text-xs font-semibold text-gray-500 mb-1">Movement Type *</label>
-            <select value={formType} onChange={function (e) { setFormType(e.target.value); setFormEventDate(''); setFormDispatchDate(''); setDateEvents([]); setFormEvent('') }}
+            <SmartSelect value={formType} onChange={function (e) { setFormType(e.target.value); setFormEventDate(''); setFormDispatchDate(''); setDateEvents([]); setFormEvent('') }}
               className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
               {Object.keys(TYPE_LABELS).map(function (k) {
                 return <option key={k} value={k}>{TYPE_LABELS[k]}</option>
               })}
-            </select>
+            </SmartSelect>
           </div>
 
           {/* Source / Destination */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-semibold text-gray-500 mb-1">Source Venue *</label>
-              <select value={formSourceVenue} onChange={function (e) { setFormSourceVenue(e.target.value) }}
+              <SmartSelect value={formSourceVenue} onChange={function (e) { setFormSourceVenue(e.target.value) }}
                 className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
                 <option value="">Select...</option>
                 {venues.map(function (v) {
                   return <option key={v.id} value={v.id}>{v.code + ' — ' + v.name}</option>
                 })}
-              </select>
+              </SmartSelect>
             </div>
             <div>
               <label className="block text-xs font-semibold text-gray-500 mb-1">
@@ -927,13 +928,13 @@ function Challans({ profile }) {
                   placeholder="Vendor name / address"
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
               ) : (
-                <select value={formDestVenue} onChange={function (e) { setFormDestVenue(e.target.value) }}
+                <SmartSelect value={formDestVenue} onChange={function (e) { setFormDestVenue(e.target.value) }}
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
                   <option value="">Select...</option>
                   {venues.map(function (v) {
                     return <option key={v.id} value={v.id}>{v.code + ' — ' + v.name}</option>
                   })}
-                </select>
+                </SmartSelect>
               )}
             </div>
           </div>
@@ -961,7 +962,7 @@ function Challans({ profile }) {
                     <p className="text-xs text-amber-600 py-1">No events on this date. You can still create the challan without linking an event.</p>
                   )}
                   {dateEvents.length > 0 && (
-                    <select value={formEvent} onChange={function (e) { onDispatchEventChange(e.target.value) }}
+                    <SmartSelect value={formEvent} onChange={function (e) { onDispatchEventChange(e.target.value) }}
                       className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
                       <option value="">Select event...</option>
                       {dateEvents.map(function (ev) {
@@ -970,7 +971,7 @@ function Challans({ profile }) {
                           {(ev.client_name || '') + ' — ' + venueBit + ' — ' + (ev.event_name || '') + (ev.contract_no ? ' #' + ev.contract_no : '') + (ev.created_user_name ? ' (by ' + ev.created_user_name + ')' : '')}
                         </option>
                       })}
-                    </select>
+                    </SmartSelect>
                   )}
                 </div>
               )}
@@ -979,7 +980,7 @@ function Challans({ profile }) {
           {formType === 'event_return' && (
             <div>
               <label className="block text-xs font-semibold text-gray-500 mb-1">Event</label>
-              <select value={formEvent} onChange={function (e) { setFormEvent(e.target.value) }}
+              <SmartSelect value={formEvent} onChange={function (e) { setFormEvent(e.target.value) }}
                 className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
                 <option value="">None</option>
                 {events.map(function (ev) {
@@ -987,7 +988,7 @@ function Challans({ profile }) {
                     {formatDate(ev.function_date || ev.contract_date) + ' — ' + (ev.client_name || '') + ' — ' + (ev.venue_name || '') + (ev.contract_no ? ' #' + ev.contract_no : '')}
                   </option>
                 })}
-              </select>
+              </SmartSelect>
             </div>
           )}
 
@@ -995,13 +996,13 @@ function Challans({ profile }) {
           {showReturnFor && (
             <div>
               <label className="block text-xs font-semibold text-gray-500 mb-1">Return for Dispatch Challan</label>
-              <select value={formReturnFor} onChange={function (e) { onReturnForChange(e.target.value) }}
+              <SmartSelect value={formReturnFor} onChange={function (e) { onReturnForChange(e.target.value) }}
                 className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
                 <option value="">None</option>
                 {dispatchChallans.map(function (dc) {
                   return <option key={dc.id} value={dc.id}>{dc.challan_no}</option>
                 })}
-              </select>
+              </SmartSelect>
             </div>
           )}
 
@@ -1426,7 +1427,7 @@ function Challans({ profile }) {
                         }}
                         min="0" max={ci.qty_sent}
                         className="w-16 px-2 py-1 border border-green-300 rounded text-sm text-center focus:outline-none focus:ring-2 focus:ring-green-500" />
-                      <select value={receiveConditions[ci.id] || 'good'}
+                      <SmartSelect value={receiveConditions[ci.id] || 'good'}
                         onChange={function (e) {
                           setReceiveConditions(function (prev) {
                             var updated = Object.assign({}, prev)
@@ -1441,7 +1442,7 @@ function Challans({ profile }) {
                         <option value="good">Good</option>
                         <option value="damaged">Damaged</option>
                         <option value="missing">Missing</option>
-                      </select>
+                      </SmartSelect>
                       {receiveConditions[ci.id] === 'damaged' && (
                         <input type="text" value={receiveDamageNotes[ci.id] || ''}
                           onChange={function (e) {
@@ -1543,16 +1544,16 @@ function Challans({ profile }) {
           className="w-full px-3 py-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
           style={{ fontSize: '16px' }} />
         <div className="flex gap-2 flex-wrap items-center">
-          <select value={typeFilter} onChange={function (e) { setTypeFilter(e.target.value) }}
+          <SmartSelect value={typeFilter} onChange={function (e) { setTypeFilter(e.target.value) }}
             className="flex-1 min-w-[100px] px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
             <option value="">All Types</option>
             {Object.keys(TYPE_LABELS).map(function (k) { return <option key={k} value={k}>{TYPE_LABELS[k]}</option> })}
-          </select>
-          <select value={statusFilter} onChange={function (e) { setStatusFilter(e.target.value) }}
+          </SmartSelect>
+          <SmartSelect value={statusFilter} onChange={function (e) { setStatusFilter(e.target.value) }}
             className="flex-1 min-w-[100px] px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
             <option value="">All Status</option>
             {Object.keys(STATUS_LABELS).map(function (k) { return <option key={k} value={k}>{STATUS_LABELS[k]}</option> })}
-          </select>
+          </SmartSelect>
           <button onClick={function () { openForm(null) }}
             className="px-4 py-2 bg-indigo-600 text-white text-sm font-semibold rounded-lg hover:bg-indigo-700 transition-colors whitespace-nowrap">
             + New Challan

@@ -1,3 +1,4 @@
+import SmartSelect from '../../components/ui/SmartSelect'
 import { useState, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { supabase } from '../../lib/supabase'
@@ -674,7 +675,7 @@ function ExpenseForm({ profile, walletBalance, editExp, onDone, inAdmin, onCance
               + Booking not in the list? Create tentative event
             </button>
           )}
-          {/* A card list, not a <select>: one function needs THREE department
+          {/* A card list, not a <SmartSelect>: one function needs THREE department
               colours on the same row, and a native option can only carry one
               (the iOS wheel ignores even that). Real markup gets the chips —
               and it matches the Extra Plates and Wallet function pickers. A
@@ -935,13 +936,13 @@ function ExpenseForm({ profile, walletBalance, editExp, onDone, inAdmin, onCance
           </div>
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Venue</label>
-            <select value={tentativeVenue} onChange={function (e) { setTentativeVenue(e.target.value) }}
+            <SmartSelect value={tentativeVenue} onChange={function (e) { setTentativeVenue(e.target.value) }}
               className="w-full px-3 py-2.5 border border-gray-300 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
               style={{ fontSize: '16px' }}>
               <option value="">Select venue...</option>
               {venues.map(function (v) { return <option key={v.id} value={v.id}>{(v.code ? v.code + ' — ' : '') + v.name}</option> })}
               <option value="__other__">Others</option>
-            </select>
+            </SmartSelect>
             {tentativeVenueIsOther && (
               <input type="text" value={tentativeVenueOther}
                 onChange={function (e) { setTentativeVenueOther(e.target.value) }}
@@ -961,12 +962,12 @@ function ExpenseForm({ profile, walletBalance, editExp, onDone, inAdmin, onCance
             </div>
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">Function Type</label>
-              <select value={tentativeFunctionType} onChange={function (e) { setTentativeFunctionType(e.target.value) }}
+              <SmartSelect value={tentativeFunctionType} onChange={function (e) { setTentativeFunctionType(e.target.value) }}
                 className="w-full px-3 py-2.5 border border-gray-300 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 style={{ fontSize: '16px' }}>
                 <option value="">Select...</option>
-                {eventTypeOptions.map(function (t, i) { return <option key={t.label + i} value={t.label}>{(t.icon ? t.icon + ' ' : '') + t.label}</option> })}
-              </select>
+                {eventTypeOptions.map(function (t, i) { return <option key={t.label + i} value={t.label}>{(t.icon && !/^[a-z]+$/i.test(t.icon) ? t.icon + ' ' : '') + t.label}</option> })}
+              </SmartSelect>
             </div>
           </div>
           <p className="text-xs text-gray-400">Function date: {formatDate(eventDate)}</p>
@@ -1709,10 +1710,10 @@ function ExpenseForm({ profile, walletBalance, editExp, onDone, inAdmin, onCance
       return (
         <div key={field.key}>
           <label className="block text-[11px] font-semibold text-slate-600 mb-1">{field.label}{field.required && <span className="text-red-500"> *</span>}</label>
-          <select value={value || ''} onChange={function (e) { onChange(e.target.value) }} className={cls + ' bg-white'} style={sty}>
+          <SmartSelect value={value || ''} onChange={function (e) { onChange(e.target.value) }} className={cls + ' bg-white'} style={sty}>
             <option value="">Select...</option>
             {(field.options || []).map(function (opt) { return <option key={opt} value={opt}>{opt}</option> })}
-          </select>
+          </SmartSelect>
         </div>
       )
     }
@@ -3046,22 +3047,22 @@ function ExpenseForm({ profile, walletBalance, editExp, onDone, inAdmin, onCance
                                                   <div className="grid grid-cols-2 gap-2">
                                                     <div>
                                                       <label htmlFor={'item-unit-' + idx + '-' + iIdx} className="block text-[11px] font-semibold text-slate-600 mb-1">Unit</label>
-                                                      <select id={'item-unit-' + idx + '-' + iIdx} value={im.itemUnit} disabled={entry.itemsLocked}
+                                                      <SmartSelect id={'item-unit-' + idx + '-' + iIdx} value={im.itemUnit} disabled={entry.itemsLocked}
                                                         onChange={function (e) { updateItem(idx, iIdx, 'itemUnit', e.target.value) }}
                                                         className="w-full px-3 py-2.5 bg-white border border-slate-200 rounded-xl text-[13px] text-slate-900 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 hover:border-slate-300 disabled:bg-slate-50 disabled:text-slate-400" style={{ fontSize: '16px' }}>
                                                         {['Pieces', 'Nos', 'Sets', 'Pairs', 'Dozens', 'Kg', 'Grams', 'Liters', 'ML', 'Meters', 'Feet', 'Rolls', 'Packets', 'Bags', 'Boxes', 'Cartons', 'Bottles', 'Sheets', 'Reams'].map(function (u) {
                                                           return <option key={u} value={u}>{u}</option>
                                                         })}
-                                                      </select>
+                                                      </SmartSelect>
                                                     </div>
                                                     <div>
                                                       <label className="block text-[11px] font-semibold text-slate-600 mb-1">Category <span className="text-slate-500">(optional)</span></label>
-                                                      <select value={im.itemMatchedCategoryId || ''} disabled={entry.itemsLocked}
+                                                      <SmartSelect value={im.itemMatchedCategoryId || ''} disabled={entry.itemsLocked}
                                                         onChange={function (e) { updateItem(idx, iIdx, 'itemMatchedCategoryId', e.target.value ? Number(e.target.value) : null) }}
                                                         className="w-full px-3 py-2.5 bg-white border border-slate-200 rounded-xl text-[13px] text-slate-900 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 hover:border-slate-300 disabled:bg-slate-50 disabled:text-slate-400" style={{ fontSize: '16px' }}>
                                                         <option value="">Category (optional)</option>
                                                         {itemCategories.map(function (c) { return <option key={c.id} value={String(c.id)}>{c.name}</option> })}
-                                                      </select>
+                                                      </SmartSelect>
                                                     </div>
                                                   </div>
                                                 </div>
@@ -3294,7 +3295,7 @@ function ExpenseForm({ profile, walletBalance, editExp, onDone, inAdmin, onCance
                                   return (
                                     <div className="space-y-1.5">
                                       <div className="grid grid-cols-2 gap-2">
-                                        <select value={alloc.departmentId}
+                                        <SmartSelect value={alloc.departmentId}
                                           onChange={function (e) {
                                             var newDept = e.target.value
                                             var pick = pickBestAllocType(entries[idx], newDept)
@@ -3303,7 +3304,7 @@ function ExpenseForm({ profile, walletBalance, editExp, onDone, inAdmin, onCance
                                           className="w-full min-w-0 px-2.5 py-2 bg-white border border-slate-200 rounded-lg text-[12px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 hover:border-slate-300 transition-[border-color,box-shadow] duration-150" style={{ fontSize: '16px' }}>
                                           <option value="">Dept</option>
                                           {departments.map(function (d) { return <option key={d.id} value={String(d.id)}>{d.name}</option> })}
-                                        </select>
+                                        </SmartSelect>
                                         {periodMode && isFunction ? (
                                           <div className="space-y-1">
                                             <SearchDropdown items={periodFuncItems} value={alloc.eventId} noVoice
@@ -3319,25 +3320,25 @@ function ExpenseForm({ profile, walletBalance, editExp, onDone, inAdmin, onCance
                                                 a function above fills this in automatically; this is only
                                                 a manual fallback for a row that won't get one. */}
                                             {!alloc.eventId && (
-                                              <select value={alloc.venueId}
+                                              <SmartSelect value={alloc.venueId}
                                                 onChange={function (e) { updateAllocation(idx, aIdx, 'venueId', e.target.value) }}
                                                 className="w-full min-w-0 px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-[11px] text-slate-500 placeholder:text-slate-400 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 hover:border-slate-300 transition-[border-color,box-shadow] duration-150" style={{ fontSize: '16px' }}>
                                                 <option value="">No function — venue only</option>
                                                 {venues.map(function (v) { return <option key={v.id} value={String(v.id)}>{v.code}</option> })}
-                                              </select>
+                                              </SmartSelect>
                                             )}
                                           </div>
                                         ) : (
-                                          <select value={alloc.venueId}
+                                          <SmartSelect value={alloc.venueId}
                                             onChange={function (e) { updateAllocation(idx, aIdx, 'venueId', e.target.value) }}
                                             className="w-full min-w-0 px-2.5 py-2 bg-white border border-slate-200 rounded-lg text-[12px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 hover:border-slate-300 transition-[border-color,box-shadow] duration-150" style={{ fontSize: '16px' }}>
                                             <option value="">Venue</option>
                                             {venues.map(function (v) { return <option key={v.id} value={String(v.id)}>{v.code}</option> })}
-                                          </select>
+                                          </SmartSelect>
                                         )}
                                       </div>
                                       <div className="grid grid-cols-2 gap-2">
-                                        <select value={alloc.expenseTypeId}
+                                        <SmartSelect value={alloc.expenseTypeId}
                                           onChange={function (e) { setEntries(function (prev) { return prev.map(function (en, i) { if (i !== idx) return en; var copy = Object.assign({}, en); copy.allocations = en.allocations.map(function (a, j) { return j === aIdx ? Object.assign({}, a, { expenseTypeId: e.target.value, expenseSubTypeId: '' }) : a }); return copy }) }) }}
                                           className="w-full min-w-0 px-2.5 py-2 bg-white border border-slate-200 rounded-lg text-[12px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 hover:border-slate-300 transition-[border-color,box-shadow] duration-150" style={{ fontSize: '16px' }}>
                                           <option value="">Type</option>
@@ -3351,14 +3352,14 @@ function ExpenseForm({ profile, walletBalance, editExp, onDone, inAdmin, onCance
                                               {genericTypes.map(function (t) { return <option key={t.id} value={String(t.id)}>{t.name}</option> })}
                                             </optgroup>
                                           )}
-                                        </select>
-                                        <select value={alloc.expenseSubTypeId}
+                                        </SmartSelect>
+                                        <SmartSelect value={alloc.expenseSubTypeId}
                                           onChange={function (e) { updateAllocation(idx, aIdx, 'expenseSubTypeId', e.target.value) }}
                                           disabled={!alloc.expenseTypeId}
                                           className="w-full min-w-0 px-2.5 py-2 bg-white border border-slate-200 rounded-lg text-[12px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 hover:border-slate-300 transition-[border-color,box-shadow] duration-150 disabled:bg-slate-100 disabled:text-slate-400 disabled:border-slate-200" style={{ fontSize: '16px' }}>
                                           <option value="">Sub-type</option>
                                           {allocSubTypeOptions.map(function (s) { return <option key={s.id} value={String(s.id)}>{s.name}</option> })}
-                                        </select>
+                                        </SmartSelect>
                                       </div>
                                       <div className="grid grid-cols-2 gap-2">
                                         <input type="number" inputMode="numeric" value={alloc.amountRupees}

@@ -1,3 +1,4 @@
+import SmartSelect from '../../components/ui/SmartSelect'
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { supabase, edgeFnErrorMessage } from '../../lib/supabase'
@@ -860,7 +861,7 @@ function DeptChips({ value, onChange }) {
   )
 }
 
-// Filter dropdown. Not a native <select>: the browser opens that upwards
+// Filter dropdown. Not a native <SmartSelect>: the browser opens that upwards
 // whenever the space below looks short, which it did right under the filter
 // row. This one always drops down, gets a search box for long lists, and
 // closes on Esc or a click outside.

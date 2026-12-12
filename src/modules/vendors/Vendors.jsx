@@ -1,3 +1,4 @@
+import SmartSelect from '../../components/ui/SmartSelect'
 import { useState, useEffect, useRef } from 'react'
 import { supabase } from '../../lib/supabase'
 import { fetchPickableDepartments } from '../../lib/departments'
@@ -754,13 +755,13 @@ function Vendors({ profile }) {
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-medium text-gray-600 mb-1">Vendor Type</label>
-                <select value={form.vendor_type}
+                <SmartSelect value={form.vendor_type}
                   onChange={function (e) { setForm(function (p) { return Object.assign({}, p, { vendor_type: e.target.value }) }) }}
                   className="w-full px-4 py-3 border border-gray-200 rounded-lg text-sm bg-gray-50 focus:outline-none focus:ring-2 focus:ring-indigo-500">
                   {['Supplier', 'Contractor', 'Service Provider', 'Rental'].map(function (t) {
                     return <option key={t} value={t}>{t}</option>
                   })}
-                </select>
+                </SmartSelect>
               </div>
               <div>
                 <label className="block text-xs font-medium text-gray-600 mb-1">Referred By</label>

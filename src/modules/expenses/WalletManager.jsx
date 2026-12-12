@@ -1,3 +1,4 @@
+import SmartSelect from '../../components/ui/SmartSelect'
 import { useState, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { supabase, edgeFnErrorMessage } from '../../lib/supabase'
@@ -32,7 +33,7 @@ import Icon, { glyphForLabel } from '../../components/ui/Icon'
 // A colour per person, hashed from the name rather than taken from the row
 // index — the same face has to be the same colour after a sort, a filter and
 // a reload, or the colour is noise instead of a landmark.
-// A <select> takes its width from the longest option it holds, not from the
+// A <SmartSelect> takes its width from the longest option it holds, not from the
 // one selected — so "Name" sat in a box sized for "Balance high → low", with
 // the arrow stranded at the far right. The visible part is drawn from this
 // map instead, and the real select rides invisibly on top of it.
@@ -3810,12 +3811,12 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
           {collectEventId && collectMode === 'bank' && (
             <div>
               <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-[0.08em] mb-2">5. Payment Type</label>
-              <select value={collectBankPaymentType} onChange={function (e) { setCollectBankPaymentType(e.target.value) }}
+              <SmartSelect value={collectBankPaymentType} onChange={function (e) { setCollectBankPaymentType(e.target.value) }}
                 className="w-full px-3 py-2.5 bg-white border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
                 style={{ fontSize: '16px' }}>
                 <option value="">Select…</option>
                 {BANK_PAYMENT_TYPES.map(function (t) { return <option key={t} value={t}>{t}</option> })}
-              </select>
+              </SmartSelect>
             </div>
           )}
 
@@ -3881,14 +3882,14 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
           <div>
             <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">2. Type of Income</label>
             <div className="relative">
-              <select value={otherIncomeTypeId} onChange={function (e) { setOtherIncomeTypeId(e.target.value) }}
+              <SmartSelect value={otherIncomeTypeId} onChange={function (e) { setOtherIncomeTypeId(e.target.value) }}
                 className="w-full h-11 px-3 bg-white border border-slate-300 rounded-xl text-[13px] text-slate-900 appearance-none focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
                 style={{ fontSize: '16px' }}>
                 <option value="">Select…</option>
                 {incomeTypes.map(function (t) {
                   return <option key={t.id} value={t.id}>{t.name}</option>
                 })}
-              </select>
+              </SmartSelect>
             </div>
             {incomeTypes.length === 0 && (
               <p className="mt-1 text-[11.5px] text-slate-400">No income types set up yet — add them under Categories &gt; Income Types.</p>
@@ -3933,12 +3934,12 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
           {otherIncomeMode === 'bank' && (
             <div>
               <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">6. Bank Payment Type</label>
-              <select value={otherIncomeBankPaymentType} onChange={function (e) { setOtherIncomeBankPaymentType(e.target.value) }}
+              <SmartSelect value={otherIncomeBankPaymentType} onChange={function (e) { setOtherIncomeBankPaymentType(e.target.value) }}
                 className="w-full h-11 px-3 bg-white border border-slate-300 rounded-xl text-[13px] text-slate-900 appearance-none focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
                 style={{ fontSize: '16px' }}>
                 <option value="">Select…</option>
                 {BANK_PAYMENT_TYPES.map(function (t) { return <option key={t} value={t}>{t}</option> })}
-              </select>
+              </SmartSelect>
             </div>
           )}
 
@@ -3963,20 +3964,20 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                 </label>
                 <p className="-mt-1 mb-2 text-[11.5px] text-slate-500">Credits this amount against that expense type's own ledger.</p>
                 <div className="grid grid-cols-2 gap-2">
-                  <select value={otherIncomeDeptId}
+                  <SmartSelect value={otherIncomeDeptId}
                     onChange={function (e) { setOtherIncomeDeptId(e.target.value); setOtherIncomeExpTypeId('') }}
                     className="h-11 px-3 bg-white border border-slate-300 rounded-xl text-[13px] text-slate-900 appearance-none focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
                     style={{ fontSize: '16px' }}>
                     <option value="">Department…</option>
                     {oiDepartments.map(function (d) { return <option key={d.id} value={d.id}>{d.name}</option> })}
-                  </select>
-                  <select value={otherIncomeExpTypeId} onChange={function (e) { setOtherIncomeExpTypeId(e.target.value) }}
+                  </SmartSelect>
+                  <SmartSelect value={otherIncomeExpTypeId} onChange={function (e) { setOtherIncomeExpTypeId(e.target.value) }}
                     disabled={!otherIncomeDeptId}
                     className="h-11 px-3 bg-white border border-slate-300 rounded-xl text-[13px] text-slate-900 appearance-none focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 disabled:opacity-50"
                     style={{ fontSize: '16px' }}>
                     <option value="">Expense type…</option>
                     {deptExpTypes.map(function (t) { return <option key={t.id} value={t.id}>{t.name}</option> })}
-                  </select>
+                  </SmartSelect>
                 </div>
               </div>
             )
@@ -4264,13 +4265,13 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
           </div>
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Venue</label>
-            <select value={tentativeVenue} onChange={function (e) { setTentativeVenue(e.target.value) }}
+            <SmartSelect value={tentativeVenue} onChange={function (e) { setTentativeVenue(e.target.value) }}
               className="w-full px-3 py-2.5 border border-gray-300 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
               style={{ fontSize: '16px' }}>
               <option value="">Select venue...</option>
               {activeVenues.map(function (v) { return <option key={v.id} value={v.id}>{(v.code ? v.code + ' — ' : '') + v.name}</option> })}
               <option value="__other__">Others</option>
-            </select>
+            </SmartSelect>
             {tentativeVenueIsOther && (
               <input type="text" value={tentativeVenueOther}
                 onChange={function (e) { setTentativeVenueOther(e.target.value) }}
@@ -4290,12 +4291,12 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
             </div>
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">Function Type</label>
-              <select value={tentativeFunctionType} onChange={function (e) { setTentativeFunctionType(e.target.value) }}
+              <SmartSelect value={tentativeFunctionType} onChange={function (e) { setTentativeFunctionType(e.target.value) }}
                 className="w-full px-3 py-2.5 border border-gray-300 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 style={{ fontSize: '16px' }}>
                 <option value="">Select...</option>
-                {eventTypeOptions.map(function (t, i) { return <option key={t.label + i} value={t.label}>{(t.icon ? t.icon + ' ' : '') + t.label}</option> })}
-              </select>
+                {eventTypeOptions.map(function (t, i) { return <option key={t.label + i} value={t.label}>{(t.icon && !/^[a-z]+$/i.test(t.icon) ? t.icon + ' ' : '') + t.label}</option> })}
+              </SmartSelect>
             </div>
           </div>
           <p className="text-xs text-gray-400">Function date: {formatDate(collectDate)}</p>
@@ -5017,13 +5018,13 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                 </button>
               </div>
             )}
-            <select value={walletPageSize}
+            <SmartSelect value={walletPageSize}
               onChange={function (e) { setWalletPageSize(Number(e.target.value)); setWalletPage(0); scrollToTopOf(walletListRef.current) }}
               aria-label="Wallets per page"
               style={{ fontSize: '13px' }}
               className="h-8 px-2 rounded-lg border border-slate-300 bg-white text-[12px] font-bold text-slate-700 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20">
               {WALLET_PAGE_SIZES.map(function (n) { return <option key={n} value={n}>{n} / page</option> })}
-            </select>
+            </SmartSelect>
           </div>
         </div>
       )
@@ -5050,13 +5051,13 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     function renderRoleSelect() {
       return (
         <div className="relative shrink-0">
-          <select value={walletRoleFilter} onChange={function (e) { setWalletRoleFilter(e.target.value) }}
+          <SmartSelect value={walletRoleFilter} onChange={function (e) { setWalletRoleFilter(e.target.value) }}
             aria-label="Filter by role"
             className="appearance-none w-[9.5rem] h-[52px] pl-4 pr-9 bg-white border border-slate-200 rounded-2xl text-[14px] font-medium text-slate-700 shadow-[0_1px_2px_rgba(15,23,42,0.04)] focus:outline-none focus:border-indigo-400"
             style={{ fontSize: '16px' }}>
             <option value="">All Roles</option>
             {roleOptions.map(function (r) { return <option key={r} value={r}>{r}</option> })}
-          </select>
+          </SmartSelect>
           <span className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none">
             <Icon name="chevronDown" size={16} />
           </span>
@@ -5113,7 +5114,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
             {/* The real control, invisible and exactly over the text it
                 describes — so the tap target is the whole thing and the
                 native picker still opens. */}
-            <select value={walletSort} onChange={function (e) { setWalletSort(e.target.value) }}
+            <SmartSelect value={walletSort} onChange={function (e) { setWalletSort(e.target.value) }}
               aria-label="Sort by"
               className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
               style={{ fontSize: '16px' }}>
@@ -5122,7 +5123,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
               <option value="balance_asc">Balance low → high</option>
               <option value="pending">Most pending</option>
               <option value="activity">Recent activity</option>
-            </select>
+            </SmartSelect>
           </span>
         </span>
       )
@@ -5134,7 +5135,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     // wallet. Each pill names its current value and is tinted while it is
     // doing something, so what is filtering the list reads at a glance.
     //
-    // The real <select> rides invisibly over each pill, the same trick the
+    // The real <SmartSelect> rides invisibly over each pill, the same trick the
     // desktop's sort uses, so the tap target is the whole pill and the phone's
     // own picker opens.
     var PILL = 'relative min-w-0 h-10 px-2.5 inline-flex items-center justify-center gap-1 rounded-full border text-[13px] font-semibold transition-colors '
@@ -5152,25 +5153,25 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
           <span className={PILL + 'flex-1 ' + (roleOn ? PILL_ON : PILL_IDLE)}>
             <span className="truncate">{roleOn ? walletRoleFilter : 'Role'}</span>
             <Icon name="chevronDown" size={14} className="shrink-0 opacity-60" />
-            <select value={walletRoleFilter} onChange={function (e) { setWalletRoleFilter(e.target.value) }}
+            <SmartSelect value={walletRoleFilter} onChange={function (e) { setWalletRoleFilter(e.target.value) }}
               aria-label="Filter by role"
               className="absolute inset-0 w-full h-full opacity-0 cursor-pointer" style={{ fontSize: '16px' }}>
               <option value="">All Roles</option>
               {roleOptions.map(function (r) { return <option key={r} value={r}>{r}</option> })}
-            </select>
+            </SmartSelect>
           </span>
 
           <span className={PILL + 'flex-1 ' + (balOn ? PILL_ON : PILL_IDLE)}>
             <span className="truncate">{BALANCE_SHORT[walletBalanceState] || '± All'}</span>
             <Icon name="chevronDown" size={14} className="shrink-0 opacity-60" />
-            <select value={walletBalanceState} onChange={function (e) { setWalletBalanceState(e.target.value) }}
+            <SmartSelect value={walletBalanceState} onChange={function (e) { setWalletBalanceState(e.target.value) }}
               aria-label="Filter by balance"
               className="absolute inset-0 w-full h-full opacity-0 cursor-pointer" style={{ fontSize: '16px' }}>
               <option value="all">All balances</option>
               <option value="positive">Positive (+ve)</option>
               <option value="zero">Zero</option>
               <option value="negative">Negative (−ve)</option>
-            </select>
+            </SmartSelect>
           </span>
 
           <button type="button" onClick={function () { setWalletPendingOnly(!walletPendingOnly) }}
@@ -5183,7 +5184,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
           <span className={PILL + 'flex-1 ' + (sortOn ? PILL_ON : PILL_IDLE)}>
             <Icon name="filter" size={13} className="shrink-0 opacity-60" />
             <span className="truncate" data-notranslate>{SORT_SHORT[walletSort] || 'Name'}</span>
-            <select value={walletSort} onChange={function (e) { setWalletSort(e.target.value) }}
+            <SmartSelect value={walletSort} onChange={function (e) { setWalletSort(e.target.value) }}
               aria-label="Sort by"
               className="absolute inset-0 w-full h-full opacity-0 cursor-pointer" style={{ fontSize: '16px' }}>
               <option value="name">Sort: Name</option>
@@ -5191,7 +5192,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
               <option value="balance_asc">Balance low → high</option>
               <option value="pending">Most pending</option>
               <option value="activity">Recent activity</option>
-            </select>
+            </SmartSelect>
           </span>
         </div>
       )
@@ -6264,13 +6265,13 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                 </button>
               </div>
             )}
-            <select value={txnPageSize}
+            <SmartSelect value={txnPageSize}
               onChange={function (e) { setTxnPageSize(Number(e.target.value)); setTxnPage(0); scrollToTopOf(txnListRef.current) }}
               aria-label="Rows per page"
               style={{ fontSize: '13px' }}
               className="h-8 px-2 rounded-lg border border-slate-300 bg-white text-[12px] font-bold text-slate-700 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20">
               {TXN_PAGE_SIZES.map(function (n) { return <option key={n} value={n}>{n} / page</option> })}
-            </select>
+            </SmartSelect>
           </div>
         </div>
       )
@@ -6506,7 +6507,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
               <div className="min-w-[200px] flex-1">
                 <label htmlFor="txn-type" className="block text-[11px] font-semibold text-slate-500 mb-1.5">Type</label>
                 <div className="relative">
-                  <select id="txn-type" value={txnRefType}
+                  <SmartSelect id="txn-type" value={txnRefType}
                     onChange={function (e) { setTxnRefType(e.target.value); openWalletTxns(null, null, null, e.target.value) }}
                     className="appearance-none w-full h-11 pl-3.5 pr-9 bg-white border border-slate-200 rounded-xl text-[13px] text-slate-900 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 transition-shadow">
                     <option value="">All Types</option>
@@ -6517,7 +6518,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                     <option value="issued">Issued (admin)</option>
                     <option value="deducted">Deducted (admin)</option>
                     <option value="opening">Opening</option>
-                  </select>
+                  </SmartSelect>
                   <span className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none">
                     <Icon name="chevronDown" size={15} />
                   </span>
@@ -6575,13 +6576,13 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                   Sort by:
                   <span className="font-bold text-slate-900" data-notranslate>{TXN_SORTS[txnSort]}</span>
                   <Icon name="chevronDown" size={14} className="text-slate-400" />
-                  <select value={txnSort} onChange={function (e) { setTxnSort(e.target.value); setTxnPage(0) }}
+                  <SmartSelect value={txnSort} onChange={function (e) { setTxnSort(e.target.value); setTxnPage(0) }}
                     aria-label="Sort transactions"
                     className="absolute inset-0 w-full h-full opacity-0 cursor-pointer">
                     <option value="latest">Latest</option>
                     <option value="oldest">Oldest</option>
                     <option value="amount">Highest amount</option>
-                  </select>
+                  </SmartSelect>
                 </span>
               )}
             </div>
@@ -6734,7 +6735,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
             <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-[0.08em] mb-1">Type</label>
             <div className="flex gap-2">
               <div className="relative flex-1 min-w-0">
-                <select value={txnRefType} onChange={function (e) { setTxnRefType(e.target.value); openWalletTxns(null, null, null, e.target.value) }}
+                <SmartSelect value={txnRefType} onChange={function (e) { setTxnRefType(e.target.value); openWalletTxns(null, null, null, e.target.value) }}
                   className="appearance-none w-full h-11 pl-3 pr-9 bg-white border border-slate-200 rounded-xl text-[13px] text-slate-900 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 transition-shadow"
                   style={{ fontSize: '16px' }}>
                   <option value="">All Types</option>
@@ -6745,7 +6746,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                   <option value="issued">Issued (admin)</option>
                   <option value="deducted">Deducted (admin)</option>
                   <option value="opening">Opening</option>
-                </select>
+                </SmartSelect>
                 <span className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none">
                   <Icon name="chevronDown" size={15} />
                 </span>

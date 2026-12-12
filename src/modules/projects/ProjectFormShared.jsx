@@ -1,3 +1,4 @@
+import SmartSelect from '../../components/ui/SmartSelect'
 import { useState, useEffect } from 'react'
 import { supabase } from '../../lib/supabase'
 import { formatDate, formatPoints } from '../../lib/format'
@@ -68,28 +69,28 @@ export function BasicsSection({ formApi, readOnly }) {
       <div className="grid grid-cols-2 gap-3">
         <div>
           <label className="block text-xs font-medium text-gray-600 mb-1">Project Type</label>
-          <select value={p.project_type} disabled={readOnly}
+          <SmartSelect value={p.project_type} disabled={readOnly}
             onChange={function (ev) { formApi.updateProject({ project_type: ev.target.value }) }}
             className={fieldCls()} style={{ fontSize: '16px' }}>
             {PROJECT_TYPES.map(function (t) { return <option key={t} value={t}>{labelize(t)}</option> })}
-          </select>
+          </SmartSelect>
         </div>
         <div>
           <label className="block text-xs font-medium text-gray-600 mb-1">Priority</label>
-          <select value={p.priority} disabled={readOnly}
+          <SmartSelect value={p.priority} disabled={readOnly}
             onChange={function (ev) { formApi.updateProject({ priority: ev.target.value }) }}
             className={fieldCls()} style={{ fontSize: '16px' }}>
             {PRIORITIES.map(function (t) { return <option key={t} value={t}>{labelize(t)}</option> })}
-          </select>
+          </SmartSelect>
         </div>
         <div>
           <label className="block text-xs font-medium text-gray-600 mb-1">Category</label>
-          <select value={p.category} disabled={readOnly}
+          <SmartSelect value={p.category} disabled={readOnly}
             onChange={function (ev) { formApi.updateProject({ category: ev.target.value }) }}
             className={fieldCls()} style={{ fontSize: '16px' }}>
             <option value="">—</option>
             {CATEGORIES.map(function (t) { return <option key={t} value={t}>{labelize(t)}</option> })}
-          </select>
+          </SmartSelect>
         </div>
       </div>
       <div>
@@ -149,12 +150,12 @@ export function SiteSection({ formApi, readOnly, refs }) {
       <div className="grid grid-cols-2 gap-3">
         <div>
           <label className="block text-xs font-medium text-gray-600 mb-1">Venue <span className="text-red-500">*</span></label>
-          <select value={p.venue_id} disabled={readOnly}
+          <SmartSelect value={p.venue_id} disabled={readOnly}
             onChange={function (ev) { onVenueChange(ev.target.value) }}
             className={fieldCls()} style={{ fontSize: '16px' }}>
             <option value="">Select venue...</option>
             {venues.map(function (v) { return <option key={v.id} value={v.id}>{v.code ? v.code + ' — ' + v.name : v.name}</option> })}
-          </select>
+          </SmartSelect>
         </div>
         <div>
           <label className="block text-xs font-medium text-gray-600 mb-1">Sub-Venue / Area</label>
@@ -201,11 +202,11 @@ export function PeopleSection({ formApi, readOnly, refs }) {
         placeholder="Search employee..." />
       <div>
         <label className="block text-xs font-medium text-gray-600 mb-1">Status</label>
-        <select value={p.status} disabled={readOnly}
+        <SmartSelect value={p.status} disabled={readOnly}
           onChange={function (ev) { formApi.updateProject({ status: ev.target.value }) }}
           className={fieldCls()} style={{ fontSize: '16px' }}>
           {STATUSES.map(function (s) { return <option key={s} value={s}>{labelize(s)}</option> })}
-        </select>
+        </SmartSelect>
       </div>
     </div>
   )
@@ -315,13 +316,13 @@ export function TimelineBudgetSection({ formApi, readOnly, refs }) {
       </div>
       <div>
         <label className="block text-xs font-medium text-gray-600 mb-1">Payment Terms</label>
-        <select value={pt.type} disabled={readOnly}
+        <SmartSelect value={pt.type} disabled={readOnly}
           onChange={function (ev) { formApi.updatePaymentTerms({ type: ev.target.value }) }}
           className={fieldCls()} style={{ fontSize: '16px' }}>
           <option value="on_completion">On Completion</option>
           <option value="advance_pct">Advance %</option>
           <option value="milestone">Milestone</option>
-        </select>
+        </SmartSelect>
         {pt.type === 'advance_pct' && (
           <input type="number" min="0" max="100" value={pt.advance_pct} disabled={readOnly}
             onChange={function (ev) { formApi.updatePaymentTerms({ advance_pct: ev.target.value }) }}
@@ -461,10 +462,10 @@ export function AttachmentsSection({ formApi, readOnly, isAdmin }) {
                 return (
                   <div key={a._key} className="flex items-center gap-2 text-sm">
                     <span className="flex-1 truncate text-gray-700">{a.file.name}</span>
-                    <select value={a.kind} onChange={function (ev) { formApi.updateQueuedAttachment(idx, { kind: ev.target.value }) }}
+                    <SmartSelect value={a.kind} onChange={function (ev) { formApi.updateQueuedAttachment(idx, { kind: ev.target.value }) }}
                       className="text-[11px] border border-gray-200 rounded px-1 py-0.5">
                       {ATTACHMENT_KINDS.map(function (k) { return <option key={k} value={k}>{k}</option> })}
-                    </select>
+                    </SmartSelect>
                     <button type="button" onClick={function () { formApi.removeQueuedAttachment(idx) }} className="text-red-400 hover:text-red-600 text-sm">✕</button>
                   </div>
                 )
@@ -510,7 +511,7 @@ export function LinkedEventSection({ formApi, readOnly }) {
           {eventsLoading && <p className="text-xs text-gray-400">Loading events...</p>}
           {eventDate && !eventsLoading && events.length === 0 && <p className="text-xs text-gray-400">No events on this date</p>}
           {events.length > 0 && (
-            <select value={p.event_id} onChange={function (ev) {
+            <SmartSelect value={p.event_id} onChange={function (ev) {
               var id = ev.target.value
               formApi.updateProject({ event_id: id })
               setSelectedEvent(events.find(function (e) { return String(e.id) === id }) || null)
@@ -520,7 +521,7 @@ export function LinkedEventSection({ formApi, readOnly }) {
                 var venueBit = (e.venue_name || '') + ((e.location && e.location !== e.venue_name) ? ' / ' + e.location : '')
                 return <option key={e.id} value={e.id}>{e.event_name}{e.client_name ? ' — ' + e.client_name : ''}{venueBit ? ' — ' + venueBit : ''}</option>
               })}
-            </select>
+            </SmartSelect>
           )}
         </>
       )}
