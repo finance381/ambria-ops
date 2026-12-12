@@ -2417,7 +2417,7 @@ function ContractList({ profile, deepLinkContractId }) {
                   ['Contract #', selected.contract_no],
                   ['Contract date', selected.contract_date ? formatDate(selected.contract_date) : null],
                   ['Tentative created', selected.is_tentative && selected.tentative_created_at ? formatDate(selected.tentative_created_at) : null],
-                  ['Created by (LMS)', selected.created_user_name],
+                  ['Salesperson', salespersonOf(selected)],
                   ['Enquiry mode', selected.enquiry_mode],
                   ['Priority', selected.priority],
                   ['LMS Event ID', selected.lms_event_id],
@@ -2653,7 +2653,7 @@ function ContractList({ profile, deepLinkContractId }) {
                         ['Session', a.session],
                         ['Venue type', venueTypeLabel(a.contract_type)],
                         ['Priority', a.priority],
-                        ['Created by (LMS)', a.created_user_name],
+                        ['Salesperson', salespersonOf(a)],
                         [pkgFromTotal ? (
                           <>Package<button type="button"
                             title={pkgX2 ? 'Showing true package amount — click to hide' : 'Show true package amount'}
@@ -2760,7 +2760,7 @@ function ContractList({ profile, deepLinkContractId }) {
                       ['Decor amount', a.decor_amount_paise > 0 ? formatPaise(a.decor_amount_paise) : null],
                       ['Entertainment amount', a.entertainment_amount_paise > 0 ? formatPaise(a.entertainment_amount_paise) : null],
                       ['Priority', a.priority],
-                      ['Created by (LMS)', a.created_user_name],
+                      ['Salesperson', salespersonOf(a)],
                       [pkgFromTotal ? (
                         <>Package<button type="button"
                           title={pkgX2 ? 'Showing true package amount — click to hide' : 'Show true package amount'}
