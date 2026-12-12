@@ -941,6 +941,9 @@ function Categories() {
             var q = deptCatFilter.trim().toLowerCase()
             var shown = q ? approved.filter(function (c) { return c.name.toLowerCase().indexOf(q) !== -1 }) : approved
             var shownIds = shown.map(function (c) { return c.id })
+            var selCount = approved.filter(function (c) { return editDeptCats.indexOf(c.id) !== -1 }).length
+            var allShownSel = shownIds.length > 0 && shownIds.every(function (id) { return editDeptCats.indexOf(id) !== -1 })
+            var noneShownSel = !shownIds.some(function (id) { return editDeptCats.indexOf(id) !== -1 })
             // Compact one-line toggle so the settings sit beside the name
             // field; the longer explanation shows on hover.
             function optionCard(checked, onChange, title, desc) {
@@ -985,7 +988,7 @@ function Categories() {
                     <div className="flex items-center gap-2 mr-auto">
                       <span className="text-[14px] font-semibold text-slate-800">Inventory categories</span>
                       <span className="h-6 px-2 inline-flex items-center rounded-full bg-indigo-100 text-[12px] font-semibold text-indigo-700 tabular-nums">
-                        {editDeptCats.length} of {approved.length} selected
+                        {selCount} of {approved.length} selected
                       </span>
                     </div>
                     <div className="relative w-full sm:w-56">
@@ -993,11 +996,13 @@ function Categories() {
                       <input type="text" value={deptCatFilter} onChange={function (e) { setDeptCatFilter(e.target.value) }}
                         placeholder="Filter categories..." className={INPUT_SM + ' w-full pl-8'} />
                     </div>
-                    <button type="button" className={BTN_GHOST}
+                    <button type="button" className={BTN_GHOST + ' disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-white'}
+                      disabled={allShownSel}
                       onClick={function () { setEditDeptCats(function (prev) { return prev.concat(shownIds.filter(function (id) { return prev.indexOf(id) === -1 })) }) }}>
                       Select all
                     </button>
-                    <button type="button" className={BTN_GHOST}
+                    <button type="button" className={BTN_GHOST + ' disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-white'}
+                      disabled={noneShownSel}
                       onClick={function () { setEditDeptCats(function (prev) { return prev.filter(function (id) { return shownIds.indexOf(id) === -1 }) }) }}>
                       Clear
                     </button>
