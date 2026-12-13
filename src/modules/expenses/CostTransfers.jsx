@@ -46,54 +46,6 @@ function makeEmptyForm() {
   }
 }
 
-// The phone's ground behind Cost Transfers, in the app's own indigo and kept
-// quiet: a wash from pale lavender at the top to near-white at the foot, two
-// soft glows with no edges to them, and a fine dot grid that fades out as it
-// goes down. Colour enough that the screen is not a grey sheet, and nothing
-// with an edge or a subject to compete with the white cards on top of it.
-// The body takes the foot's colour while the screen is up, so dragging past
-// either end of the list meets the same tone. The admin console has its own
-// ground and gets none of this.
-var COST_BG_TOP = '#ECEEFF'
-var COST_BG_FOOT = '#F8F8FD'
-
-function CostBackdrop({ inAdmin }) {
-  useEffect(function () {
-    if (inAdmin) return
-    var b = document.body
-    var h = document.documentElement
-    var prevBg = b.style.backgroundColor
-    var prevHtmlBg = h.style.backgroundColor
-    var prevOver = b.style.overscrollBehaviorY
-    b.style.backgroundColor = COST_BG_FOOT
-    h.style.backgroundColor = COST_BG_FOOT
-    b.style.overscrollBehaviorY = 'none'
-    return function () {
-      b.style.backgroundColor = prevBg
-      h.style.backgroundColor = prevHtmlBg
-      b.style.overscrollBehaviorY = prevOver
-    }
-  }, [inAdmin])
-
-  if (inAdmin) return null
-  return (
-    <div aria-hidden="true" className="sm:hidden pointer-events-none fixed inset-0 -z-10 overflow-hidden"
-      style={{ background: 'linear-gradient(180deg, ' + COST_BG_TOP + ' 0%, #F3F3FE 38%, ' + COST_BG_FOOT + ' 100%)', minHeight: '100lvh' }}>
-      <div className="absolute -top-24 -right-24 w-[26rem] h-[26rem] rounded-full"
-        style={{ background: 'radial-gradient(circle, rgba(129,140,248,0.28) 0%, rgba(129,140,248,0) 70%)' }} />
-      <div className="absolute top-[38%] -left-32 w-[28rem] h-[28rem] rounded-full"
-        style={{ background: 'radial-gradient(circle, rgba(167,139,250,0.16) 0%, rgba(167,139,250,0) 70%)' }} />
-      <div className="absolute inset-0"
-        style={{
-          backgroundImage: 'radial-gradient(rgba(79,70,229,0.10) 1px, transparent 1px)',
-          backgroundSize: '18px 18px',
-          WebkitMaskImage: 'linear-gradient(180deg, #000 0%, rgba(0,0,0,0.35) 45%, transparent 80%)',
-          maskImage: 'linear-gradient(180deg, #000 0%, rgba(0,0,0,0.35) 45%, transparent 80%)',
-        }} />
-    </div>
-  )
-}
-
 function CostTransfers({ profile, inAdmin }) {
   var canCreate = hasPerm(profile?.permsNew, 'finance.cost_transfers')
   var isAdmin = hasPerm(profile?.permsNew, 'admin.dashboard')
@@ -902,11 +854,11 @@ function CostTransfers({ profile, inAdmin }) {
     var hasFoot = canReverse || canEdit || isReversal || isReversed || r.edited_at
     return (
       <div className={"bg-white border border-slate-200 rounded-2xl shadow-[0_1px_3px_rgba(15,23,42,0.06)] " + (isReversed ? "opacity-60" : "")}>
-        <div className="px-4 pt-3.5 pb-3">
+        <div className="px-3.5 pt-3 pb-2.5">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
-              <p className="text-[14px] font-semibold text-slate-900">{formatDate(r.effective_date)}</p>
-              <p className="text-[11.5px] text-slate-500">Logged {formatDateTime(r.created_at)}</p>
+              <p className="text-[14px] font-semibold text-slate-900 leading-tight">{formatDate(r.effective_date)}</p>
+              <p className="text-[11px] text-slate-500">Logged {formatDateTime(r.created_at)}</p>
             </div>
             {/* The check goes with the figure, as it does in the desktop
                 table — a verdict on the amount, under the amount.
@@ -922,7 +874,7 @@ function CostTransfers({ profile, inAdmin }) {
                 it down. Pinned, the stamp lands where the chip was and hangs
                 over the empty space to the right of From / To; nothing moves. */}
             <div className="relative shrink-0">
-              <p className="text-[16px] tabular-nums">
+              <p className="text-[15px] leading-tight tabular-nums">
                 <span className="font-semibold text-slate-500">Rs</span>{' '}
                 <span className="font-bold text-slate-900">{(r.amount_paise / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
               </p>
@@ -956,32 +908,30 @@ function CostTransfers({ profile, inAdmin }) {
 
           {/* The move as a short track: a hollow dot for where the cost
               leaves, a filled one for where it lands, a rule between them.
-              The direction reads before the labels do, with no colour to it
-              beyond the one filled dot. */}
-          <div className="relative mt-3.5 pl-6 text-[13.5px]">
-            <span aria-hidden="true" className="absolute left-[5px] top-[18px] bottom-[18px] w-px bg-slate-300" />
-            <div className="relative">
-              <span aria-hidden="true" className="absolute -left-6 top-[3px] w-[11px] h-[11px] rounded-full border-2 border-slate-400 bg-white" />
-              <p className="text-[10.5px] font-bold uppercase tracking-[0.07em] text-slate-500 leading-none mb-1">From</p>
+              The dots say which way it goes, so there are no From / To
+              captions taking a line each. */}
+          <div className="mt-2 pl-5 text-[13px] leading-snug">
+            <div className="relative" title="From">
+              <span aria-hidden="true" className="absolute -left-5 top-[4px] w-[10px] h-[10px] rounded-full border-2 border-slate-400 bg-white" />
+              <span aria-hidden="true" className="absolute -left-[15.5px] top-[15px] -bottom-[8px] w-px bg-slate-300" />
               {partyCell(r, 'from')}{partyMeta(r, 'from')}
             </div>
-            <div className="relative mt-3">
-              <span aria-hidden="true" className="absolute -left-6 top-[3px] w-[11px] h-[11px] rounded-full bg-indigo-600" />
-              <p className="text-[10.5px] font-bold uppercase tracking-[0.07em] text-slate-500 leading-none mb-1">To</p>
+            <div className="relative mt-1.5" title="To">
+              <span aria-hidden="true" className="absolute -left-5 top-[4px] w-[10px] h-[10px] rounded-full bg-indigo-600" />
               {partyCell(r, 'to')}{partyMeta(r, 'to')}
             </div>
           </div>
 
           {r.description && (
-            <p className="mt-3 flex items-start gap-2 px-3 py-2 rounded-lg bg-slate-50 text-[13px] text-slate-700">
-              <Icon name="fileText" size={14} className="shrink-0 mt-0.5 text-slate-400" />
+            <p className="mt-2 flex items-start gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-50 text-[12.5px] text-slate-600">
+              <Icon name="fileText" size={13} className="shrink-0 mt-0.5 text-slate-400" />
               <span className="min-w-0">{r.description}</span>
             </p>
           )}
         </div>
 
         {hasFoot && (
-          <div className="flex items-center justify-between gap-2 px-4 py-2.5 border-t border-slate-100">
+          <div className="flex items-center justify-between gap-2 px-3.5 py-1.5 border-t border-slate-100">
             <div className="min-w-0 flex items-center gap-1.5 flex-wrap">
               {isReversal && <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-700 uppercase">Reversal</span>}
               {isReversed && <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-200 text-slate-600 uppercase">Reversed</span>}
@@ -990,11 +940,11 @@ function CostTransfers({ profile, inAdmin }) {
             <div className="shrink-0 flex items-center gap-1.5">
               {canEdit && (
                 <button type="button" onClick={function () { openEdit(r) }}
-                  className="h-8 px-3 rounded-lg text-[13px] font-semibold text-slate-600 hover:bg-slate-100 transition-colors">Edit</button>
+                  className="h-7 px-2.5 rounded-lg text-[12.5px] font-semibold text-slate-600 hover:bg-slate-100 transition-colors">Edit</button>
               )}
               {canReverse && (
                 <button type="button" onClick={function () { setReverseTarget(r.id) }} disabled={reversing === r.id}
-                  className="h-8 inline-flex items-center gap-1.5 px-3 rounded-lg border border-slate-200 bg-white text-[13px] font-semibold text-slate-700 hover:border-rose-300 hover:text-rose-700 transition-colors disabled:opacity-40">
+                  className="h-7 inline-flex items-center gap-1.5 px-2.5 rounded-lg border border-slate-200 bg-white text-[12.5px] font-semibold text-slate-700 hover:border-rose-300 hover:text-rose-700 transition-colors disabled:opacity-40">
                   <Icon name={reversing === r.id ? 'refresh' : 'reverse'} size={13} className="text-indigo-600" />
                   {reversing === r.id ? 'Reversing…' : 'Reverse'}
                 </button>
@@ -1340,7 +1290,6 @@ function CostTransfers({ profile, inAdmin }) {
   if (showForm && formAsPage) {
     return (
       <div className="pb-6">
-        <CostBackdrop inAdmin={inAdmin} />
         <div className="bg-white border border-slate-200 rounded-2xl shadow-[0_1px_3px_rgba(15,23,42,0.06)] px-4 pt-4 pb-5">
           <h2 className="mb-4 text-[17px] font-bold text-slate-900">New cost transfer</h2>
           {formBody}
@@ -1357,7 +1306,6 @@ function CostTransfers({ profile, inAdmin }) {
 
   return (
     <div>
-      <CostBackdrop inAdmin={inAdmin} />
       {/* Desktop: one row holding the three things you do here — find,
           narrow, add. */}
       <div className="hidden sm:block mb-4">

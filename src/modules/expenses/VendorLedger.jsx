@@ -23,7 +23,6 @@ import CheckedStamp from '../../components/ui/CheckedStamp'
 import EnteredMark from '../../components/ui/EnteredMark'
 import Icon from '../../components/ui/Icon'
 import EventDatePicker from '../../components/ui/EventDatePicker'
-import vendorBg from '../../assets/vendor-bg.webp'
 import { avatarTint } from '../../lib/avatarTint'
 import { ON, OFF } from '../../lib/ui'
 import ReverseDialog from '../../components/ui/ReverseDialog'
@@ -109,8 +108,8 @@ function balanceColour(paise) {
 function PhoneStat({ icon, label, value, text, ring, active, onClick }) {
   return (
     <button type="button" onClick={onClick} aria-pressed={active}
-      className={'text-left rounded-2xl border p-2.5 bg-white/80 backdrop-blur-xl transition-all active:scale-[0.98] ' +
-        (active ? ring + ' shadow-[0_2px_12px_rgba(15,23,42,0.08)]' : 'border-white/60')}>
+      className={'text-left rounded-2xl border p-2.5 bg-white transition-all active:scale-[0.98] ' +
+        (active ? ring + ' shadow-[0_2px_12px_rgba(15,23,42,0.08)]' : 'border-slate-200')}>
       <span className={'w-8 h-8 mb-2 rounded-full inline-flex items-center justify-center bg-slate-100 ' + text}>
         <Icon name={icon} size={15} />
       </span>
@@ -120,85 +119,6 @@ function PhoneStat({ icon, label, value, text, ring, active, onClick }) {
       <span className="block h-[30px] text-[11.5px] font-bold text-slate-700 leading-[15px] overflow-hidden">{label}</span>
       <span data-notranslate className={'block mt-1 font-display text-[20px] font-extrabold tabular-nums leading-none ' + text}>{value}</span>
     </button>
-  )
-}
-
-// Sampled from the artwork's own last row, so the page below the picture
-// continues it instead of ending in a seam. Re-taken after the blur, since
-// blurring moves the edge colours it is sampling.
-var VENDOR_BG_FOOT = 'linear-gradient(to right, ' + [
-  '#CBDEF8 0%', '#C9DEF8 4%', '#B5C8E1 25%', '#CDD7E6 42%',
-  '#EFEFF1 60%', '#E2E4E9 78%', '#A8B7CF 92%', '#9EAFC7 100%',
-].join(', ') + ')'
-
-// The same foot as one tone: the area under that gradient. The canvas behind
-// the page cannot hold a gradient, and anything it does hold has to read as
-// the same ground when a drag past the end of the list reveals it.
-var VENDOR_BG_FLAT = '#CBD6E6'
-
-// The ground behind the phone list, built the way the wallet's is.
-//
-// Nothing on the desktop: this is one tab of the Ledgers hub and the other
-// seven are plain, so a ground here would make one screen look like it came
-// from a different section.
-//
-// Two pieces stacked, the foot taking whatever the artwork leaves — not the
-// foot painted across the whole element with the artwork over it, because
-// until the picture arrives that foot is the entire screen.
-//
-// Nothing is measured against height. The artwork is as wide as the element
-// and as tall as its own proportions make it, so the element growing when the
-// address bar retracts cannot resize it; aspect-ratio means the box is the
-// right size before the file lands rather than after.
-function VendorBackdrop({ inAdmin }) {
-  // This is fixed, so it stops at the edge of the viewport, and dragging past
-  // the end of the list shows what is behind it — the body's own canvas, which
-  // is a pale cool grey and nothing like this ground. The canvas takes the
-  // foot's tone while the screen is up and gives it back on the way out.
-  //
-  // Both html and body: body's background reaches the canvas only while html
-  // has none, and that is a stylesheet's choice rather than a guarantee.
-  useEffect(function () {
-    if (inAdmin) return
-    var b = document.body
-    var h = document.documentElement
-    var prevBg = b.style.backgroundColor
-    var prevHtmlBg = h.style.backgroundColor
-    var prevOver = b.style.overscrollBehaviorY
-    b.style.backgroundColor = VENDOR_BG_FLAT
-    h.style.backgroundColor = VENDOR_BG_FLAT
-    b.style.overscrollBehaviorY = 'none'
-    return function () {
-      b.style.backgroundColor = prevBg
-      h.style.backgroundColor = prevHtmlBg
-      b.style.overscrollBehaviorY = prevOver
-    }
-  }, [inAdmin])
-
-  if (inAdmin) return null
-  return (
-    // min-height as well as inset-0: a fixed box is the viewport, and which
-    // viewport that means depends on whether the address bar is showing. lvh
-    // is the taller of the two, so the ground reaches the foot either way and
-    // overflows rather than falling short — it is clipped and untouchable, so
-    // overflowing costs nothing.
-    <div aria-hidden="true" className="pointer-events-none fixed inset-0 -z-10 flex flex-col overflow-hidden"
-      style={{ backgroundColor: '#D9E0EB', minHeight: '100lvh' }}>
-      <img src={vendorBg} alt="" fetchpriority="high" decoding="async"
-        className="w-full shrink-0" style={{ aspectRatio: '977 / 1609' }} />
-      {/* -mt-px, and the reason is the joint.
-
-          The picture's height is the screen's width times 1609/977, which is
-          almost never a whole number of device pixels. Its last row lands on
-          a fraction of one, the renderer resolves that by blending toward
-          what is under it, and the blend is a seam a pixel tall sitting
-          exactly where the two pieces meet.
-
-          One pixel is why it reads as a line rather than a band, and the
-          device pixel ratio is why one phone shows it and the next does not.
-          Sliding the foot up under that row leaves it nothing to blend with. */}
-      <div className="flex-1 -mt-px" style={{ backgroundImage: VENDOR_BG_FOOT }} />
-    </div>
   )
 }
 
@@ -509,7 +429,7 @@ function VendorCardInner({ v, onOpen, phone }) {
       className={'group text-left w-full rounded-2xl transform-gpu transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/30 ' +
         (phone ? 'px-4 py-3.5 ' : 'p-4 ') +
         (phone
-          ? 'bg-white/80 backdrop-blur-xl border border-white/60 shadow-[0_1px_8px_rgba(15,23,42,0.04)] active:scale-[0.99]'
+          ? 'bg-white border border-slate-200 shadow-[0_1px_8px_rgba(15,23,42,0.04)] active:scale-[0.99]'
           : 'bg-white border border-slate-200 hover:border-indigo-300 hover:bg-indigo-50 hover:-translate-y-0.5 hover:shadow-[0_8px_20px_rgba(79,70,229,0.10)] active:translate-y-0 active:shadow-none active:scale-[0.995]')}>
       {/* No initial circle. A person's avatar stands in for a face you
           would recognise; a vendor's first letter is just the first letter
@@ -1392,7 +1312,6 @@ function VendorLedger({ profile, onNavigateToExpenses, inAdmin }) {
     if (!inAdmin) {
       return (
         <div className="space-y-3.5">
-          <VendorBackdrop inAdmin={inAdmin} />
           {/* The headline figure, and the two it is made of. Pressing it
               clears the filter back to every vendor, which is what the
               total is the total of — so the chevron goes somewhere. */}
@@ -1468,14 +1387,14 @@ function VendorLedger({ profile, onNavigateToExpenses, inAdmin }) {
             {canManageVendors && (
               <button type="button" onClick={function () { setShowMergeModal(true) }}
                 aria-label="Merge vendors" title="Merge vendors"
-                className="shrink-0 w-11 h-11 inline-flex items-center justify-center rounded-2xl border border-white/60 bg-white/80 backdrop-blur-xl text-slate-500 active:scale-95 transition-transform">
+                className="shrink-0 w-11 h-11 inline-flex items-center justify-center rounded-2xl border border-slate-200 bg-white text-slate-500 active:scale-95 transition-transform">
                 <Icon name="split" size={17} />
               </button>
             )}
             <button type="button" onClick={function () { setFiltersOpen(!filtersOpen) }}
               aria-label="Filters" aria-expanded={filtersOpen}
               className={'shrink-0 w-11 h-11 inline-flex items-center justify-center rounded-2xl border transition-colors ' +
-                (filtersOpen || dropdownFilterCount > 0 ? 'border-indigo-300 bg-indigo-50 text-indigo-700' : 'border-white/60 bg-white/80 backdrop-blur-xl text-slate-500')}>
+                (filtersOpen || dropdownFilterCount > 0 ? 'border-indigo-300 bg-indigo-50 text-indigo-700' : 'border-slate-200 bg-white text-slate-500')}>
               <Icon name="filter" size={17} />
               {dropdownFilterCount > 0 && (
                 <span data-notranslate className="absolute -mt-6 ml-6 min-w-[16px] h-4 px-1 rounded-full bg-indigo-600 text-white text-[10px] font-bold tabular-nums inline-flex items-center justify-center">
@@ -1486,7 +1405,7 @@ function VendorLedger({ profile, onNavigateToExpenses, inAdmin }) {
           </div>
 
           {filtersOpen && (
-            <div className="bg-white/80 backdrop-blur-xl border border-white/60 rounded-2xl p-3.5">
+            <div className="bg-white border border-slate-200 rounded-2xl p-3.5">
               <div className="flex items-center justify-between gap-3 mb-2.5">
                 <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-slate-500">Narrow the list</p>
                 {(hasDropdownFilter || search) && (
@@ -1964,7 +1883,6 @@ function VendorLedger({ profile, onNavigateToExpenses, inAdmin }) {
 
   return (
     <div className="space-y-4">
-      <VendorBackdrop inAdmin={inAdmin} />
       {/* Just where you came from. The overflow menu that used to sit on
           the right held one item, and a menu you have to open to reach a
           single action is two presses for what a button does in one — the

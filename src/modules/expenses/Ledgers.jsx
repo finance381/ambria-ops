@@ -12,7 +12,6 @@ import { useExpenseDetailModal } from '../../hooks/useExpenseDetailModal.jsx'
 import { getReceiptUrl } from '../../lib/uploadHelper'
 import SearchField from '../../components/ui/SearchField'
 import Icon, { glyphForLabel } from '../../components/ui/Icon'
-import ledgerBg from '../../assets/ledger-bg.webp'
 import CheckedStamp from '../../components/ui/CheckedStamp'
 import DescriptionNote from '../../components/ui/DescriptionNote'
 import EnteredMark from '../../components/ui/EnteredMark'
@@ -139,124 +138,6 @@ var TONES = {
 // Both of these sit in the same box — a width and a right margin the heading
 // and the button agree on — so the column has one edge instead of the heading
 // keeping its own padding and the button its own margin.
-// Back to the artwork as it was first converted: the whole picture at blur
-// radius 10, not the flat strip of floor at radius 25 scaled six times up the
-// screen. The wall-and-floor edge inside it comes back with it — that is the
-// trade for keeping the composition and the lighter blur.
-//
-// A flat tone, not a gradient continuing the artwork's last row.
-//
-// That technique suits the wallet and the vendor ledger because their
-// pictures end on something calm. This one ends on foliage at the left, so
-// continuing it drew that dark olive — #75715F at the 0% stop — down the
-// whole page below the image, which was a band across the foot.
-//
-// The value is the average of the image's own last rows, so a sliver of it
-// continues the picture rather than interrupting it.
-var LEDGER_BG_FOOT = '#C6B9A8'
-
-
-// The ground behind the phone ledger. The artwork covers the whole screen
-// rather than sitting at the top with a colour under it.
-//
-// Height is 100lvh, not 100% of a fixed box. The wallet's backdrop avoids
-// cover for a reason its own comment records: a fixed element is as tall as
-// the viewport, the viewport changes height every time the address bar slides
-// away, and cover rescales the image each time — which reads as the
-// background zooming while you scroll. lvh is the height with the browser
-// chrome retracted and does not move, so the image is sized once.
-//
-// The flat tone stays behind it for the moment before the file lands, and for
-// the sliver below 100lvh when the bar is showing.
-//
-// Nothing on the desktop. This is one tab of eight in the hub, and a ground
-// on one of them would make it look like a different section.
-function LedgerBackdrop({ inAdmin }) {
-  // The backdrop is fixed, so it stops at the edge of the viewport — and
-  // dragging past the end of the page shows what is behind it, which is the
-  // body's own canvas colour. That is the white band at the foot. The body
-  // takes the artwork's tone while this screen is up and gives it back on the
-  // way out, so overscrolling reveals more of the same ground rather than a
-  // different page.
-  useEffect(function () {
-    if (inAdmin) return
-    var b = document.body
-    var h = document.documentElement
-    var prevBg = b.style.backgroundColor
-    var prevHtmlBg = h.style.backgroundColor
-    var prevOver = b.style.overscrollBehaviorY
-    b.style.backgroundColor = LEDGER_BG_FOOT
-    // body's background propagates to the canvas only while html has none,
-    // and html having none is a stylesheet's choice, not a guarantee. Setting
-    // both means it does not matter which one the browser ends up painting.
-    h.style.backgroundColor = LEDGER_BG_FOOT
-    // Colouring the body stopped the band being white, but a flat strip under
-    // a blurred photograph still reads as the page ending twice. none takes
-    // the rubber-band away, so there is nothing past the end to reveal.
-    b.style.overscrollBehaviorY = 'none'
-    return function () {
-      b.style.backgroundColor = prevBg
-      h.style.backgroundColor = prevHtmlBg
-      b.style.overscrollBehaviorY = prevOver
-    }
-  }, [inAdmin])
-
-  if (inAdmin) return null
-  return (
-    <div aria-hidden="true" className="pointer-events-none fixed inset-0 -z-10 overflow-hidden"
-      style={{ backgroundColor: LEDGER_BG_FOOT, minHeight: '100lvh' }}>
-      {/* inset-0 and 100% 100%: the image is drawn to exactly this box,
-          whatever the box measures. cover kept its own proportions and so
-          left the flat tone showing wherever the two did not agree, which is
-          the line across the foot — and the tone could never match the
-          picture everywhere, because the picture is not one colour.
-          Stretched, there is nothing for it to meet.
-
-          Distortion is the price and it is not visible here: the file is
-          blurred, so there is no edge left in it whose proportions a reader
-          could check. That is also why rescaling as the address bar slides
-          does not show — the wallet's backdrop avoids cover for that reason,
-          but its artwork has detail to see moving and this one has none. */}
-      {/* -bottom-px, and the reason is the line at the foot.
-
-          100% 100% stretches the file to whatever this box measures, and the
-          box is a viewport height — which on a phone is rarely a whole number
-          of device pixels. The last row of the image then lands on a fraction
-          of one and the renderer has to resolve it, which it does by blending
-          toward what is behind: a seam exactly one pixel tall, lighter than
-          the image above it.
-
-          That it is one pixel is why it reads as a line rather than a band,
-          and the device pixel ratio is why one phone shows it and the next
-          does not — the fraction only appears at some ratios.
-
-          Hanging a pixel past the bottom puts the blend outside the box the
-          parent clips to, so there is no last row for it to happen on. */}
-      <div className="absolute inset-x-0 top-0 -bottom-px"
-        style={{
-          backgroundColor: LEDGER_BG_FOOT,
-          backgroundImage: 'url(' + ledgerBg + ')',
-          backgroundSize: '100% 100%',
-          backgroundPosition: 'center',
-          backgroundRepeat: 'no-repeat',
-        }} />
-
-      {/* The heading sits straight on the photograph, and under it the ground
-          runs from luminance 82 to 242 — a swing of 160. The letters were
-          never the problem; a serif this fine loses its hairlines wherever
-          the ground happens to go dark, so the word breaks up in patches
-          rather than reading evenly.
-
-          A wash of the artwork's own light tone mixes toward one value, and
-          mixing toward one value is what closes a spread: at 0.72 the 160
-          becomes about 45. It fades out before the first card, so there is no
-          edge anywhere for it to read as a band — which is what an opaque
-          strip across the top would have been. */}
-      <div className="absolute inset-x-0 top-0 h-[34%] sm:hidden"
-        style={{ backgroundImage: 'linear-gradient(to bottom, rgba(240,234,218,0.72) 0%, rgba(240,234,218,0.55) 34%, rgba(240,234,218,0) 100%)' }} />
-    </div>
-  )
-}
 
 // The four states where the table has nothing to draw.
 //
@@ -1371,7 +1252,6 @@ function Ledgers({ profile, onNavigateToExpenses, inAdmin }) {
     var anyDrillEntered = drillRows.some(function (r) { return !!r._enteredBy })
     return (
       <div className="space-y-4">
-        <LedgerBackdrop inAdmin={inAdmin} />
         <div>
           {inAdmin && (
             <button type="button" onClick={closeDrill}
@@ -1740,7 +1620,6 @@ function Ledgers({ profile, onNavigateToExpenses, inAdmin }) {
   // ─── LIST VIEW ───
   return (
     <div className="space-y-3">
-      <LedgerBackdrop inAdmin={inAdmin} />
       {/* Already above the block that pins, so it scrolls away with the page
           rather than taking toolbar height on every screen. The allocation
           count reads here and not in the card below, where it would be the
@@ -1808,12 +1687,8 @@ function Ledgers({ profile, onNavigateToExpenses, inAdmin }) {
             is for. */}
         {!inAdmin ? (
           <>
-            {/* Warm, not navy. #1B2C4F came from the vendor ledger, where the
-                ground is a cool blue-white and it belongs; on this cream it
-                read as a card from another screen. This is the artwork's own
-                hue — 32 degrees, the same as its average — taken down to a
-                dark. The shadow warms with it. */}
-            <div className="rounded-3xl p-3.5 shadow-[0_8px_28px_rgba(60,44,28,0.30)]" style={{ backgroundColor: '#31281D' }}>
+            {/* Navy, the same dark card the vendor ledger uses, on the plain page ground. */}
+            <div className="rounded-3xl p-3.5 shadow-[0_8px_24px_rgba(27,44,79,0.22)]" style={{ backgroundColor: '#1B2C4F' }}>
               <span className="flex items-center gap-3">
                 <span className="shrink-0 w-10 h-10 rounded-xl bg-white/10 text-indigo-200 inline-flex items-center justify-center">
                   <Icon name="chart" size={18} />

@@ -662,7 +662,7 @@ function Events({ profile }) {
           most of the time — the button now says how many are actually set. */}
       <div className="bg-white border border-slate-200 rounded-2xl shadow-[0_1px_2px_rgba(15,23,42,0.05)] p-3 space-y-2.5">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="relative flex-1 min-w-[220px]">
+          <div className="relative basis-full sm:basis-auto sm:flex-1 min-w-0 sm:min-w-[220px]">
             <Icon name="search" size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
             <input type="text" value={search}
               onChange={function (e) { setSearch(e.target.value); setPage(1) }}
@@ -671,30 +671,30 @@ function Events({ profile }) {
               style={{ fontSize: '16px' }} />
           </div>
           <button type="button" onClick={function () { setFiltersOpen(!filtersOpen) }} aria-expanded={filtersOpen}
-            className={'relative h-10 px-3.5 rounded-xl border text-[13px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ' +
+            className={'relative flex-1 sm:flex-none justify-center h-10 px-3 sm:px-3.5 rounded-xl border text-[13px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ' +
               (filtersOpen || eventsFilterCount > 0 ? 'border-indigo-300 bg-indigo-50 text-indigo-700' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50')}>
             <Icon name="filter" size={14} />Filters
             {eventsFilterCount > 0 && (
               <span data-notranslate className="px-1.5 rounded-md bg-indigo-600 text-white text-[11px] tabular-nums">{eventsFilterCount}</span>
             )}
           </button>
-          <span className="inline-flex items-center gap-2 ml-auto">
+          <span className="contents sm:inline-flex sm:items-center sm:gap-2 sm:ml-auto">
             <button onClick={function () { syncFromLMS(false) }} disabled={syncing}
-              className="h-10 px-3.5 rounded-xl border border-slate-200 bg-white text-[13px] font-bold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5 disabled:opacity-60 whitespace-nowrap">
-              <Icon name="refresh" size={14} className={syncing ? 'animate-spin' : ''} />{syncing ? 'Syncing…' : 'Sync LMS'}
+              className="flex-1 sm:flex-none justify-center h-10 px-3 sm:px-3.5 rounded-xl border border-slate-200 bg-white text-[13px] font-bold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5 disabled:opacity-60 whitespace-nowrap">
+              <Icon name="refresh" size={14} className={syncing ? 'animate-spin' : ''} />{syncing ? 'Syncing…' : <span>Sync<span className="hidden sm:inline"> LMS</span></span>}
             </button>
             {canManageSync && (
               <button onClick={function () { setShowSyncSettings(true) }}
-                title="Who gets notified when a new contract is synced in"
-                className="h-10 px-3.5 rounded-xl border border-slate-200 bg-white text-[13px] font-bold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5 whitespace-nowrap">
-                <Icon name="bell" size={14} />Notify on sync
+                title="Who gets notified when a new contract is synced in" aria-label="Notify on sync"
+                className="shrink-0 h-10 w-10 sm:w-auto justify-center sm:px-3.5 rounded-xl border border-slate-200 bg-white text-[13px] font-bold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5 whitespace-nowrap">
+                <Icon name="bell" size={14} /><span className="hidden sm:inline">Notify on sync</span>
               </button>
             )}
-            <span className="relative">
+            <span className="relative shrink-0">
               <SmartSelect value={perPage}
                 onChange={function (e) { setPerPage(Number(e.target.value)); setPage(1) }}
                 aria-label="Per page"
-                className={CTL + ' pl-3 pr-8 appearance-none font-semibold'}>
+                className={CTL + ' pl-2.5 sm:pl-3 pr-7 sm:pr-8 appearance-none font-semibold'}>
                 <option value={12}>12 / page</option>
                 <option value={24}>24 / page</option>
                 <option value={48}>48 / page</option>

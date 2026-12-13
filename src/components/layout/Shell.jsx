@@ -588,12 +588,10 @@ function Shell({ profile, onSignOut, initialNotifLink }) {
   var waveArt = tab === 'broadcast'
   // Screens whose own artwork starts at the top of the viewport, so the bar
   // has to let it through rather than capping it with white.
-  // The vendor ledger draws its own ground on the phone, the way the wallet
-  // does, so the bar over it is frosted rather than a solid white strip.
-  // Cost Transfers draws its own patterned ground on the phone too.
+  // The wallet draws its own ground on the phone, so the bar over it is
+  // frosted rather than a solid white strip.
   // The Item List draws the inventory photograph behind it on the phone.
-  // Extra Plates draws a laid table across the top of its linen ground.
-  var artHeader = pageArt || waveArt || tab === 'wallet' || tab === 'vendor_ledger' || tab === 'ledgers' || tab === 'cost_transfers' || tab === 'my' || tab === 'extra_plates'
+  var artHeader = pageArt || waveArt || tab === 'wallet' || tab === 'my'
 
 
   return (
@@ -636,7 +634,7 @@ function Shell({ profile, onSignOut, initialNotifLink }) {
                 screen, so the title it draws follows it there and nowhere
                 else. */}
             <h1 className={"font-bold text-slate-900 leading-tight tracking-[-0.01em] truncate " +
-              ((tab === 'vendor_ledger' || tab === 'ledgers' || tab === 'wallet') ? "font-serif text-[19px]" : "text-[15px]")}>
+              (tab === 'wallet' ? "font-serif text-[19px]" : "text-[15px]")}>
               {headerTitle}
             </h1>
             {!activeGroup && !tab && (

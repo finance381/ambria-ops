@@ -1514,7 +1514,7 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
             {row.showAddExpense && (
               <div className={TONES.amber.box}>
                 {sectionHead('amber', 'Expenses added', (row.addExpenseRows || []).length ? plural(row.addExpenseRows.length, 'expense', 'expenses') : '',
-                  'Catering/Venue expense types only — adds to this requisition the same as items and casuals.',
+                  '',
                   function () { closeSection(row, 'showAddExpense', 'addExpenseRows', ['expense', 'expenses']) })}
                 {(row.addExpenseRows || []).map(function (l) {
                   var isLineOpen = row.expandedExpenseLineId === l.id
