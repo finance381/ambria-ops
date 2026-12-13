@@ -473,6 +473,12 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
   // wallet_id it's gating, since a locked wallet's real `selectedWallet`
   // row may not even be loadable yet.
   var [lockStatusMap, setLockStatusMap] = useState({})
+  // True once the initial v_wallet_lock_status fetch has resolved at least
+  // once -- the landing-view effect below waits on this before routing an
+  // admin/auditor to 'wallets' or a narrow-viewport viewer to 'dashboard',
+  // so a locked own-wallet is never shown a flash of either before the PIN
+  // screen takes over.
+  var [lockStatusLoaded, setLockStatusLoaded] = useState(false)
   var [myUnlocks, setMyUnlocks] = useState({})
   var [lockedWalletId, setLockedWalletId] = useState(null)
   var [pinInput, setPinInput] = useState('')
@@ -714,11 +720,58 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
   // otherwise race — the slower first reply landing on top of the second — so
   // every open takes a ticket and only the current one is allowed to write.
   var txnReqRef = useRef(0)
+  // Pending auto-relock timeouts, keyed by wallet_id. Scheduled off the real
+  // unlocked_until from the DB (see scheduleRelock below) rather than only at
+  // the moment of unlocking -- a timer set purely in submitUnlockPin is lost
+  // the instant this component unmounts (navigating away from Wallet and
+  // back, switching modules, etc.), since a stray setState from an orphaned
+  // setTimeout on an unmounted component is just dropped. Re-scheduling off
+  // the DB row every time loadLockState runs means the next mount always
+  // re-arms the real remaining time, so the window actually ends without
+  // needing a full page refresh to notice.
+  var relockTimersRef = useRef({})
+  var unmountedRef = useRef(false)
+  useEffect(function () {
+    return function () {
+      unmountedRef.current = true
+      Object.keys(relockTimersRef.current).forEach(function (wid) { clearTimeout(relockTimersRef.current[wid]) })
+    }
+  }, [])
+  // Read inside the timeout below instead of closing over selectedWallet
+  // directly -- scheduleRelock is a plain function re-created every render,
+  // so a timer armed on one render would otherwise act on however
+  // selectedWallet looked back then, not whatever it's since become.
+  var selectedWalletRef = useRef(null)
+  useEffect(function () { selectedWalletRef.current = selectedWallet }, [selectedWallet])
+  function scheduleRelock(wid, untilIso) {
+    if (relockTimersRef.current[wid]) clearTimeout(relockTimersRef.current[wid])
+    var ms = Math.max(0, new Date(untilIso).getTime() - Date.now())
+    relockTimersRef.current[wid] = setTimeout(function () {
+      delete relockTimersRef.current[wid]
+      setMyUnlocks(function (prev) {
+        if (!(wid in prev)) return prev
+        var n = Object.assign({}, prev); delete n[wid]; return n
+      })
+      // Only force the screen itself back to the PIN gate when this is the
+      // wallet actually on screen -- a second wallet's own session expiring
+      // in the background (e.g. an admin who unlocked two) must not yank the
+      // viewer off whatever else they're currently looking at.
+      if (selectedWalletRef.current && selectedWalletRef.current.id === wid) {
+        setLockedWalletId(wid)
+        setWalletView('locked')
+      }
+    }, ms)
+  }
   // Same ticket pattern, for selectCollectFunction below — picking a
   // multi-linked-contract function then a plain single-contract one in quick
   // succession can otherwise let the slower first pick's balance/history
   // land on top of the second, faster one.
   var collectReqRef = useRef(0)
+  // Same ticket pattern, for loadTransfers below -- switching from one
+  // wallet to another before the first's Promise.all resolves could
+  // otherwise let the first (now-stale) wallet's pending lists land on top
+  // of the second, correct one.
+  var transfersReqRef = useRef(0)
   var [txnsLoading, setTxnsLoading] = useState(false)
   useEffect(function () {
     var DEPTH = { wallets: 0, dashboard: 1, locked: 1, transactions: 2 }
@@ -741,10 +794,15 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
   }, [walletView, selectedWallet && selectedWallet.id])
 
   useEffect(function () {
-    if (isAdmin || isAuditor) {
-      setWalletView('wallets')
-      loadAllWallets()
-    }
+    // loadAllWallets() still runs unconditionally for admin/auditor (so the
+    // list is ready the moment they reach it, whether that's immediately on
+    // desktop or via the "All Wallets" button on a narrow viewport) -- but
+    // walletView itself is no longer set eagerly here. The landing-view
+    // effect below decides it once lockStatusLoaded (and, for a self-view
+    // landing, myWallet) are known, so an admin/auditor whose own wallet is
+    // locked never flashes 'wallets' or their own dashboard before the PIN
+    // screen takes over.
+    if (isAdmin || isAuditor) loadAllWallets()
     loadTransfers()
     loadLockState()
   }, [])
@@ -755,14 +813,33 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
   function loadLockState() {
     supabase.from('v_wallet_lock_status').select('wallet_id, user_id, is_locked').eq('is_locked', true)
       .then(function (res) {
+        // A failed fetch must not read as "loaded, nothing locked" -- the
+        // landing-view effect below trusts lockStatusLoaded+lockStatusMap to
+        // decide whether to show the PIN screen at all, so marking this
+        // loaded on an error would fail the gate open instead of closed.
+        // Left un-set (never retried automatically) rather than guessed at;
+        // logged the same way Wallet.jsx's own wallet-row fetch already is.
+        if (res.error) { console.error('WALLET_LOCK_STATUS_FETCH_FAIL', res.error); return }
+        if (unmountedRef.current) return
         var m = {}
         ;(res.data || []).forEach(function (r) { m[r.wallet_id] = r })
         setLockStatusMap(m)
+        setLockStatusLoaded(true)
       })
+    // .gt('unlocked_until', ...) -- rows aren't deleted when they simply
+    // expire (only on PIN rotate/remove, migration 00296), so without this a
+    // wallet unlocked once days ago would still come back here every mount
+    // and immediately fire its relock timer (clamped to 0ms), yanking the
+    // viewer onto that old wallet's PIN screen out of nowhere.
     supabase.from('wallet_unlock_sessions').select('wallet_id, unlocked_until').eq('unlocked_by', profile.id)
+      .gt('unlocked_until', new Date().toISOString())
       .then(function (res) {
+        if (unmountedRef.current) return
         var m = {}
-        ;(res.data || []).forEach(function (r) { m[r.wallet_id] = r.unlocked_until })
+        ;(res.data || []).forEach(function (r) {
+          m[r.wallet_id] = r.unlocked_until
+          scheduleRelock(r.wallet_id, r.unlocked_until)
+        })
         setMyUnlocks(m)
       })
   }
@@ -794,6 +871,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     // loadAllWallets falls back to 0 for a row it couldn't read) was lying
     // around in lockStatusMap/selectedWallet from before the unlock.
     var { data: freshWallet } = await supabase.from('wallets').select('id, user_id, balance_paise, updated_at').eq('id', wid).maybeSingle()
+    if (unmountedRef.current) return
     var lockInfo = lockStatusMap[wid] || {}
     var target = freshWallet || (selectedWallet && selectedWallet.id === wid ? selectedWallet : { id: wid, user_id: lockInfo.user_id })
     setSelectedWallet(target)
@@ -810,39 +888,79 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     // wallet_transactions expires at the same unlocked_until moment on its
     // own -- this timer is purely UX, so the screen swaps back to the PIN
     // gate in sync instead of leaving a now-inaccessible dashboard on screen.
-    setTimeout(function () {
-      setMyUnlocks(function (prev) { var n = Object.assign({}, prev); delete n[wid]; return n })
-      setLockedWalletId(wid)
-      setWalletView('locked')
-    }, 10 * 60 * 1000)
+    scheduleRelock(wid, until)
   }
 
-  // For non-admin/auditor: land on dashboard once myWallet is available.
-  // Handles race where WalletManager mounts before parent's async wallet fetch resolves.
+  // Decides this viewer's landing screen exactly once -- walletView starts
+  // null and nothing else in this file ever sets it back to null, so this
+  // guard means the effect only ever acts on that first, undecided render,
+  // never overriding a view the viewer has since navigated to themselves.
+  // Whichever input (myWallet from the parent, lockStatusMap/lockStatusLoaded
+  // from loadLockState above) resolves last is what finally triggers a
+  // decision.
+  //
+  // Own-wallet-lock now gates EVERY role, not just non-admin/auditor --
+  // previously an admin/auditor skipped straight to the admin "All Wallets"
+  // list with no check of their own lock status at all, which is exactly how
+  // an admin whose own wallet was locked could see (and act from) a screen
+  // that should have required their PIN first.
+  //
+  // A narrow (mobile) viewport treats admin/auditor the same as any other
+  // user: lands on their own wallet dashboard first, with an "All Wallets"
+  // button to reach the admin list from there. Desktop keeps the admin list
+  // as the default landing screen, same as before.
   useEffect(function () {
-    if (isAdmin || isAuditor) return
-    if (!myWallet) return
-    if (walletView === 'dashboard' || walletView === 'transactions') return
-    setWalletProfiles(function (prev) { var n = Object.assign({}, prev); n[profile.id] = profile; return n })
-    setSelectedWallet(myWallet)
-    setWalletView('dashboard')
-    loadRecentTxns(myWallet)
-  }, [myWallet, isAdmin, isAuditor])
+    if (walletView !== null) return
 
-  // myWallet comes back null for a locked-and-not-yet-unlocked own wallet
-  // (RLS hides the row -- see Wallet.jsx's own comment on this), so the
-  // effect above never fires. v_wallet_lock_status is how this tells "locked"
-  // apart from "genuinely no wallet".
-  useEffect(function () {
-    if (isAdmin || isAuditor) return
-    if (myWallet) return
-    if (walletView === 'dashboard' || walletView === 'transactions' || walletView === 'locked') return
+    var mobile = typeof window !== 'undefined' && window.innerWidth < 768
+    var selfViewFirst = !(isAdmin || isAuditor) || mobile
+
+    if (!selfViewFirst) {
+      // Desktop admin/auditor -- still needs its own lock check before
+      // reaching the list, just without ever landing on a personal
+      // dashboard first. myWallet present (same precedence as the self-view
+      // branch below) means RLS already lets this row through right now --
+      // never locked, or an active unlock session already covers it -- so
+      // this skips straight to the list without even waiting on
+      // lockStatusLoaded in the common (not locked) case.
+      if (myWallet) { setWalletView('wallets'); return }
+      if (!lockStatusLoaded) return
+      var mineDesktop = Object.keys(lockStatusMap).map(function (k) { return lockStatusMap[k] }).find(function (r) { return r.user_id === profile.id })
+      if (mineDesktop) {
+        setLockedWalletId(mineDesktop.wallet_id)
+        setWalletView('locked')
+      } else {
+        setWalletView('wallets')
+      }
+      return
+    }
+
+    // Self-view landing (every non-admin/auditor, plus admin/auditor on a
+    // narrow viewport). myWallet present -- whether it was never locked, or
+    // an active unlock session already lets RLS return it -- wins over a
+    // lockStatusMap check, so an already-unlocked session isn't sent back
+    // through the PIN screen. Checked before lockStatusMap for that reason.
+    if (myWallet) {
+      setWalletProfiles(function (prev) { var n = Object.assign({}, prev); n[profile.id] = profile; return n })
+      setSelectedWallet(myWallet)
+      setWalletView('dashboard')
+      loadRecentTxns(myWallet)
+      return
+    }
+
+    // myWallet comes back null for a locked-and-not-yet-unlocked own wallet
+    // (RLS hides the row -- see Wallet.jsx's own comment on this) just as
+    // readily as for "genuinely no wallet row yet". v_wallet_lock_status is
+    // how this tells the two apart.
+    if (!lockStatusLoaded) return
     var mine = Object.keys(lockStatusMap).map(function (k) { return lockStatusMap[k] }).find(function (r) { return r.user_id === profile.id })
     if (mine) {
       setLockedWalletId(mine.wallet_id)
       setWalletView('locked')
     }
-  }, [myWallet, lockStatusMap, isAdmin, isAuditor])
+    // else: not locked, genuinely no wallet row -- nothing to route to yet;
+    // stays on walletView === null until myWallet eventually resolves.
+  }, [walletView, myWallet, lockStatusLoaded, lockStatusMap, isAdmin, isAuditor])
 
   // A transfer notification names a transfer, not a screen — it always means
   // "my own wallet, the transactions list, scrolled to this one" regardless
@@ -1132,6 +1250,14 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
       setPaymentRefs({})
       setEpcRefs({})
       setCollectionEventRefs({})
+      // Same reasoning as the clears above -- now that Incoming/Outgoing/
+      // Pending-Issue rows render for whichever wallet is selected (not just
+      // the viewer's own), leaving the previous wallet's rows in state for
+      // the loadTransfers() round-trip below would show live Confirm/Reject/
+      // Cancel buttons against the WRONG person's real transfer/txn ids.
+      setPendingIncoming([])
+      setPendingOutgoing([])
+      setPendingIssues([])
       // Register the mobile back-gesture's undo for this navigation — mirrors handleBack's
       // transactions→(dashboard|wallets) logic, but computed off the fresh `wallet` param
       // rather than component state (which hasn't committed the new view yet at this point).
@@ -1158,6 +1284,14 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     // table, scoped to the wallet's owner, not to a real wallets row (which
     // the 'no_wallet_' synthetic-id case right below doesn't have yet).
     loadWalletMarkers(ownerUserId)
+    // Re-scopes Incoming/Outgoing/Pending Issues to whoever's wallet this
+    // navigation just opened -- without this, browsing into someone else's
+    // wallet (admin/auditor) kept showing the VIEWER's own pending transfers
+    // (or nothing, since the render gate below also requires owning the
+    // wallet), never the person actually being looked at. loadTransfers
+    // itself guards the 'no_wallet_' synthetic-id case, so wid is passed
+    // through as-is here.
+    if (wallet) loadTransfers(ownerUserId, wid)
 
     // loadAllWallets() invents a synthetic id ('no_wallet_' + user id) for a
     // profile that has never had a real wallets row — there's nothing in
@@ -1434,11 +1568,29 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     refreshView()
   }
 
-  async function loadTransfers() {
-    var wid = myWallet?.id
+  // Scoped to whichever wallet is actually being looked at, not hardcoded to
+  // the logged-in viewer -- an admin/auditor browsing into someone else's
+  // wallet (openWalletTxns) needs THEIR pending incoming/outgoing/issues, not
+  // the viewer's own (which is what every no-arg call site used to reload,
+  // including after an admin's own Reject/Cancel action on someone else's
+  // transfer -- that silently refreshed the wrong person's lists and left
+  // the one just acted on looking unchanged until a full page reload).
+  // Explicit args are only ever passed by openWalletTxns; every other call
+  // site keeps calling this with no args and now correctly follows
+  // selectedWallet instead of always falling back to the viewer.
+  async function loadTransfers(forUserId, forWalletId) {
+    var ticket = ++transfersReqRef.current
+    var uid = forUserId || (selectedWallet ? selectedWallet.user_id : profile.id)
+    var wid = forWalletId !== undefined ? forWalletId : (selectedWallet ? selectedWallet.id : myWallet?.id)
+    // A synthetic 'no_wallet_' id (loadAllWallets' placeholder for a profile
+    // with no real wallets row yet) isn't a real uuid -- same guard
+    // openWalletTxns applies at its own call site, done here too so every
+    // no-arg caller (there are several) gets it for free instead of erroring
+    // against wallet_transactions silently.
+    if (wid != null && String(wid).indexOf('no_wallet_') === 0) wid = null
     var [incRes, outRes, issRes] = await Promise.all([
-      supabase.from('wallet_transfers').select('id, from_user_id, amount_paise, description, sender_image_path, status, created_at').eq('to_user_id', profile.id).eq('status', 'pending').order('created_at', { ascending: false }),
-      supabase.from('wallet_transfers').select('id, to_user_id, amount_paise, description, sender_image_path, status, created_at').eq('from_user_id', profile.id).eq('status', 'pending').order('created_at', { ascending: false }),
+      supabase.from('wallet_transfers').select('id, from_user_id, amount_paise, description, sender_image_path, status, created_at').eq('to_user_id', uid).eq('status', 'pending').order('created_at', { ascending: false }),
+      supabase.from('wallet_transfers').select('id, to_user_id, amount_paise, description, sender_image_path, status, created_at').eq('from_user_id', uid).eq('status', 'pending').order('created_at', { ascending: false }),
       wid
         ? supabase.from('wallet_transactions').select('id, type, amount_paise, description, performed_by, created_at, issued_image_path, wallet_id, status, reference_type').eq('wallet_id', wid).eq('status', 'pending').eq('type', 'credit').is('reference_type', null).order('created_at', { ascending: false })
         : Promise.resolve({ data: [] }),
@@ -1455,6 +1607,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
       inc = inc.map(function (t) { return Object.assign({}, t, { _fromName: nMap[t.from_user_id] || '—' }) })
       out = out.map(function (t) { return Object.assign({}, t, { _toName: nMap[t.to_user_id] || '—' }) })
     }
+    if (transfersReqRef.current !== ticket) return
     setPendingIncoming(inc)
     setPendingOutgoing(out)
     setPendingIssues(issRes.data || [])
@@ -4842,10 +4995,26 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
             <span className={"shrink-0 w-11 h-11 rounded-full inline-flex items-center justify-center text-[16px] font-bold " + avatarTint(profile.name)}>
               {(profile.name || '?').charAt(0).toUpperCase()}
             </span>
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <h2 className="font-display text-[19px] font-bold text-slate-900 leading-snug truncate">{profile.name || '—'}</h2>
               <p className="text-[12px] text-slate-500">Your wallet</p>
             </div>
+            {/* Shown on any admin/auditor own-wallet dashboard, not just the
+                narrow-viewport landing case (see the landing-view effect
+                above) -- also reachable via Back from 'transactions' on a
+                desktop admin. Always goes to the same place either way. */}
+            {(isAdmin || isAuditor) && (
+              // handleBack()'s own 'dashboard' + isAdmin/isAuditor branch is
+              // exactly this transition (wallets + clears selectedWallet/
+              // walletTxns) -- reused here instead of a bare setWalletView
+              // so this button and the back-gesture/Back-button path can
+              // never drift out of sync with each other.
+              <button type="button" onClick={handleBack}
+                className="shrink-0 inline-flex items-center gap-1.5 h-9 px-3 rounded-xl text-[12.5px] font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 active:scale-[0.97] transition-all">
+                <Icon name="users" size={14} />
+                All Wallets
+              </button>
+            )}
           </div>
         </div>
 
@@ -6622,7 +6791,14 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
               short-circuits straight to it, line ~4492), so this section only
               ever existed there — a desktop user could see a pending transfer
               exists (the Receive tile's badge) but never act on it. */}
-          {selectedWallet && selectedWallet.user_id === profile.id && pendingIncoming.length > 0 && (
+          {/* Shown for whichever wallet is selected, not just the viewer's own
+              -- an admin/auditor browsing into someone else's wallet needs to
+              SEE their pending transfers too. "Confirm" (confirm_transfer_
+              receive) only succeeds for the real recipient server-side, so
+              it's hidden rather than left to fail when this isn't the
+              viewer's own wallet; Reject stays available via canCancelTransfer,
+              which already covers the admin-override case. */}
+          {selectedWallet && pendingIncoming.length > 0 && (
             <div className="space-y-2">
               <p className="text-[10px] font-bold text-amber-600 uppercase tracking-wider">Incoming Transfers</p>
               {pendingIncoming.map(function (t) {
@@ -6641,10 +6817,12 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                         )}
                       </div>
                       <div className="flex flex-col gap-1.5 flex-shrink-0 ml-2">
-                        <button onClick={function () { setTransferConfirmModal(t); setTransferConfirmImage(null); transferConfirmRec.cancel() }}
-                          className="px-3 py-1.5 text-[10px] font-bold text-amber-700 bg-amber-100 border border-amber-300 rounded-lg hover:bg-amber-200 transition-colors">
-                          📷 Confirm
-                        </button>
+                        {selectedWallet.user_id === profile.id && (
+                          <button onClick={function () { setTransferConfirmModal(t); setTransferConfirmImage(null); transferConfirmRec.cancel() }}
+                            className="px-3 py-1.5 text-[10px] font-bold text-amber-700 bg-amber-100 border border-amber-300 rounded-lg hover:bg-amber-200 transition-colors">
+                            📷 Confirm
+                          </button>
+                        )}
                         {canCancelTransfer && (
                           <button onClick={function () { openCancel({ reference_id: t.id, amount_paise: t.amount_paise, description: t.description, _cpName: t._fromName, _pending: true }, 'transfer') }}
                             className="px-3 py-1.5 text-[10px] font-bold text-red-700 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 transition-colors">
@@ -6667,8 +6845,11 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
               amber row. Same box as Incoming Transfers, same confirm action
               (confirm_wallet_receive via setReceiveModal, generic over any
               pending credit, not just transfer-sourced ones) the plain list
-              row already offers. */}
-          {selectedWallet && selectedWallet.user_id === profile.id && pendingIssues.length > 0 && (
+              row already offers. Confirm is hidden unless this is the
+              viewer's own wallet -- confirm_wallet_receive requires
+              auth.uid()'s own wallet, so an admin browsing someone else's
+              can see the pending issue but can't confirm receipt for them. */}
+          {selectedWallet && pendingIssues.length > 0 && (
             <div className="space-y-2">
               <p className="text-[10px] font-bold text-amber-600 uppercase tracking-wider">Pending Issues</p>
               {pendingIssues.map(function (t) {
@@ -6686,17 +6867,25 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                           </span>
                         )}
                       </div>
-                      <button onClick={function () { setReceiveModal(t); setReceiveImage(null) }}
-                        className="px-3 py-1.5 text-[10px] font-bold text-amber-700 bg-amber-100 border border-amber-300 rounded-lg hover:bg-amber-200 transition-colors flex-shrink-0 ml-2">
-                        📷 Confirm
-                      </button>
+                      {selectedWallet.user_id === profile.id && (
+                        <button onClick={function () { setReceiveModal(t); setReceiveImage(null) }}
+                          className="px-3 py-1.5 text-[10px] font-bold text-amber-700 bg-amber-100 border border-amber-300 rounded-lg hover:bg-amber-200 transition-colors flex-shrink-0 ml-2">
+                          📷 Confirm
+                        </button>
+                      )}
                     </div>
                   </div>
                 )
               })}
             </div>
           )}
-          {selectedWallet && selectedWallet.user_id === profile.id && pendingOutgoing.length > 0 && (
+          {/* Cancel stays available on someone else's wallet via
+              canCancelTransfer (admin override, same permission
+              cancel_transfer itself requires server-side for a non-sender
+              caller) -- only the plain "no gate at all" case (the sender
+              cancelling their own still-pending transfer) needs the explicit
+              own-wallet check added here. */}
+          {selectedWallet && pendingOutgoing.length > 0 && (
             <div className="space-y-2">
               <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">Outgoing Transfers (Pending)</p>
               {pendingOutgoing.map(function (t) {
@@ -6714,10 +6903,12 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                           </span>
                         )}
                       </div>
-                      <button onClick={function () { cancelTransfer(t) }}
-                        className="px-3 py-1.5 text-[10px] font-bold text-red-500 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 transition-colors flex-shrink-0 ml-2">
-                        Cancel
-                      </button>
+                      {(selectedWallet.user_id === profile.id || canCancelTransfer) && (
+                        <button onClick={function () { cancelTransfer(t) }}
+                          className="px-3 py-1.5 text-[10px] font-bold text-red-500 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 transition-colors flex-shrink-0 ml-2">
+                          Cancel
+                        </button>
+                      )}
                     </div>
                   </div>
                 )
@@ -7087,7 +7278,12 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
         {txnSearch.trim() && walletTxns.length > 0 && (
           <p className="text-[11px] text-slate-400">Totals above are for the whole period shown — "{txnSearch.trim()}" only filters the list below.</p>
         )}
-        {selectedWallet && selectedWallet.user_id === profile.id && pendingIncoming.length > 0 && (
+        {/* Same scoping as renderTxnsDesktop's own copy of this section --
+            this branch isn't admin-only (isAdmin/isAuditor can land here too
+            via the plain Wallet nav tab, inAdmin=false), so it needs the
+            same per-button gating, not just the "viewer's own wallet" gate
+            this used to carry. */}
+        {selectedWallet && pendingIncoming.length > 0 && (
           <div className="space-y-2">
             <p className="text-[10px] font-bold text-amber-600 uppercase tracking-wider">Incoming Transfers</p>
             {pendingIncoming.map(function (t) {
@@ -7107,10 +7303,12 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                       )}
                     </div>
                     <div className="flex flex-col gap-1.5 flex-shrink-0 ml-2">
-                      <button onClick={function () { setTransferConfirmModal(t); setTransferConfirmImage(null); transferConfirmRec.cancel() }}
-                        className="px-3 py-1.5 text-[10px] font-bold text-amber-700 bg-amber-100 border border-amber-300 rounded-lg hover:bg-amber-200 transition-colors">
-                        📷 Confirm
-                      </button>
+                      {selectedWallet.user_id === profile.id && (
+                        <button onClick={function () { setTransferConfirmModal(t); setTransferConfirmImage(null); transferConfirmRec.cancel() }}
+                          className="px-3 py-1.5 text-[10px] font-bold text-amber-700 bg-amber-100 border border-amber-300 rounded-lg hover:bg-amber-200 transition-colors">
+                          📷 Confirm
+                        </button>
+                      )}
                       {canCancelTransfer && (
                         <button onClick={function () { openCancel({ reference_id: t.id, amount_paise: t.amount_paise, description: t.description, _cpName: t._fromName, _pending: true }, 'transfer') }}
                           className="px-3 py-1.5 text-[10px] font-bold text-red-700 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 transition-colors">
@@ -7124,7 +7322,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
             })}
           </div>
         )}
-        {selectedWallet && selectedWallet.user_id === profile.id && pendingIssues.length > 0 && (
+        {selectedWallet && pendingIssues.length > 0 && (
           <div className="space-y-2">
             <p className="text-[10px] font-bold text-amber-600 uppercase tracking-wider">Pending Issues</p>
             {pendingIssues.map(function (t) {
@@ -7142,17 +7340,19 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                         </span>
                       )}
                     </div>
-                    <button onClick={function () { setReceiveModal(t); setReceiveImage(null) }}
-                      className="px-3 py-1.5 text-[10px] font-bold text-amber-700 bg-amber-100 border border-amber-300 rounded-lg hover:bg-amber-200 transition-colors flex-shrink-0 ml-2">
-                      📷 Confirm
-                    </button>
+                    {selectedWallet.user_id === profile.id && (
+                      <button onClick={function () { setReceiveModal(t); setReceiveImage(null) }}
+                        className="px-3 py-1.5 text-[10px] font-bold text-amber-700 bg-amber-100 border border-amber-300 rounded-lg hover:bg-amber-200 transition-colors flex-shrink-0 ml-2">
+                        📷 Confirm
+                      </button>
+                    )}
                   </div>
                 </div>
               )
             })}
           </div>
         )}
-        {selectedWallet && selectedWallet.user_id === profile.id && pendingOutgoing.length > 0 && (
+        {selectedWallet && pendingOutgoing.length > 0 && (
           <div className="space-y-2">
             <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">Outgoing Transfers (Pending)</p>
             {pendingOutgoing.map(function (t) {
@@ -7170,10 +7370,12 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                         </span>
                       )}
                     </div>
-                    <button onClick={function () { cancelTransfer(t) }}
-                      className="px-3 py-1.5 text-[10px] font-bold text-red-500 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 transition-colors flex-shrink-0 ml-2">
-                      Cancel
-                    </button>
+                    {(selectedWallet.user_id === profile.id || canCancelTransfer) && (
+                      <button onClick={function () { cancelTransfer(t) }}
+                        className="px-3 py-1.5 text-[10px] font-bold text-red-500 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 transition-colors flex-shrink-0 ml-2">
+                        Cancel
+                      </button>
+                    )}
                   </div>
                 </div>
               )
