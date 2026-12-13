@@ -13,7 +13,6 @@ import CameraCapture from '../../components/ui/CameraCapture'
 import Icon from '../../components/ui/Icon'
 import Modal from '../../components/ui/Modal'
 import DescriptionNote from '../../components/ui/DescriptionNote'
-import platesBg from '../../assets/extra-plates-bg.webp'
 
 var BANK_SUB_MODES = [
   { value: 'upi', label: 'UPI' },
@@ -33,43 +32,6 @@ var SUB_MODE_LABEL = {
   cheque: 'Cheque',
   paytm_card_machine: 'Paytm Card',
   hdfc_card_machine: 'HDFC Card'
-}
-
-// The ground behind Extra Plates on the phone: the photograph of a laid
-// table (dark stone, gold-rimmed plates in the corners, leaves at the edge)
-// filling the screen behind the cards, the way the Event ledger and the
-// Item List carry theirs. The wall colour is the photo's own mid-tone, so
-// an overscroll or a slow load shows the same ground rather than a white
-// flash. Phone only; the admin console keeps its plain page.
-var PLATES_WALL = '#3F3D30'
-
-function PlatesBackdrop() {
-  useEffect(function () {
-    var b = document.body
-    var h = document.documentElement
-    var prevBg = b.style.backgroundColor
-    var prevHtmlBg = h.style.backgroundColor
-    var prevOver = b.style.overscrollBehaviorY
-    b.style.backgroundColor = PLATES_WALL
-    h.style.backgroundColor = PLATES_WALL
-    b.style.overscrollBehaviorY = 'none'
-    return function () {
-      b.style.backgroundColor = prevBg
-      h.style.backgroundColor = prevHtmlBg
-      b.style.overscrollBehaviorY = prevOver
-    }
-  }, [])
-  return (
-    <div aria-hidden="true" className="pointer-events-none fixed inset-0 -z-10"
-      style={{
-        backgroundColor: PLATES_WALL,
-        backgroundImage: 'url(' + platesBg + ')',
-        backgroundSize: 'cover',
-        backgroundPosition: 'center',
-        backgroundRepeat: 'no-repeat',
-        minHeight: '100lvh',
-      }} />
-  )
 }
 
 function ExtraPlateCollect({ profile, onBalanceChange, inAdmin }) {
@@ -1278,7 +1240,6 @@ function ExtraPlateCollect({ profile, onBalanceChange, inAdmin }) {
 
   return (
     <div className={'space-y-3 ' + (wide ? 'w-full' : 'max-w-2xl mx-auto')}>
-      {!inAdmin && <PlatesBackdrop />}
       {/* Manage | Recent */}
       <div className={wide ? 'inline-flex rounded-xl border border-slate-200 bg-slate-100/70 overflow-hidden' : 'grid grid-cols-2 p-1 rounded-xl bg-slate-100 border border-slate-200'}>
         {[['manage', 'Manage', 'utensils'], ['recent', 'Recent', 'clock']].map(function (t) {
@@ -1412,15 +1373,15 @@ function ExtraPlateCollect({ profile, onBalanceChange, inAdmin }) {
                 </div>
               )}
               {manualRateMsg && <p className="mt-1.5 text-[12.5px] font-semibold text-red-600">{manualRateMsg}</p>}
-              <div className="mt-2 grid grid-cols-5 gap-1.5">
+              <div className="mt-2 grid grid-cols-5 gap-1 sm:gap-1.5">
                 {[['Issued', totalIssued, 'bg-slate-50 text-slate-900'],
                   ['Returned', priorReturned, 'bg-amber-50/70 text-amber-900'],
                   ['Extras', extras, 'bg-indigo-50/70 text-indigo-950'],
                   ['Collected', totalCollectedExtras, 'bg-emerald-50/70 text-emerald-900'],
                   ['Due', remaining > 0 ? remaining : '✓', remaining > 0 ? 'bg-red-50 text-red-700' : 'bg-emerald-50 text-emerald-700']].map(function (t) {
                   return (
-                    <div key={t[0]} className={'min-w-0 rounded-lg px-1 py-1.5 text-center ' + t[2]}>
-                      <p className="text-[10.5px] font-extrabold uppercase tracking-[0.06em] text-slate-500 leading-none">{t[0]}</p>
+                    <div key={t[0]} className={'min-w-0 rounded-lg px-0.5 py-1.5 text-center ' + t[2]}>
+                      <p className="text-[10px] sm:text-[11px] font-bold text-slate-500 leading-none whitespace-nowrap">{t[0]}</p>
                       <p className="mt-1 font-display text-[16px] font-extrabold tabular-nums leading-none">{stateLoading ? '…' : t[1]}</p>
                     </div>
                   )

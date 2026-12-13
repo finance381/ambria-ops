@@ -11,7 +11,6 @@ import DescriptionNote from '../../components/ui/DescriptionNote'
 import { hasPerm } from '../../lib/permissions'
 import { isLmsRowCancelled, peekLmsCollected, rememberLmsCollected } from '../../lib/contractBalance'
 import { scrollToTopOf } from '../../lib/scrollToTop'
-import eventBg from '../../assets/event-bg.webp'
 import { useExpenseDetailModal } from '../../hooks/useExpenseDetailModal.jsx'
 import { deptOrder, deptCls, deptHex, CARD, FIELD_SEARCH } from '../../lib/ui'
 import { avatarTint } from '../../lib/avatarTint'
@@ -317,55 +316,9 @@ function _buildContractGroup(rows) {
   }
 }
 
-// The ground behind the phone screen: a soft photograph of daylight falling
-// across a pale wall.
-//
-// It arrives already out of focus, so it needs no blur of its own and has
-// nothing sharp enough in it to compete with a card. The cards stay white and
-// the picture is only the light around them.
-//
-// 100% 100% rather than cover: a fixed box is the viewport, the viewport
-// changes height every time the address bar slides, and cover rescales the
-// image each time — which reads as the background zooming while you scroll.
-// A picture this soft does not show the stretch.
-//
-// The body takes the colour sampled from the picture's foot, so dragging past
-// either end of the page shows more of the same light rather than a seam.
-var LEDGER_GROUND = '#E8E1DE'
-
-function EventBackdrop() {
-  useEffect(function () {
-    var b = document.body
-    var h = document.documentElement
-    var prevBody = b.style.backgroundColor
-    var prevHtml = h.style.backgroundColor
-    var prevOver = b.style.overscrollBehaviorY
-    b.style.backgroundColor = LEDGER_GROUND
-    h.style.backgroundColor = LEDGER_GROUND
-    b.style.overscrollBehaviorY = 'none'
-    return function () {
-      b.style.backgroundColor = prevBody
-      h.style.backgroundColor = prevHtml
-      b.style.overscrollBehaviorY = prevOver
-    }
-  }, [])
-  return (
-    <div aria-hidden="true" className="sm:hidden pointer-events-none fixed inset-0 -z-10"
-      style={{
-        backgroundColor: LEDGER_GROUND,
-        backgroundImage: 'url(' + eventBg + ')',
-        backgroundSize: '100% 100%',
-        backgroundRepeat: 'no-repeat',
-        minHeight: '100lvh',
-      }} />
-  )
-}
-
 function EventLedger(props) {
   var profile = props && props.profile
-  // The hub passes this and the screen ignored it. The photographed ground
-  // and its accent are for the phone screen only, so the admin console keeps the plain page it shares
-  // with its seven neighbours.
+  // The hub passes this; the phone and the admin console lay the screen out differently.
   var inAdmin = !!(props && props.inAdmin)
   // ContractList.jsx's consolidated card: the matched Decor/Entertainment
   // contracts' own event ids, folded into this screen's Financials and
@@ -2510,7 +2463,6 @@ function EventLedger(props) {
 
   return (
     <div className={'@container ' + (inAdmin ? '' : 'ambria-event-day')}>
-      {!inAdmin && <EventBackdrop />}
       {!propEventId && !eventId && (
         // The calendar is a fixed 400 wide and the panel beside it takes what
         // is left. On its own, centred, the calendar left most of a 1600px

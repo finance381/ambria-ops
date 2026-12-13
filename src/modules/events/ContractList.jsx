@@ -1381,27 +1381,27 @@ function ContractList({ profile, deepLinkContractId }) {
         {filtersOpen && (
           // each filter labelled, the ones in use lit up; the date range one
           // tidy field instead of two boxes in a box
-          <div className="rounded-2xl border border-slate-200 bg-gradient-to-b from-slate-50 to-white p-4 grid gap-x-3 gap-y-3.5 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="rounded-xl sm:rounded-2xl border border-slate-200 bg-gradient-to-b from-slate-50 to-white p-2.5 sm:p-4 grid grid-cols-2 gap-x-2 gap-y-2 sm:gap-x-3 sm:gap-y-3.5 lg:grid-cols-4">
             {FILTER_DROPDOWNS.map(function (f) {
               var on = !!f[0]
               return (
-                <label key={f[3]} className="flex flex-col gap-1.5 min-w-0">
-                  <span className="text-[11px] font-extrabold uppercase tracking-[0.08em] text-slate-500">{f[3]}</span>
+                <label key={f[3]} className="flex flex-col gap-1 sm:gap-1.5 min-w-0">
+                  <span className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-[0.08em] text-slate-500 truncate">{f[3]}</span>
                   <span className="relative">
-                    <Icon name={f[2]} size={14} className={'absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none ' + (on ? 'text-indigo-600' : 'text-slate-400')} />
+                    <Icon name={f[2]} size={14} className={'hidden sm:block absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none ' + (on ? 'text-indigo-600' : 'text-slate-400')} />
                     <SmartSelect value={f[0]} onChange={function (e) { f[1](e.target.value); setPage(1) }} aria-label={f[3]}
-                      className={CTL + ' w-full pl-9 pr-8 appearance-none font-semibold transition-colors ' +
+                      className={CTL + ' w-full !h-9 sm:!h-10 !rounded-lg sm:!rounded-xl !text-[12.5px] sm:!text-[13.5px] pl-2.5 sm:pl-9 pr-7 sm:pr-8 appearance-none font-semibold transition-colors ' +
                         (on ? 'bg-indigo-50 border-indigo-300 text-indigo-800' : 'bg-white text-slate-700 hover:border-slate-300')}>
                       {f[4].map(function (o) { return <option key={o[0]} value={o[0]}>{o[1]}</option> })}
                     </SmartSelect>
-                    <Icon name="chevronDown" size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                    <Icon name="chevronDown" size={14} className="absolute right-2 sm:right-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
                   </span>
                 </label>
               )
             })}
-            <div className="flex flex-col gap-1.5 min-w-0 sm:col-span-2 lg:col-span-1">
-              <span className="text-[11px] font-extrabold uppercase tracking-[0.08em] text-slate-500">Function date</span>
-              <div className={'flex items-center h-10 pl-2 pr-1 rounded-xl border transition-colors ' + (dateFrom || dateTo ? 'bg-indigo-50 border-indigo-300' : 'bg-white border-slate-200 hover:border-slate-300')}>
+            <div className="flex flex-col gap-1 sm:gap-1.5 min-w-0 col-span-2 lg:col-span-1">
+              <span className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-[0.08em] text-slate-500">Function date</span>
+              <div className={'flex items-center h-9 sm:h-10 pl-1.5 sm:pl-2 pr-1 rounded-lg sm:rounded-xl border transition-colors ' + (dateFrom || dateTo ? 'bg-indigo-50 border-indigo-300' : 'bg-white border-slate-200 hover:border-slate-300')}>
                 <div className="flex-1 min-w-0">
                   <EventDatePicker value={dateFrom} placeholder="From" collapsible includePast plain neutral triggerStyle={DATE_TRIGGER}
                     onChange={function (v) { setDateFrom(v); setPage(1) }} />
@@ -1421,7 +1421,7 @@ function ContractList({ profile, deepLinkContractId }) {
               </div>
             </div>
             {filterCount > 0 && (
-              <div className="sm:col-span-2 lg:col-span-4 flex items-center justify-between gap-3 pt-3 border-t border-slate-200">
+              <div className="col-span-2 lg:col-span-4 flex items-center justify-between gap-3 pt-2 sm:pt-3 border-t border-slate-200">
                 <span className="text-[12.5px] font-semibold text-slate-500">
                   <b className="text-indigo-700">{filterCount}</b> filter{filterCount === 1 ? '' : 's'} applied
                 </span>
@@ -1527,12 +1527,12 @@ function ContractList({ profile, deepLinkContractId }) {
                 role="button" tabIndex={0}
                 onClick={function () { setSelected(c); setSelectedAddons(g.addons || null); setSelectedLinkedVenue(g.linkedVenue || null); setSelectedGroupRows(rows) }}
                 onKeyDown={function (e) { if (e.key === 'Enter') { setSelected(c); setSelectedAddons(g.addons || null); setSelectedLinkedVenue(g.linkedVenue || null); setSelectedGroupRows(rows) } }}
-                className={'group relative overflow-hidden bg-white border border-slate-200/80 rounded-2xl pl-5 pr-4 py-4 xl:grid ' + COLS + ' xl:gap-3 xl:items-center cursor-pointer ' +
+                className={'group relative overflow-hidden bg-white border border-slate-200/80 rounded-2xl pl-4 pr-3 py-3 xl:pl-5 xl:pr-4 xl:py-4 flex flex-wrap gap-x-3 xl:grid ' + COLS + ' xl:gap-3 xl:items-center cursor-pointer ' +
                   'shadow-[0_1px_3px_rgba(15,23,42,0.06),0_6px_18px_rgba(15,23,42,0.06)] transition-[translate,box-shadow,border-color] duration-200 ' +
                   'hover:-translate-y-0.5 hover:border-indigo-200 hover:shadow-[0_4px_10px_rgba(15,23,42,0.08),0_16px_32px_rgba(15,23,42,0.12)] ' +
                   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ' +
                   "before:content-[''] before:absolute before:left-0 before:top-0 before:bottom-0 before:w-1 " + (DEPT_EDGE[c.department] || 'before:bg-slate-300')}>
-                <div className="min-w-0 xl:flex xl:items-center xl:gap-3">
+                <div className="flex-1 min-w-0 xl:flex xl:items-center xl:gap-3">
                   <span className="hidden xl:inline-flex shrink-0 w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 items-center justify-center group-hover:bg-indigo-100 transition-colors">
                     <Icon name="calendar" size={18} />
                   </span>
@@ -1563,7 +1563,7 @@ function ContractList({ profile, deepLinkContractId }) {
                   </div>
                   {/* the department and tags sit above; the client's name gets
                       its own full line and wraps rather than being cut off */}
-                  <h3 className={'mt-1 font-display text-[15px] font-extrabold tracking-[-0.01em] text-slate-900 leading-snug wrap-break-word ' + (multi ? '' : 'group-hover:text-indigo-700')}>
+                  <h3 className={'mt-1.5 xl:mt-1 font-display text-[15px] font-extrabold tracking-[-0.01em] text-slate-900 leading-snug wrap-break-word ' + (multi ? '' : 'group-hover:text-indigo-700')}>
                     {titleCase(c.client_name || '—')}
                   </h3>
                   {multi ? (
@@ -1577,43 +1577,36 @@ function ContractList({ profile, deepLinkContractId }) {
                       })}
                     </p>
                   ) : (
-                    <p className="text-[13px] font-bold uppercase tracking-[0.02em] text-indigo-700 truncate mt-0.5">{c.event_name || '—'}</p>
+                    <p className="text-[12px] xl:text-[13px] font-bold uppercase tracking-[0.02em] text-indigo-700 truncate">{c.event_name || '—'}</p>
                   )}
-                  {/* phone: the same facts as the desktop columns, one per line */}
-                  <div className="xl:hidden mt-2.5 space-y-1.5 text-[12.5px]">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1.5 font-bold text-slate-800 tabular-nums">
-                        <Icon name="calendar" size={13} className="text-slate-500" />
-                        {multi && dateStart !== dateEnd ? formatDate(dateStart) + ' – ' + formatDate(dateEnd) : formatDate(dateStart || c.contract_date)}
-                      </span>
-                      {c.contract_no && <span className="font-mono font-bold text-slate-700">#{c.contract_no}</span>}
-                    </div>
-                    {c.contract_date && dateStart && (
-                      <p className="pl-5 text-[11.5px] font-semibold text-slate-500 tabular-nums">Contracted {formatDate(c.contract_date)}</p>
-                    )}
-                    {c.is_tentative && c.tentative_created_at && (
-                      <p className="pl-5 text-[11.5px] font-semibold text-slate-500 tabular-nums">Created {formatDate(c.tentative_created_at)}</p>
-                    )}
+                  {/* phone: the same facts as the desktop columns, packed into three short lines */}
+                  <div className="xl:hidden mt-2 space-y-1 text-[12.5px]">
+                    <p className="flex items-center gap-x-1.5 gap-y-0.5 flex-wrap min-w-0">
+                      <Icon name="calendar" size={13} className="shrink-0 text-slate-500" />
+                      <b className="font-bold text-slate-800 tabular-nums">{multi && dateStart !== dateEnd ? formatDate(dateStart) + ' – ' + formatDate(dateEnd) : formatDate(dateStart || c.contract_date)}</b>
+                      {!multi && c.session && <span className="font-semibold text-slate-500">· {c.session}</span>}
+                      {multi && <span className="font-semibold text-slate-500">· {rows.length} functions</span>}
+                    </p>
                     {(c.venue_name || uniqueLocations.length > 0) && (
-                      <p className="flex items-start gap-1.5 font-semibold text-slate-700">
-                        <Icon name="mapPin" size={13} className="shrink-0 mt-0.5 text-slate-500" />
-                        <span className="min-w-0">
+                      <p className="flex items-center gap-1.5 min-w-0">
+                        <Icon name="mapPin" size={13} className="shrink-0 text-slate-500" />
+                        <span className="min-w-0 line-clamp-2">
                           <b className="font-bold text-slate-800">{uniqueLocations.length === 1 ? uniqueLocations[0] : uniqueLocations.length > 1 ? uniqueLocations.length + ' sub-venues' : (c.venue_name ? (venueMap[c.venue_name] ? (venueMap[c.venue_name] + ' — ' + c.venue_name) : c.venue_name) : '')}</b>
                           {uniqueLocations.length > 0 && c.venue_name && (
-                            <span className="block text-[11.5px] text-slate-500">{venueMap[c.venue_name] ? (venueMap[c.venue_name] + ' — ' + c.venue_name) : c.venue_name}</span>
+                            <span className="font-semibold text-slate-500"> · {venueMap[c.venue_name] ? (venueMap[c.venue_name] + ' — ' + c.venue_name) : c.venue_name}</span>
                           )}
                         </span>
                       </p>
                     )}
-                    <div className="flex flex-wrap items-center gap-2">
-                      {!multi && c.session && <span className="inline-flex items-center gap-1.5 font-semibold text-slate-600"><Icon name="clock" size={13} className="text-slate-500" />{c.session}</span>}
-                      {multi && <span className="font-bold text-slate-600">{rows.length} functions</span>}
+                    <p className="flex items-center gap-x-2 gap-y-1 flex-wrap text-[11.5px] font-semibold text-slate-500 tabular-nums">
                       {salespersonOf(c) && (
-                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-indigo-50 border border-indigo-100 text-[11px] font-bold text-indigo-700">
+                        <span className="inline-flex items-center gap-1 px-1.5 py-px rounded-md bg-indigo-50 text-[11px] font-bold text-indigo-700">
                           <Icon name="user" size={11} />{salespersonOf(c)}
                         </span>
                       )}
-                    </div>
+                      {c.contract_date && dateStart && <span>Contracted {formatDate(c.contract_date)}</span>}
+                      {c.is_tentative && c.tentative_created_at && <span>Created {formatDate(c.tentative_created_at)}</span>}
+                    </p>
                   </div>
                   </div>
                 </div>
@@ -1676,12 +1669,13 @@ function ContractList({ profile, deepLinkContractId }) {
                       <span className="inline-block h-4 w-16 rounded bg-slate-100 animate-pulse" aria-label="Loading balance" />
                     ) : <span className="text-slate-300">—</span>}
                   </span>
-                  <div className="mt-3 xl:mt-0 -mx-1 xl:mx-0 px-3 xl:px-0 py-2.5 xl:py-0 rounded-xl xl:rounded-none bg-slate-50 xl:bg-transparent flex xl:justify-end items-center gap-3">
-                    {isAdmin && <span className="xl:hidden text-[10.5px] font-extrabold uppercase tracking-[0.08em] text-slate-400">Balance</span>}
+                  {/* phone: a right-hand column -- contract no, balance, Tally mark */}
+                  <div className="shrink-0 max-w-[45%] flex flex-col items-end gap-1.5 text-right xl:max-w-none xl:flex-row xl:justify-end xl:items-center xl:gap-3">
+                    {c.contract_no && <span className="xl:hidden text-[12px] font-bold text-slate-500 tabular-nums">#{c.contract_no}</span>}
                     {liveSettled ? (
                       <span className="xl:hidden inline-flex items-center text-[11px] font-extrabold text-emerald-700 bg-emerald-100 px-2.5 py-1 rounded-full uppercase tracking-wide">Settled</span>
                     ) : lbDue ? (
-                      <span className={'xl:hidden inline-flex items-center gap-1.5 text-[16px] font-extrabold tabular-nums ' + (lbDue.label === 'due' ? 'text-red-600' : 'text-emerald-600')}>
+                      <span className={'xl:hidden inline-flex flex-col items-end gap-0.5 text-[15px] leading-tight font-extrabold tabular-nums ' + (lbDue.label === 'due' ? 'text-red-600' : 'text-emerald-600')}>
                         {formatPaise(lbDue.amountPaise)}
                         <span className={'px-1.5 py-0.5 rounded-md text-[10.5px] font-bold capitalize ' + (lbDue.label === 'due' ? 'bg-red-100 text-red-600' : 'bg-emerald-100 text-emerald-700')}>{lbDue.label}</span>
                       </span>
@@ -1715,7 +1709,7 @@ function ContractList({ profile, deepLinkContractId }) {
                       primary function (stopPropagation below so a click on one
                       of these lines instead opens that specific function). */}
                   {multi ? (
-                    <div className="xl:col-span-full mt-3 pt-3 border-t border-dashed border-slate-200 grid gap-2 md:grid-cols-2">
+                    <div className="basis-full xl:col-span-full mt-3 pt-3 border-t border-dashed border-slate-200 grid gap-2 md:grid-cols-2">
                       {rows.map(function (r) {
                         var rVenueName = r.venue_name ? (venueMap[r.venue_name] ? (venueMap[r.venue_name] + ' — ' + r.venue_name) : r.venue_name) : null
                         var rVenueLine = (r.venue_name !== c.venue_name || r.location) ? [rVenueName, r.location].filter(Boolean).join(' · ') : null
@@ -1775,21 +1769,21 @@ function ContractList({ profile, deepLinkContractId }) {
                        rather than more grid columns, since it's blank dead space
                        for 3 of every 4 rows otherwise. */
                     c.department === 'Venue' && (c.total_plates || c.menu_rate_paise != null || c.venue_rental_paise != null || c.decor_amount_paise != null || c.entertainment_amount_paise != null) && (
-                    <div className="xl:hidden mt-3 pt-3 border-t border-dashed border-slate-200 flex flex-wrap gap-1.5 text-[11.5px]">
+                    <div className="xl:hidden basis-full mt-2 flex flex-wrap gap-1 text-[11px]">
                       {!!c.total_plates && (
-                        <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white border border-slate-200 font-semibold text-slate-500">Pax <b className="text-slate-800 tabular-nums">{c.total_plates}</b></span>
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-slate-100 font-semibold text-slate-500">Pax <b className="text-slate-800 tabular-nums">{c.total_plates}</b></span>
                       )}
                       {c.menu_rate_paise != null && c.menu_rate_paise > 0 && (
-                        <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white border border-slate-200 font-semibold text-slate-500">Menu rate <b className="text-slate-800 tabular-nums">{formatPaise(c.menu_rate_paise)}</b></span>
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-slate-100 font-semibold text-slate-500">Menu rate <b className="text-slate-800 tabular-nums">{formatPaise(c.menu_rate_paise)}</b></span>
                       )}
                       {c.venue_rental_paise != null && (
-                        <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white border border-slate-200 font-semibold text-slate-500">Venue rental <b className="text-slate-800 tabular-nums">{formatPaise(c.venue_rental_paise)}</b></span>
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-slate-100 font-semibold text-slate-500">Venue rental <b className="text-slate-800 tabular-nums">{formatPaise(c.venue_rental_paise)}</b></span>
                       )}
                       {c.decor_amount_paise != null && c.decor_amount_paise > 0 && (
-                        <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white border border-slate-200 font-semibold text-slate-500">Decor <b className="text-slate-800 tabular-nums">{formatPaise(c.decor_amount_paise)}</b></span>
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-slate-100 font-semibold text-slate-500">Decor <b className="text-slate-800 tabular-nums">{formatPaise(c.decor_amount_paise)}</b></span>
                       )}
                       {c.entertainment_amount_paise != null && c.entertainment_amount_paise > 0 && (
-                        <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white border border-slate-200 font-semibold text-slate-500">Entertainment <b className="text-slate-800 tabular-nums">{formatPaise(c.entertainment_amount_paise)}</b></span>
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-slate-100 font-semibold text-slate-500">Entertainment <b className="text-slate-800 tabular-nums">{formatPaise(c.entertainment_amount_paise)}</b></span>
                       )}
                     </div>
                     )
