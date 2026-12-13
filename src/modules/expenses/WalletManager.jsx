@@ -760,6 +760,14 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
         setLockedWalletId(wid)
         setWalletView('locked')
       }
+      // The admin "All Wallets" list is a one-time snapshot (loadAllWallets
+      // only runs on mount) -- if it was fetched while this was still an
+      // active unlock session, that row's real balance sits in allWallets
+      // state untouched by RLS re-evaluating anything, since nothing ever
+      // re-queries it. Refreshing here is what actually turns it back into
+      // the Locked pill the instant the window lapses, instead of only on a
+      // true remount/reload.
+      if (isAdmin || isAuditor) loadAllWallets()
     }, ms)
   }
   // Same ticket pattern, for selectCollectFunction below — picking a
