@@ -720,6 +720,48 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
   // otherwise race — the slower first reply landing on top of the second — so
   // every open takes a ticket and only the current one is allowed to write.
   var txnReqRef = useRef(0)
+  // Pending auto-relock timeouts, keyed by wallet_id. Scheduled off the real
+  // unlocked_until from the DB (see scheduleRelock below) rather than only at
+  // the moment of unlocking -- a timer set purely in submitUnlockPin is lost
+  // the instant this component unmounts (navigating away from Wallet and
+  // back, switching modules, etc.), since a stray setState from an orphaned
+  // setTimeout on an unmounted component is just dropped. Re-scheduling off
+  // the DB row every time loadLockState runs means the next mount always
+  // re-arms the real remaining time, so the window actually ends without
+  // needing a full page refresh to notice.
+  var relockTimersRef = useRef({})
+  var unmountedRef = useRef(false)
+  useEffect(function () {
+    return function () {
+      unmountedRef.current = true
+      Object.keys(relockTimersRef.current).forEach(function (wid) { clearTimeout(relockTimersRef.current[wid]) })
+    }
+  }, [])
+  // Read inside the timeout below instead of closing over selectedWallet
+  // directly -- scheduleRelock is a plain function re-created every render,
+  // so a timer armed on one render would otherwise act on however
+  // selectedWallet looked back then, not whatever it's since become.
+  var selectedWalletRef = useRef(null)
+  useEffect(function () { selectedWalletRef.current = selectedWallet }, [selectedWallet])
+  function scheduleRelock(wid, untilIso) {
+    if (relockTimersRef.current[wid]) clearTimeout(relockTimersRef.current[wid])
+    var ms = Math.max(0, new Date(untilIso).getTime() - Date.now())
+    relockTimersRef.current[wid] = setTimeout(function () {
+      delete relockTimersRef.current[wid]
+      setMyUnlocks(function (prev) {
+        if (!(wid in prev)) return prev
+        var n = Object.assign({}, prev); delete n[wid]; return n
+      })
+      // Only force the screen itself back to the PIN gate when this is the
+      // wallet actually on screen -- a second wallet's own session expiring
+      // in the background (e.g. an admin who unlocked two) must not yank the
+      // viewer off whatever else they're currently looking at.
+      if (selectedWalletRef.current && selectedWalletRef.current.id === wid) {
+        setLockedWalletId(wid)
+        setWalletView('locked')
+      }
+    }, ms)
+  }
   // Same ticket pattern, for selectCollectFunction below — picking a
   // multi-linked-contract function then a plain single-contract one in quick
   // succession can otherwise let the slower first pick's balance/history
@@ -778,15 +820,26 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
         // Left un-set (never retried automatically) rather than guessed at;
         // logged the same way Wallet.jsx's own wallet-row fetch already is.
         if (res.error) { console.error('WALLET_LOCK_STATUS_FETCH_FAIL', res.error); return }
+        if (unmountedRef.current) return
         var m = {}
         ;(res.data || []).forEach(function (r) { m[r.wallet_id] = r })
         setLockStatusMap(m)
         setLockStatusLoaded(true)
       })
+    // .gt('unlocked_until', ...) -- rows aren't deleted when they simply
+    // expire (only on PIN rotate/remove, migration 00296), so without this a
+    // wallet unlocked once days ago would still come back here every mount
+    // and immediately fire its relock timer (clamped to 0ms), yanking the
+    // viewer onto that old wallet's PIN screen out of nowhere.
     supabase.from('wallet_unlock_sessions').select('wallet_id, unlocked_until').eq('unlocked_by', profile.id)
+      .gt('unlocked_until', new Date().toISOString())
       .then(function (res) {
+        if (unmountedRef.current) return
         var m = {}
-        ;(res.data || []).forEach(function (r) { m[r.wallet_id] = r.unlocked_until })
+        ;(res.data || []).forEach(function (r) {
+          m[r.wallet_id] = r.unlocked_until
+          scheduleRelock(r.wallet_id, r.unlocked_until)
+        })
         setMyUnlocks(m)
       })
   }
@@ -818,6 +871,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     // loadAllWallets falls back to 0 for a row it couldn't read) was lying
     // around in lockStatusMap/selectedWallet from before the unlock.
     var { data: freshWallet } = await supabase.from('wallets').select('id, user_id, balance_paise, updated_at').eq('id', wid).maybeSingle()
+    if (unmountedRef.current) return
     var lockInfo = lockStatusMap[wid] || {}
     var target = freshWallet || (selectedWallet && selectedWallet.id === wid ? selectedWallet : { id: wid, user_id: lockInfo.user_id })
     setSelectedWallet(target)
@@ -834,11 +888,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     // wallet_transactions expires at the same unlocked_until moment on its
     // own -- this timer is purely UX, so the screen swaps back to the PIN
     // gate in sync instead of leaving a now-inaccessible dashboard on screen.
-    setTimeout(function () {
-      setMyUnlocks(function (prev) { var n = Object.assign({}, prev); delete n[wid]; return n })
-      setLockedWalletId(wid)
-      setWalletView('locked')
-    }, 10 * 60 * 1000)
+    scheduleRelock(wid, until)
   }
 
   // Decides this viewer's landing screen exactly once -- walletView starts
