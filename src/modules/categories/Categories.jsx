@@ -2126,19 +2126,29 @@ function Categories() {
                     </div>
                   )
                 })}
-                <div className="flex gap-2 pt-1">
+                <div className="flex flex-col sm:flex-row sm:items-center gap-2 pt-2 mt-1 border-t border-dashed border-slate-200">
                   <input type="text" value={newDimName} onChange={function (e) { setNewDimName(e.target.value) }}
-                    placeholder="e.g. Length, Breadth, Width..." className={INP + ' flex-1'}
+                    placeholder="New field name, e.g. Length" aria-label="New field name"
+                    className={INP + ' sm:flex-1 min-w-0'}
                     onKeyDown={function (e) { if (e.key === 'Enter') { e.preventDefault(); addDimField() } }} />
-                  <SmartSelect value={newDimType} onChange={function (e) { setNewDimType(e.target.value) }} className={INP + ' w-36'} aria-label="New field type">
-                    <option value="number">Number</option>
-                    <option value="text">Text</option>
-                    <option value="select">Dropdown</option>
-                  </SmartSelect>
-                  <button type="button" onClick={addDimField} disabled={!newDimName.trim()}
-                    className={SMALL_BTN + ' bg-indigo-600 text-white hover:bg-indigo-700'}>
-                    <Icon name="plus" size={14} />Add
-                  </button>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <div className="inline-flex p-1 rounded-lg bg-slate-100" role="radiogroup" aria-label="New field type">
+                      {[['number', 'Number'], ['text', 'Text'], ['select', 'Dropdown']].map(function (o) {
+                        var on = newDimType === o[0]
+                        return (
+                          <button key={o[0]} type="button" role="radio" aria-checked={on} onClick={function () { setNewDimType(o[0]) }}
+                            className={'h-8 px-2.5 rounded-md text-[12.5px] font-bold transition-colors ' + (on ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700')}>
+                            {o[1]}
+                          </button>
+                        )
+                      })}
+                    </div>
+                    <button type="button" onClick={addDimField} disabled={!newDimName.trim()}
+                      title={newDimName.trim() ? 'Add field' : 'Type a field name first'}
+                      className={SMALL_BTN + ' bg-indigo-600 text-white hover:bg-indigo-700'}>
+                      <Icon name="plus" size={14} />Add
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
