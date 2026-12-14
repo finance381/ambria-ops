@@ -164,8 +164,21 @@ function StoreTransferForm({ profile, onCancel, onDone }) {
     })
   }
 
+  // Qty is a text box (inputMode decimal keeps the number keypad): a
+  // type="number" box won't let us move the caret, and on a tap the caret
+  // lands wherever the finger did. Digits and one dot only.
   function changeQty(lineId, e) {
-    patchLine(lineId, { qty: e.target.value })
+    var raw = e.target.value.replace(/[^0-9.]/g, '')
+    var dot = raw.indexOf('.')
+    if (dot !== -1) raw = raw.slice(0, dot + 1) + raw.slice(dot + 1).replace(/\./g, '')
+    patchLine(lineId, { qty: raw })
+  }
+  // Tapping back into a filled qty puts the caret after the last digit.
+  function caretToEnd(e) {
+    var el = e.target
+    setTimeout(function () {
+      try { var n = el.value.length; el.setSelectionRange(n, n) } catch (_) {}
+    }, 0)
   }
   function changeRate(lineId, e) {
     var raw = e.target.value
@@ -478,7 +491,7 @@ function StoreTransferForm({ profile, onCancel, onDone }) {
                         so a long unit like "Packets" never runs under the digits. */}
                     <span className="row-start-2 col-start-1 sm:col-span-1 sm:col-start-auto sm:row-start-auto sm:flex sm:items-center sm:h-9 sm:rounded-lg sm:border sm:border-slate-200 sm:bg-slate-50/70 sm:hover:border-slate-300 sm:focus-within:bg-white sm:focus-within:border-indigo-500 sm:focus-within:ring-2 sm:focus-within:ring-indigo-500/20">
                       <span className="sm:hidden block mb-1 text-[10.5px] font-bold uppercase tracking-[0.06em] text-slate-400 truncate">Qty{l.unit ? ' · ' + l.unit : ''}</span>
-                      <input id={'st-qty-' + l.id} type="number" value={l.qty} onChange={function (e) { changeQty(l.id, e) }} placeholder="0" aria-label="Quantity"
+                      <input id={'st-qty-' + l.id} type="text" inputMode="decimal" autoComplete="off" value={l.qty} onChange={function (e) { changeQty(l.id, e) }} onFocus={caretToEnd} placeholder="0" aria-label="Quantity"
                         className={NUM_IN + ' sm:flex-1 sm:min-w-0 sm:h-full sm:border-0 sm:!bg-transparent sm:rounded-lg sm:focus:ring-0'} style={{ fontSize: '15px' }} />
                       {l.unit && <span aria-hidden="true" className="hidden sm:block shrink-0 pr-2.5 text-[11px] font-semibold text-slate-400">{l.unit}</span>}
                     </span>
