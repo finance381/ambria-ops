@@ -9,11 +9,11 @@ import Icon from '../../components/ui/Icon'
 
 var PAGE_SIZE = 20
 var STATUS_BADGE = {
-  requested: { label: 'Requested', cls: 'bg-amber-50 text-amber-700 border-amber-200' },
-  fulfilled: { label: 'Fulfilled', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
-  rejected: { label: 'Rejected', cls: 'bg-slate-100 text-slate-600 border-slate-200' },
-  cancelled: { label: 'Cancelled', cls: 'bg-slate-100 text-slate-600 border-slate-200' },
-  reversed: { label: 'Reversed', cls: 'bg-rose-50 text-rose-700 border-rose-200' },
+  requested: { label: 'Requested', cls: 'bg-amber-50 text-amber-700', dot: 'bg-amber-500' },
+  fulfilled: { label: 'Fulfilled', cls: 'bg-emerald-50 text-emerald-700', dot: 'bg-emerald-500' },
+  rejected: { label: 'Rejected', cls: 'bg-slate-100 text-slate-600', dot: 'bg-slate-400' },
+  cancelled: { label: 'Cancelled', cls: 'bg-slate-100 text-slate-600', dot: 'bg-slate-400' },
+  reversed: { label: 'Reversed', cls: 'bg-rose-50 text-rose-700', dot: 'bg-rose-500' },
 }
 
 function StoreTransfers({ profile }) {
@@ -77,6 +77,7 @@ function StoreTransfers({ profile }) {
   var pageNow = Math.min(page, totalPages - 1)
 
   function venueCode(id) { return (venueMap[id] && venueMap[id].code) || ('#' + id) }
+  function venueName(id) { return (venueMap[id] && venueMap[id].name) || '' }
 
   function openForm() { setView('form') }
   function openDetail(id) { setDetailId(id); setView('detail') }
@@ -104,22 +105,22 @@ function StoreTransfers({ profile }) {
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-3 flex-nowrap">
         <div className="min-w-0">
-          <h2 className="text-lg font-bold text-gray-900 truncate">Store Transfer</h2>
-          <p className="text-xs text-gray-400">{totalCount} transfer{totalCount === 1 ? '' : 's'}</p>
+          <h2 className="text-lg font-bold text-slate-900 truncate">Store Transfer</h2>
+          <p className="text-xs text-slate-400">{totalCount} transfer{totalCount === 1 ? '' : 's'}</p>
         </div>
         <button onClick={openForm}
-          className="shrink-0 px-4 py-2 text-sm font-bold text-white bg-teal-600 rounded-lg hover:bg-teal-700 active:bg-teal-800 transition-colors whitespace-nowrap">
-          + New Transfer
+          className="shrink-0 inline-flex items-center gap-1.5 h-10 px-4 text-sm font-bold text-white bg-indigo-600 rounded-lg shadow-sm hover:bg-indigo-700 active:bg-indigo-800 transition-colors whitespace-nowrap">
+          <Icon name="plus" size={16} />New Transfer
         </button>
       </div>
 
-      <div className="inline-flex h-10 p-1 rounded-lg bg-slate-100 border border-slate-200">
+      <div className="flex sm:inline-flex h-10 p-1 rounded-lg bg-white border border-slate-200">
         {tabs.map(function (t) {
           var on = tab === t.key
           return (
             <button key={t.key} type="button" aria-pressed={on} onClick={function () { setTab(t.key) }}
-              className={'px-3.5 rounded-md text-[13px] font-semibold whitespace-nowrap transition-colors ' +
-                (on ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800')}>
+              className={'flex-1 sm:flex-none px-3.5 rounded-md text-[13px] font-semibold whitespace-nowrap transition-colors ' +
+                (on ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-500 hover:text-slate-800')}>
               {t.label}
             </button>
           )
@@ -129,47 +130,59 @@ function StoreTransfers({ profile }) {
       {loadError ? (
         <p className="text-red-600 text-sm text-center py-8">Failed to load: {loadError}</p>
       ) : loading ? (
-        <p className="text-gray-400 text-sm text-center py-8">Loading...</p>
+        <div className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
+          {[0, 1, 2].map(function (i) { return <div key={i} className="h-[92px] rounded-xl bg-white border border-slate-200 animate-pulse" /> })}
+        </div>
       ) : rows.length === 0 ? (
-        <div className="bg-white border border-gray-200 rounded-xl p-8 text-center">
-          <p className="text-gray-400 text-sm">No store transfers here</p>
+        <div className="bg-white border border-slate-200 rounded-xl p-8 text-center">
+          <div className="mx-auto w-11 h-11 rounded-full bg-indigo-50 text-indigo-500 flex items-center justify-center"><Icon name="transfer" size={20} /></div>
+          <p className="mt-2 text-sm font-semibold text-slate-600">No store transfers here</p>
         </div>
       ) : (
         <>
-          <div className="space-y-3">
+          <div className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
             {rows.map(function (r) {
               var badge = STATUS_BADGE[r.status] || STATUS_BADGE.requested
+              var names = [venueName(r.from_venue_id), venueName(r.to_venue_id)]
               return (
-                <div key={r.id} onClick={function () { openDetail(r.id) }}
-                  className="group bg-white border border-slate-200 rounded-xl px-3.5 py-3 cursor-pointer transition-all duration-200 ease-out hover:border-teal-300 hover:shadow-[0_10px_24px_-12px_rgba(13,148,136,0.3)]">
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="min-w-0 flex items-center gap-2">
-                      <span className="shrink-0 text-[13px] font-bold text-slate-800">{venueCode(r.from_venue_id)}</span>
-                      <Icon name="transfer" size={14} className="shrink-0 text-slate-400" />
-                      <span className="shrink-0 text-[13px] font-bold text-slate-800">{venueCode(r.to_venue_id)}</span>
-                      <span className="shrink-0 text-[11px] font-semibold text-slate-400">#{r.id}{r.transfer_no ? ' · ' + r.transfer_no : ''}</span>
+                <button key={r.id} type="button" onClick={function () { openDetail(r.id) }}
+                  className="w-full text-left bg-white border border-slate-200 rounded-xl px-3.5 pt-3 pb-2.5 transition-all duration-200 ease-out hover:border-indigo-300 hover:shadow-[0_10px_24px_-12px_rgba(79,70,229,0.3)]">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="px-1.5 py-0.5 rounded-md bg-slate-100 text-[12px] font-bold text-slate-700">{venueCode(r.from_venue_id)}</span>
+                        <Icon name="arrowRight" size={13} className="shrink-0 text-slate-400" />
+                        <span className="px-1.5 py-0.5 rounded-md bg-indigo-50 text-[12px] font-bold text-indigo-700">{venueCode(r.to_venue_id)}</span>
+                      </div>
+                      {(names[0] || names[1]) && (
+                        <p className="mt-1 text-[12px] text-slate-500 truncate">{names[0]} → {names[1]}</p>
+                      )}
                     </div>
-                    <span className={'shrink-0 inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold border ' + badge.cls}>{badge.label}</span>
+                    <p className="shrink-0 text-[16px] font-bold text-slate-900 tabular-nums">{formatPoints(r.total_paise || 0)}</p>
                   </div>
-                  <div className="mt-1.5 flex items-center justify-between gap-3">
-                    <p className="text-[12px] text-slate-500">{formatDate(r.transfer_date)}</p>
-                    <p className="text-[15px] font-bold text-slate-900 tabular-nums">{formatPoints(r.total_paise || 0)}</p>
+                  <div className="mt-2 pt-2 border-t border-slate-100 flex items-center justify-between gap-3">
+                    <p className="min-w-0 truncate text-[11.5px] text-slate-400">
+                      {formatDate(r.transfer_date)} · #{r.id}{r.transfer_no ? ' · Slip ' + r.transfer_no : ''}
+                    </p>
+                    <span className={'shrink-0 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-bold ' + badge.cls}>
+                      <span className={'w-1.5 h-1.5 rounded-full ' + badge.dot} />{badge.label}
+                    </span>
                   </div>
-                </div>
+                </button>
               )
             })}
           </div>
 
           {totalPages > 1 && (
-            <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-gray-200 rounded-xl px-4 py-2.5">
-              <p className="text-[12px] font-semibold text-gray-500">Page {pageNow + 1} of {totalPages}</p>
+            <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-200 rounded-xl px-4 py-2.5">
+              <p className="text-[12px] font-semibold text-slate-500">Page {pageNow + 1} of {totalPages}</p>
               <div className="flex items-center gap-1">
                 <button type="button" disabled={pageNow === 0} onClick={function () { setPage(Math.max(0, pageNow - 1)) }}
-                  className="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-gray-300 bg-white text-gray-500 hover:bg-gray-100 disabled:opacity-30 transition-colors">
+                  className="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-500 hover:bg-slate-100 disabled:opacity-30 transition-colors">
                   <Icon name="chevronRight" size={14} className="rotate-180" />
                 </button>
                 <button type="button" disabled={pageNow >= totalPages - 1} onClick={function () { setPage(Math.min(totalPages - 1, pageNow + 1)) }}
-                  className="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-gray-300 bg-white text-gray-500 hover:bg-gray-100 disabled:opacity-30 transition-colors">
+                  className="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-500 hover:bg-slate-100 disabled:opacity-30 transition-colors">
                   <Icon name="chevronRight" size={14} />
                 </button>
               </div>

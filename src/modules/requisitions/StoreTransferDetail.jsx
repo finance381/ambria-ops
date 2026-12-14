@@ -9,11 +9,11 @@ import Modal from '../../components/ui/Modal'
 import { getReceiptUrl } from '../../lib/uploadHelper'
 
 var STATUS_BADGE = {
-  requested: { label: 'Requested', cls: 'bg-amber-50 text-amber-700 border-amber-200' },
-  fulfilled: { label: 'Fulfilled', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
-  rejected: { label: 'Rejected', cls: 'bg-slate-100 text-slate-600 border-slate-200' },
-  cancelled: { label: 'Cancelled', cls: 'bg-slate-100 text-slate-600 border-slate-200' },
-  reversed: { label: 'Reversed', cls: 'bg-rose-50 text-rose-700 border-rose-200' },
+  requested: { label: 'Requested', cls: 'bg-amber-50 text-amber-700', dot: 'bg-amber-500' },
+  fulfilled: { label: 'Fulfilled', cls: 'bg-emerald-50 text-emerald-700', dot: 'bg-emerald-500' },
+  rejected: { label: 'Rejected', cls: 'bg-slate-100 text-slate-600', dot: 'bg-slate-400' },
+  cancelled: { label: 'Cancelled', cls: 'bg-slate-100 text-slate-600', dot: 'bg-slate-400' },
+  reversed: { label: 'Reversed', cls: 'bg-rose-50 text-rose-700', dot: 'bg-rose-500' },
 }
 var RATE_SOURCE_LABEL = { last_purchase: 'Last purchase', catalog: 'Catalog', manual: 'Manual' }
 
@@ -105,11 +105,6 @@ function StoreTransferDetail({ id, profile, onBack }) {
   }
   useEffect(function () { load() }, [id])
 
-  function venueLabel(vid) {
-    var v = venueMap[vid]
-    return v ? (v.code + ' — ' + v.name) : ('#' + vid)
-  }
-
   async function doFulfil() {
     setBusy(true); setActionError('')
     var res = await supabase.rpc('rpc_fulfil_store_transfer', { p_id: id })
@@ -145,7 +140,12 @@ function StoreTransferDetail({ id, profile, onBack }) {
     load()
   }
 
-  if (loading) return <p className="text-gray-400 text-sm text-center py-8">Loading...</p>
+  if (loading) return (
+    <div className="space-y-3">
+      <div className="h-[150px] rounded-xl bg-white border border-slate-200 animate-pulse" />
+      <div className="h-[120px] rounded-xl bg-white border border-slate-200 animate-pulse" />
+    </div>
+  )
   if (loadError) return (
     <div className="space-y-3">
       <button onClick={onBack} className="text-sm font-semibold text-slate-500 hover:text-slate-700">&larr; Back</button>
@@ -161,49 +161,82 @@ function StoreTransferDetail({ id, profile, onBack }) {
   var badge = STATUS_BADGE[row.status] || STATUS_BADGE.requested
   var total = lines.reduce(function (sum, l) { return sum + l.amount_paise }, 0)
 
+  function venueBox(vid, label, tone) {
+    var v = venueMap[vid]
+    return (
+      <div className={'min-w-0 flex-1 rounded-lg px-3 py-2 ' + tone}>
+        <p className="text-[10.5px] font-semibold uppercase tracking-wide opacity-70">{label}</p>
+        <p className="text-[15px] font-bold leading-tight">{v ? v.code : '#' + vid}</p>
+        {v && <p className="text-[11.5px] leading-snug truncate opacity-80" title={v.name}>{v.name}</p>}
+      </div>
+    )
+  }
+  function infoRow(label, value, sub) {
+    return (
+      <div className="flex items-baseline justify-between gap-3 py-1.5">
+        <dt className="shrink-0 text-[12.5px] text-slate-500">{label}</dt>
+        <dd className="min-w-0 text-right text-[12.5px] text-slate-800">
+          <span className="font-semibold">{value}</span>
+          {sub && <span className="block text-[11px] text-slate-400">{sub}</span>}
+        </dd>
+      </div>
+    )
+  }
+  var closedLabel = row.status === 'rejected' ? 'Rejected by' : 'Cancelled by'
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-3 sm:space-y-4">
       <div className="flex items-center justify-between gap-3">
-        <button onClick={onBack} className="text-sm font-semibold text-slate-500 hover:text-slate-700">&larr; Back</button>
-        <span className={'inline-flex items-center px-2.5 py-1 rounded-full text-[11.5px] font-bold border ' + badge.cls}>{badge.label}</span>
+        <button onClick={onBack}
+          className="inline-flex items-center gap-1 h-8 pl-1.5 pr-2.5 -ml-1.5 rounded-lg text-sm font-semibold text-slate-600 hover:bg-white hover:text-slate-900 transition-colors">
+          <Icon name="chevronRight" size={15} className="rotate-180" />Back
+        </button>
+        <span className={'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11.5px] font-bold ' + badge.cls}>
+          <span className={'w-1.5 h-1.5 rounded-full ' + badge.dot} />{badge.label}
+        </span>
       </div>
 
       {actionError && (
         <div className="bg-red-50 border border-red-200 rounded-xl px-4 py-3 text-sm text-red-700">{actionError}</div>
       )}
 
-      <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
-        <div className="flex items-center justify-between gap-3">
-          <h2 className="text-lg font-bold text-gray-900">
-            Store Transfer #{row.id}{row.transfer_no ? ' — ' + row.transfer_no : ''}
-          </h2>
-          <p className="text-[18px] font-bold text-teal-700 tabular-nums">{formatPoints(total)}</p>
+      <div className="bg-white border border-slate-200 rounded-xl p-3.5 sm:p-5 space-y-3">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h2 className="text-[17px] sm:text-lg font-bold text-slate-900">Store Transfer #{row.id}</h2>
+            {row.transfer_no && <p className="text-[12px] text-slate-500">Slip {row.transfer_no}</p>}
+          </div>
+          <div className="shrink-0 text-right">
+            <p className="text-[10.5px] font-semibold uppercase tracking-wide text-slate-400">Total</p>
+            <p className="text-[19px] font-bold text-slate-900 tabular-nums leading-tight">{formatPoints(total)}</p>
+          </div>
         </div>
-        <div className="flex items-center gap-2 text-[14px] font-semibold text-slate-700">
-          <span>{venueLabel(row.from_venue_id)}</span>
-          <Icon name="transfer" size={16} className="text-slate-400" />
-          <span>{venueLabel(row.to_venue_id)}</span>
+
+        <div className="flex items-stretch gap-2">
+          {venueBox(row.from_venue_id, 'From', 'bg-slate-50 text-slate-800')}
+          <div className="shrink-0 self-center w-7 h-7 rounded-full bg-white border border-slate-200 text-slate-400 flex items-center justify-center">
+            <Icon name="arrowRight" size={13} />
+          </div>
+          {venueBox(row.to_venue_id, 'To', 'bg-indigo-50 text-indigo-900')}
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 text-[12.5px] text-slate-500">
-          <p>Transfer date: <span className="font-semibold text-slate-700">{formatDate(row.transfer_date)}</span></p>
-          <p>Requested by: <span className="font-semibold text-slate-700">{nameMap[row.requested_by] || '—'}</span> · {formatDateTime(row.requested_at)}</p>
-          {row.status === 'fulfilled' || row.status === 'reversed' ? (
-            <p>Fulfilled by: <span className="font-semibold text-slate-700">{nameMap[row.fulfilled_by] || '—'}</span> · {formatDateTime(row.fulfilled_at)}</p>
-          ) : null}
-          {(row.status === 'rejected' || row.status === 'cancelled') && (
-            <p className="sm:col-span-2">
-              {row.status === 'rejected' ? 'Rejected' : 'Cancelled'} by <span className="font-semibold text-slate-700">{nameMap[row.closed_by] || '—'}</span> · {formatDateTime(row.closed_at)}
-              {row.close_reason ? ': "' + row.close_reason + '"' : ''}
-            </p>
-          )}
-          {row.status === 'reversed' && (
-            <p className="sm:col-span-2">
-              Reversed by <span className="font-semibold text-slate-700">{nameMap[row.reversed_by] || '—'}</span> · {formatDateTime(row.reversed_at)}
-              {row.reverse_reason ? ': "' + row.reverse_reason + '"' : ''}
-            </p>
-          )}
-          {row.remarks && <p className="sm:col-span-2">Remarks: {row.remarks}</p>}
-        </div>
+
+        <dl className="divide-y divide-slate-100 border-t border-slate-100 sm:grid sm:grid-cols-2 sm:gap-x-8 sm:divide-y-0">
+          {infoRow('Transfer date', formatDate(row.transfer_date))}
+          {infoRow('Requested by', nameMap[row.requested_by] || '—', formatDateTime(row.requested_at))}
+          {(row.status === 'fulfilled' || row.status === 'reversed') && infoRow('Fulfilled by', nameMap[row.fulfilled_by] || '—', formatDateTime(row.fulfilled_at))}
+          {(row.status === 'rejected' || row.status === 'cancelled') && infoRow(closedLabel, nameMap[row.closed_by] || '—', formatDateTime(row.closed_at))}
+          {row.status === 'reversed' && infoRow('Reversed by', nameMap[row.reversed_by] || '—', formatDateTime(row.reversed_at))}
+        </dl>
+
+        {row.close_reason && (row.status === 'rejected' || row.status === 'cancelled') && (
+          <p className="text-[12.5px] text-slate-600 bg-slate-50 rounded-lg px-3 py-2"><span className="font-semibold">Reason:</span> {row.close_reason}</p>
+        )}
+        {row.reverse_reason && row.status === 'reversed' && (
+          <p className="text-[12.5px] text-rose-700 bg-rose-50 rounded-lg px-3 py-2"><span className="font-semibold">Reverse reason:</span> {row.reverse_reason}</p>
+        )}
+        {row.remarks && (
+          <p className="text-[12.5px] text-slate-600 bg-slate-50 rounded-lg px-3 py-2"><span className="font-semibold">Remarks:</span> {row.remarks}</p>
+        )}
         {(row.image_paths || []).length > 0 && (
           <div className="flex flex-wrap gap-2">
             {row.image_paths.map(function (p) {
@@ -217,65 +250,84 @@ function StoreTransferDetail({ id, profile, onBack }) {
           </div>
         )}
         {(row.status === 'fulfilled' || row.status === 'reversed') && (
-          <p className="text-[12.5px] text-slate-500 bg-slate-50 border border-slate-100 rounded-lg px-3 py-2">
+          <p className="text-[12px] text-slate-500 bg-slate-50 rounded-lg px-3 py-2">
             Credits {venueMap[row.from_venue_id] ? venueMap[row.from_venue_id].code : row.from_venue_id} {formatPoints(total)} · Debits {venueMap[row.to_venue_id] ? venueMap[row.to_venue_id].code : row.to_venue_id} {formatPoints(total)}
             {row.status === 'reversed' ? ' — reversed' : ''}
           </p>
         )}
       </div>
 
-      <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-2">
-        <p className="text-[13px] font-bold text-slate-700">Items</p>
-        <div className="grid grid-cols-[minmax(0,1fr)_70px_90px_90px] sm:grid-cols-[minmax(0,1fr)_140px_80px_100px_100px] gap-2.5 px-1 pb-1.5 border-b border-slate-100">
+      <div className="bg-white border border-slate-200 rounded-xl p-3.5 sm:p-5">
+        <div className="flex items-center gap-2 mb-1.5">
+          <p className="text-[13px] font-bold text-slate-700">Items</p>
+          <span className="px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[11px] font-bold tabular-nums">{lines.length}</span>
+        </div>
+        <div className="hidden sm:grid grid-cols-[minmax(0,1fr)_140px_80px_100px_110px] gap-2.5 px-1 py-1.5 border-b border-slate-100">
           <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wide">Item</span>
-          <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wide hidden sm:block">Department</span>
+          <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wide">Department</span>
           <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wide text-right">Qty</span>
           <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wide text-right">Rate</span>
           <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wide text-right">Amount</span>
         </div>
         {lines.map(function (l, i) {
+          var sysDiff = l.rate_source === 'manual' && sysRateMap[l.id] != null && sysRateMap[l.id] !== l.rate_paise
+          var meta = (RATE_SOURCE_LABEL[l.rate_source] || l.rate_source) + ' rate'
           return (
-            <div key={l.id} className={'grid grid-cols-[minmax(0,1fr)_70px_90px_90px] sm:grid-cols-[minmax(0,1fr)_140px_80px_100px_100px] gap-2.5 items-center px-1 py-2 ' + (i > 0 ? 'border-t border-slate-100' : '')}>
-              <div className="min-w-0">
-                <p className="font-semibold text-[13.5px] text-slate-900 truncate" title={l.item_name}>{l.item_name}</p>
-                <p className="text-[11.5px] text-slate-500">{l.unit} · {RATE_SOURCE_LABEL[l.rate_source] || l.rate_source}
-                  {l.rate_source === 'manual' && sysRateMap[l.id] != null && sysRateMap[l.id] !== l.rate_paise && (
-                    <span className="font-semibold text-amber-600"> (system: {formatPoints(sysRateMap[l.id])})</span>
-                  )}
-                </p>
+            <div key={l.id} className={'py-2.5 sm:px-1 ' + (i > 0 ? 'border-t border-slate-100' : '')}>
+              {/* phone: name on top, qty x rate under it, amount on the right */}
+              <div className="sm:hidden flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="font-semibold text-[13.5px] text-slate-900 leading-snug line-clamp-2">{l.item_name}</p>
+                  <p className="mt-0.5 text-[12px] text-slate-600 tabular-nums">{l.qty} {l.unit} × {formatPoints(l.rate_paise)}</p>
+                  <p className="text-[11px] text-slate-400 truncate">{meta}{l._deptName ? ' · ' + l._deptName : ''}</p>
+                  {sysDiff && <p className="text-[11px] font-semibold text-amber-600">System rate: {formatPoints(sysRateMap[l.id])}</p>}
+                </div>
+                <p className="shrink-0 text-[14px] font-bold text-slate-900 tabular-nums">{formatPoints(l.amount_paise)}</p>
               </div>
-              <p className="hidden sm:block text-[12.5px] text-slate-600 truncate">{l._deptName}</p>
-              <p className="text-right text-[13.5px] text-slate-700 tabular-nums">{l.qty}</p>
-              <p className="text-right text-[13.5px] text-slate-700 tabular-nums">{formatPoints(l.rate_paise)}</p>
-              <p className="text-right text-[14px] font-bold text-slate-900 tabular-nums">{formatPoints(l.amount_paise)}</p>
+              <div className="hidden sm:grid grid-cols-[minmax(0,1fr)_140px_80px_100px_110px] gap-2.5 items-center">
+                <div className="min-w-0">
+                  <p className="font-semibold text-[13.5px] text-slate-900 truncate" title={l.item_name}>{l.item_name}</p>
+                  <p className="text-[11.5px] text-slate-500">{l.unit} · {meta}
+                    {sysDiff && <span className="font-semibold text-amber-600"> (system: {formatPoints(sysRateMap[l.id])})</span>}
+                  </p>
+                </div>
+                <p className="text-[12.5px] text-slate-600 truncate">{l._deptName}</p>
+                <p className="text-right text-[13.5px] text-slate-700 tabular-nums">{l.qty}</p>
+                <p className="text-right text-[13.5px] text-slate-700 tabular-nums">{formatPoints(l.rate_paise)}</p>
+                <p className="text-right text-[14px] font-bold text-slate-900 tabular-nums">{formatPoints(l.amount_paise)}</p>
+              </div>
             </div>
           )
         })}
+        <div className="mt-1 pt-2.5 border-t border-slate-200 flex items-center justify-between sm:px-1">
+          <p className="text-[13px] font-bold text-slate-700">Total</p>
+          <p className="text-[15px] font-bold text-slate-900 tabular-nums">{formatPoints(total)}</p>
+        </div>
       </div>
 
       {(canFulfil || canReject || canCancel || canReverse) && (
-        <div className="flex flex-wrap items-center justify-end gap-2">
+        <div className="flex items-center gap-2 sm:justify-end">
           {canCancel && (
             <button onClick={doCancel} disabled={busy}
-              className="h-10 px-4 rounded-xl text-[13px] font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 disabled:opacity-40 transition-colors">
+              className="flex-1 sm:flex-none h-11 sm:h-10 px-4 rounded-xl text-[13px] font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 disabled:opacity-40 transition-colors">
               Cancel Request
             </button>
           )}
           {canReject && (
             <button onClick={function () { setRejectOpen(true) }} disabled={busy}
-              className="h-10 px-4 rounded-xl text-[13px] font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 disabled:opacity-40 transition-colors">
+              className="flex-1 sm:flex-none h-11 sm:h-10 px-4 rounded-xl text-[13px] font-bold text-rose-600 bg-white border border-slate-300 hover:bg-rose-50 disabled:opacity-40 transition-colors">
               Reject
             </button>
           )}
           {canFulfil && (
             <button onClick={doFulfil} disabled={busy}
-              className="h-10 px-5 rounded-xl text-[13px] font-bold text-white bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] disabled:opacity-40 transition-all">
+              className="flex-1 sm:flex-none h-11 sm:h-10 px-5 rounded-xl text-[13px] font-bold text-white bg-indigo-600 hover:bg-indigo-700 active:scale-[0.98] disabled:opacity-40 transition-all">
               {busy ? 'Fulfilling…' : 'Fulfil'}
             </button>
           )}
           {canReverse && (
             <button onClick={function () { setReverseOpen(true) }} disabled={busy}
-              className="h-10 px-4 rounded-xl text-[13px] font-bold text-white bg-rose-600 hover:bg-rose-700 active:scale-[0.98] disabled:opacity-40 transition-all">
+              className="flex-1 sm:flex-none h-11 sm:h-10 px-4 rounded-xl text-[13px] font-bold text-white bg-rose-600 hover:bg-rose-700 active:scale-[0.98] disabled:opacity-40 transition-all">
               Reverse
             </button>
           )}
