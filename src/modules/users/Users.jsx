@@ -28,7 +28,6 @@ function Users({ profile }) {
   var [editWalletId, setEditWalletId] = useState(null)
   var [editWalletLocked, setEditWalletLocked] = useState(false)
   var [editPinInput, setEditPinInput] = useState('')
-  var [editPinRevealed, setEditPinRevealed] = useState(null)
   var [editPinBusy, setEditPinBusy] = useState(false)
   var [editPinMsg, setEditPinMsg] = useState('')
 
@@ -263,20 +262,8 @@ function Users({ profile }) {
     if (err) { setEditPinMsg(err.message); return }
     setEditWalletLocked(true)
     setEditPinInput('')
-    setEditPinRevealed(null)
     setEditPinMsg('PIN saved.')
     try { await logActivity('WALLET_PIN_SET', editUser?.name || editUser?.id) } catch (_) {}
-  }
-
-  async function revealWalletPin() {
-    if (!editWalletId || editPinBusy) return
-    setEditPinBusy(true)
-    setEditPinMsg('')
-    var { data, error: err } = await supabase.rpc('fn_get_wallet_pin', { p_wallet_id: editWalletId })
-    setEditPinBusy(false)
-    if (err) { setEditPinMsg(err.message); return }
-    setEditPinRevealed(data || '(no PIN on record)')
-    try { await logActivity('WALLET_PIN_REVEAL', editUser?.name || editUser?.id) } catch (_) {}
   }
 
   async function removeWalletLock() {
@@ -289,7 +276,6 @@ function Users({ profile }) {
     setEditPinBusy(false)
     if (err) { setEditPinMsg(err.message); return }
     setEditWalletLocked(false)
-    setEditPinRevealed(null)
     setEditPinMsg('Lock removed.')
     try { await logActivity('WALLET_PIN_REMOVE', editUser?.name || editUser?.id) } catch (_) {}
   }
@@ -1581,20 +1567,11 @@ function Users({ profile }) {
                     </div>
                     {editWalletLocked && (
                       <div className="flex items-center gap-2">
-                        <button type="button" disabled={editPinBusy} onClick={revealWalletPin}
-                          className="px-3 py-2 rounded-md text-sm font-medium bg-gray-100 text-gray-700 hover:bg-gray-200 transition-colors disabled:opacity-50">
-                          Reveal current PIN
-                        </button>
                         <button type="button" disabled={editPinBusy} onClick={removeWalletLock}
                           className="px-3 py-2 rounded-md text-sm font-medium text-red-600 hover:bg-red-50 transition-colors disabled:opacity-50">
                           Remove lock
                         </button>
                       </div>
-                    )}
-                    {editPinRevealed && (
-                      <p className="text-sm font-mono bg-amber-50 border border-amber-200 rounded-md px-3 py-2 text-amber-800">
-                        Current PIN: <span className="font-bold tracking-widest">{editPinRevealed}</span>
-                      </p>
                     )}
                     {editPinMsg && <p className="text-sm text-gray-600">{editPinMsg}</p>}
                   </>)}

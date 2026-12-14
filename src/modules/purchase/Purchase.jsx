@@ -98,7 +98,10 @@ function Purchase({ profile, mode }) {
   var [receivingLoading, setReceivingLoading] = useState(false)
   var [receivingItem, setReceivingItem] = useState(null)
   var [receiveQty, setReceiveQty] = useState('')
+  var [receiveVenueId, setReceiveVenueId] = useState('')
   var [showInvForm, setShowInvForm] = useState(null)
+  var receiveRefData = useReferenceData()
+  var venues = receiveRefData.venues || []
   var [receivingStatusFilter, setReceivingStatusFilter] = useState('purchased')
 
   var assignLockRef = useRef(false)
@@ -281,17 +284,19 @@ function Purchase({ profile, mode }) {
       received_by: profile.id,
       received_at: new Date().toISOString(),
       status: 'received',
+      receive_venue_id: receiveVenueId ? Number(receiveVenueId) : null,
     }).eq('id', poItem.id).eq('status', 'purchased').select('id')
     // only a still-purchased item flips: a second receive (double tap, another
     // receiver) changes no row, so the stock trigger doesn't add the qty twice
     if (error) { alert('Failed: ' + error.message); setSaving(false); return }
     if (!recvRows || recvRows.length === 0) {
       alert('Not received — this item was already received by someone else. The list will refresh.')
-      setReceivingItem(null); setReceiveQty(''); await loadReceiving(); setSaving(false); return
+      setReceivingItem(null); setReceiveQty(''); setReceiveVenueId(''); await loadReceiving(); setSaving(false); return
     }
     try { await logActivity('PO_ITEM_RECEIVED', titleCase(poItem.item_name) + ' | qty: ' + qtyReceived + ' | existing ' + poItem._source) } catch (_) {}
     setReceivingItem(null)
     setReceiveQty('')
+    setReceiveVenueId('')
     await loadReceiving()
     setSaving(false)
   }
@@ -734,6 +739,7 @@ function Purchase({ profile, mode }) {
         items={receivingItems} loading={receivingLoading}
         receivingItem={receivingItem} setReceivingItem={setReceivingItem}
         receiveQty={receiveQty} setReceiveQty={setReceiveQty}
+        receiveVenueId={receiveVenueId} setReceiveVenueId={setReceiveVenueId} venues={venues}
         saving={saving} showInvForm={showInvForm} setShowInvForm={setShowInvForm}
         onReceiveExisting={receiveExistingItem} onReceiveNewDone={receiveNewDone} onOpenNew={openNewReceive}
         profile={profile} title="Receive Items"
@@ -1199,6 +1205,7 @@ function Purchase({ profile, mode }) {
           items={receivingItems} loading={receivingLoading}
           receivingItem={receivingItem} setReceivingItem={setReceivingItem}
           receiveQty={receiveQty} setReceiveQty={setReceiveQty}
+          receiveVenueId={receiveVenueId} setReceiveVenueId={setReceiveVenueId} venues={venues}
           saving={saving} showInvForm={showInvForm} setShowInvForm={setShowInvForm}
           onReceiveExisting={receiveExistingItem} onReceiveNewDone={receiveNewDone} onOpenNew={openNewReceive}
           profile={profile}
@@ -1211,7 +1218,7 @@ function Purchase({ profile, mode }) {
 // ═══════════════════════════════════════════════════════════════
 // RECEIVING CONTENT — shared by receiver view + admin tab
 // ═══════════════════════════════════════════════════════════════
-function ReceivingContent({ items, loading, receivingItem, setReceivingItem, receiveQty, setReceiveQty, saving, showInvForm, setShowInvForm, onReceiveExisting, onReceiveNewDone, onOpenNew, profile, title }) {
+function ReceivingContent({ items, loading, receivingItem, setReceivingItem, receiveQty, setReceiveQty, receiveVenueId, setReceiveVenueId, venues, saving, showInvForm, setShowInvForm, onReceiveExisting, onReceiveNewDone, onOpenNew, profile, title }) {
   if (showInvForm) {
     return (
       <div className="space-y-3">
@@ -1282,7 +1289,10 @@ function ReceivingContent({ items, loading, receivingItem, setReceivingItem, rec
               </div>
             </div>
             {it._source !== 'new' && !isActive && it.status === 'purchased' && (
-              <button onClick={function () { setReceivingItem(it.id); setReceiveQty(String(it.actual_qty || it.qty_ordered)) }}
+              <button onClick={function () {
+                setReceivingItem(it.id); setReceiveQty(String(it.actual_qty || it.qty_ordered))
+                setReceiveVenueId(profile?.venue_ids?.length ? String(profile.venue_ids[0]) : '')
+              }}
                 className="w-full py-2 text-sm font-semibold text-indigo-600 bg-indigo-50 border border-indigo-200 rounded-lg hover:bg-indigo-100 transition-colors">
                 📦 Receive
               </button>
@@ -1295,8 +1305,17 @@ function ReceivingContent({ items, loading, receivingItem, setReceivingItem, rec
                     onChange={function (e) { setReceiveQty(e.target.value) }}
                     className="w-full px-3 py-2 border border-indigo-200 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
                 </div>
+                <div>
+                  <label className="block text-[11px] text-gray-500 mb-0.5">Receiving Venue (optional — goes to the Stock Summary's Unassigned bucket if left blank)</label>
+                  <SmartSelect value={receiveVenueId} onChange={function (e) { setReceiveVenueId(e.target.value) }}
+                    className="w-full px-3 py-2 border border-indigo-200 rounded-md text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                    <option value="">No venue</option>
+                    {(venues || []).filter(function (v) { return v.active !== false })
+                      .map(function (v) { return <option key={v.id} value={v.id}>{v.code || v.name}</option> })}
+                  </SmartSelect>
+                </div>
                 <div className="flex gap-2">
-                  <button onClick={function () { setReceivingItem(null); setReceiveQty('') }}
+                  <button onClick={function () { setReceivingItem(null); setReceiveQty(''); setReceiveVenueId('') }}
                     className="flex-1 py-2 text-xs text-gray-600 bg-gray-100 rounded-md hover:bg-gray-200 transition-colors">Cancel</button>
                   <button onClick={function () { onReceiveExisting(it) }} disabled={saving}
                     className="flex-1 py-2 text-xs text-white bg-indigo-600 rounded-md hover:bg-indigo-700 disabled:opacity-50 transition-colors">
