@@ -199,6 +199,7 @@ var SOURCE_BADGES = {
   allocation: { label: 'Allocation', cls: 'bg-indigo-50 text-indigo-700 border-indigo-200' },
   auto_default: { label: 'No alloc', cls: 'bg-gray-100 text-gray-600 border-gray-200' },
   cost_transfer: { label: 'Transfer', cls: 'bg-purple-50 text-purple-700 border-purple-200' },
+  store_transfer: { label: 'Store transfer', cls: 'bg-teal-50 text-teal-700 border-teal-200' },
 }
 
 function fmtISO(d) { return d.toISOString().split('T')[0] }

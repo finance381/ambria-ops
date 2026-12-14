@@ -21,6 +21,7 @@ var DeptReview = lazy(function () { return import('../../modules/categories/Dept
 var QuoteCalculator = lazy(function () { return import('../../modules/quote/QuoteCalculator') })
 var Requisitions = lazy(function () { return import('../../modules/requisitions/Requisitions') })
 var StoreRequisitions = lazy(function () { return import('../../modules/requisitions/StoreRequisitions') })
+var StoreTransfers = lazy(function () { return import('../../modules/requisitions/StoreTransfers') })
 var Purchase = lazy(function () { return import('../../modules/purchase/Purchase') })
 var Expenses = lazy(function () { return import('../../modules/expenses/Expenses') })
 var Ledgers = lazy(function () { return import('../../modules/expenses/Ledgers') })
@@ -113,6 +114,7 @@ var GROUPS = [
     key: 'procurement', label: 'Procurement', icon: 'cart', items: [
       { key: 'procurement.requisitions', label: 'Requisitions', icon: 'inbox', tab: 'requisitions' },
       { key: 'procurement.requisitions', id: 'procurement.storereq', label: 'Store Requisition', icon: 'box', tab: 'storereq', noBadge: true },
+      { key: 'procurement.store_transfers', label: 'Store Transfer', icon: 'transfer', tab: 'storetransfer' },
       { key: 'procurement.purchase_orders', label: 'Purchase Orders', icon: 'cart', tab: 'purchase' },
       { key: 'procurement.vendors', label: 'Vendors', icon: 'building', tab: 'vendors' },
     ]
@@ -470,6 +472,23 @@ function Shell({ profile, onSignOut, initialNotifLink }) {
           .eq('requisitions.requested_by', profile.id)
           .then(function (res) { counts._req_dispatch = res.count || 0 })
           .catch(function () {})
+      )
+    }
+
+    // Store Transfer badge — requests awaiting this user's fulfilment.
+    // Non-admins can't self-fulfil (server-enforced), so their own requests
+    // are excluded; admins can self-fulfil, so theirs still count.
+    if (hasPerm(permsNew, 'procurement.store_transfers.fulfil')) {
+      promises.push(
+        (function () {
+          var q = supabase.from('store_transfers')
+            .select('id', { count: 'exact', head: true })
+            .eq('status', 'requested')
+          if (profile.role !== 'admin') q = q.neq('requested_by', profile.id)
+          return q
+            .then(function (res) { counts['procurement.store_transfers'] = res.count || 0 })
+            .catch(function () {})
+        })()
       )
     }
 
@@ -931,6 +950,9 @@ function Shell({ profile, onSignOut, initialNotifLink }) {
         )}
         {tab === 'storereq' && (
           <StoreRequisitions profile={profile} />
+        )}
+        {tab === 'storetransfer' && (
+          <StoreTransfers profile={profile} />
         )}
         {tab === 'wallet' && (
           <Wallet profile={profile} onNavigateToExpenses={navigateToExpenses} deepLinkTransferId={deepLinkTransferId} />

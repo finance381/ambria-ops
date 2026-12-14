@@ -107,6 +107,12 @@ export var PERM_GROUPS = [
         { key: 'procurement.requisitions.dept_approve',  label: 'Dept-tier approve' },
         { key: 'procurement.requisitions.admin_approve', label: 'Admin-tier approve' },
       ]},
+    { key: 'procurement.store_transfers', label: 'Store Transfer', scope: 'both',
+      note: 'One venue store requests stock items from another; fulfilling moves the venue allocation and posts a credit to the sending venue and a debit to the receiving venue in the Expense Ledger, at the last purchase rate.',
+      optional: [
+        { key: 'procurement.store_transfers.fulfil',  label: 'Fulfil / reject requests' },
+        { key: 'procurement.store_transfers.reverse', label: 'Reverse fulfilled transfers' },
+      ]},
     { key: 'procurement.purchase_orders', label: 'Purchase Orders', scope: 'both', dataScope: true },
     { key: 'procurement.vendors',         label: 'Vendors Master',  scope: 'both' },
     { key: 'procurement.vendors.quick_create', label: 'Quick-add Vendor', scope: 'both',
