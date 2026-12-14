@@ -8,9 +8,6 @@ import Icon from '../ui/Icon'
 import { useLang } from '../../lib/i18n.jsx'
 import NotificationBell from '../ui/NotificationBell'
 import { useBackButtonClose } from '../../lib/useBackButtonClose'
-// Inventory's photograph: warm light through leaves across a pale wall,
-// vases and a bowl — the ground behind the top of the Inventory section.
-import inventoryBg from '../../assets/inventory-bg.webp'
 
 // lazy(), but the importer stays reachable on the component it produced.
 //
@@ -383,7 +380,7 @@ function makeTabbedModule(configKey) {
       deepLinkContractId={props.deepLinkContractId}
       deepLinkInventoryItem={props.deepLinkInventoryItem} onDeepLinkInventoryItemHandled={props.onDeepLinkInventoryItemHandled}
       navNonce={props.navNonce} invSubDept={props.invSubDept} onInvSubDeptChange={props.onInvSubDeptChange}
-      largeTabs={configKey === 'inventory'} />
+      largeTabs={false} />
   }
 }
 
@@ -750,45 +747,8 @@ function AdminShell({ profile, onSignOut, initialNotifLink }) {
       <div className="relative isolate flex-1 min-w-0 flex flex-col" style={{ '--app-header-h': '3.5rem' }}>
         {/* The wave behind every section, drawn here rather than inside each
             module: something inside <main> sits below this bar, so the bar
-            would stay a white strip across a tinted page. Inventory draws its
-            photograph instead (below). */}
-        {active !== 'inventory' && <PageWave offset="var(--app-header-h, 0px)" />}
-
-        {/* Inventory's ground: the photograph behind the whole section — a
-            pale wall, leaf shadows, vases on a ledge at the top right — drawn
-            at the column's full width and continued below its foot in the
-            picture's own last colour, so a long page never shows an edge. The
-            picture is light enough by itself that nothing needs washing out. */}
-        {active === 'inventory' && (
-          <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 overflow-hidden" style={{ backgroundColor: '#F2EAE5' }}>
-            {/* The photograph pinned to the top-right corner at a fixed height,
-                not stretched across the column: at full width it grew so tall
-                that the vases ran down behind the tabs and the toolbar. At
-                500px they finish above the toolbar, clear. Its left and
-                bottom edges fade into the wall colour behind it, so it has no
-                edge of its own. */}
-            <div className="absolute right-0 top-0 h-[500px] aspect-[2000/1127]"
-              style={{
-                backgroundImage: 'url(' + inventoryBg + ')',
-                backgroundSize: 'cover',
-                backgroundPosition: 'right top',
-                WebkitMaskImage: 'linear-gradient(90deg, transparent 0%, #000 38%), linear-gradient(180deg, #000 62%, transparent 100%)',
-                WebkitMaskComposite: 'source-in',
-                maskImage: 'linear-gradient(90deg, transparent 0%, #000 38%), linear-gradient(180deg, #000 62%, transparent 100%)',
-                maskComposite: 'intersect',
-              }} />
-            {/* A slate-indigo shade over the top left, easing off toward the
-                sunlit right (where the vases are) and down toward the cards.
-                The heading, breadcrumb and tabs sit on it in white; the
-                toolbar and cards below it stay on the light picture. */}
-            <div className="absolute inset-x-0 top-0 h-[360px]"
-              style={{
-                background: 'linear-gradient(100deg, rgba(34,41,70,0.86) 0%, rgba(52,60,94,0.74) 34%, rgba(78,84,116,0.3) 55%, rgba(78,84,116,0) 70%)',
-                WebkitMaskImage: 'linear-gradient(180deg, #000 0%, #000 58%, transparent 100%)',
-                maskImage: 'linear-gradient(180deg, #000 0%, #000 58%, transparent 100%)',
-              }} />
-          </div>
-        )}
+            would stay a white strip across a tinted page. */}
+        <PageWave offset="var(--app-header-h, 0px)" />
 
         {/* Desktop only — the phone gets the fixed bar further down, which
             carries the drawer trigger this one has no need for.
@@ -812,17 +772,15 @@ function AdminShell({ profile, onSignOut, initialNotifLink }) {
               which pill within it is lit (see TabbedSection's onSubTabMeta) —
               sections with no sub-tabs (Overview, Analytics, Projects, ...)
               never set it, so the trail stops at the section for those. */}
-          {/* On Inventory's shade the trail is white; once the page scrolls
-              and the bar frosts white, it goes back to ink. */}
           <div className="flex items-center gap-3 min-w-0">
           <button type="button" onClick={toggleRail}
             aria-label={railHidden ? 'Show sidebar' : 'Hide sidebar'} title={railHidden ? 'Show sidebar' : 'Hide sidebar'}
             aria-pressed={!railHidden}
             className={'shrink-0 w-8 h-8 -ml-2 rounded-lg inline-flex items-center justify-center transition-colors ' +
-              (active === 'inventory' && !pageScrolled ? 'text-white/80 hover:bg-white/15' : 'text-slate-500 hover:text-indigo-600 hover:bg-slate-100')}>
+              'text-slate-500 hover:text-indigo-600 hover:bg-slate-100'}>
             <Icon name="menu" size={17} />
           </button>
-          <nav aria-label="Breadcrumb" className={"flex items-center gap-2 min-w-0 text-[13px] " + (active === 'inventory' && !pageScrolled ? "ambria-crumbs-light" : "")}>
+          <nav aria-label="Breadcrumb" className="flex items-center gap-2 min-w-0 text-[13px]">
             <button
               onClick={function () {
                 var home = visibleTabs.find(function (t) { return t.key === 'overview' }) || visibleTabs[0]
@@ -864,20 +822,13 @@ function AdminShell({ profile, onSignOut, initialNotifLink }) {
           <div className="flex items-start justify-between gap-3 sm:gap-4 mb-4 sm:mb-5">
             <div className="flex items-center sm:items-start gap-2.5 sm:gap-3 min-w-0">
               <span aria-hidden="true" className={"shrink-0 inline-flex items-center justify-center text-indigo-600 " +
-                (active === 'inventory'
-                  ? "w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-white shadow-[0_6px_18px_-4px_rgba(15,23,42,0.35)]"
-                  : "w-10 h-10 sm:w-12 sm:h-12 rounded-xl sm:rounded-2xl bg-indigo-100")}>
+                "w-10 h-10 sm:w-12 sm:h-12 rounded-xl sm:rounded-2xl bg-indigo-100"}>
                 <Icon name={activeTab.icon} className="w-[22px] h-[22px] sm:w-[30px] sm:h-[30px]" strokeWidth={2.1} />
               </span>
               <div className="min-w-0">
-                {/* Inventory's title is set in a serif, larger — the section
-                    has a photograph behind it and the heading reads as its
-                    masthead. Every other section keeps the display face. */}
-                <h2 className={active === 'inventory'
-                  ? "font-serif text-[26px] sm:text-[36px] font-bold text-white tracking-[-0.01em] leading-none drop-shadow-[0_1px_2px_rgba(0,0,0,0.25)]"
-                  : "font-display text-[20px] sm:text-[23px] font-extrabold text-slate-900 tracking-[-0.025em] leading-tight"}>{activeLabel}</h2>
+                <h2 className="font-display text-[20px] sm:text-[23px] font-extrabold text-slate-900 tracking-[-0.025em] leading-tight">{activeLabel}</h2>
                 {activeTab.blurb && (
-                  <p className={"hidden sm:block leading-snug line-clamp-2 " + (active === 'inventory' ? "text-[14px] text-white/85 mt-2" : "text-[12.5px] text-slate-500 mt-0.5")}>{activeTab.blurb}</p>
+                  <p className={"hidden sm:block leading-snug line-clamp-2 " + "text-[12.5px] text-slate-500 mt-0.5"}>{activeTab.blurb}</p>
                 )}
               </div>
             </div>

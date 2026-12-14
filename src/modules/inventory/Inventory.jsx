@@ -6,57 +6,10 @@ import Modal from '../../components/ui/Modal'
 import Icon from '../../components/ui/Icon'
 import InventoryForm from './InventoryForm'
 import StockBreakdown from '../../components/StockBreakdown'
-import inventoryBg from '../../assets/inventory-bg.webp'
 import { useRealtime } from '../../lib/useRealtime'
 import { hasPerm } from '../../lib/permissions'
 import { useReferenceData } from '../../lib/referenceData.jsx'
 
-
-// The admin Inventory page's ground, cut for a phone: the warm wall colour
-// with the vases photograph across the top, fading into the wall below it,
-// so the white cards sit on the same scene as on the desktop. The body takes
-// the wall colour while the screen is up, so dragging past either end of the
-// list meets the same tone. Phone only — wider screens keep the plain ground.
-var INV_WALL = '#F2EAE5'
-function InventoryBackdrop() {
-  useEffect(function () {
-    var b = document.body
-    var h = document.documentElement
-    var prevBg = b.style.backgroundColor
-    var prevHtmlBg = h.style.backgroundColor
-    var prevOver = b.style.overscrollBehaviorY
-    b.style.backgroundColor = INV_WALL
-    h.style.backgroundColor = INV_WALL
-    b.style.overscrollBehaviorY = 'none'
-    return function () {
-      b.style.backgroundColor = prevBg
-      h.style.backgroundColor = prevHtmlBg
-      b.style.overscrollBehaviorY = prevOver
-    }
-  }, [])
-  return (
-    <div aria-hidden="true" className="sm:hidden pointer-events-none fixed inset-0 -z-10 overflow-hidden"
-      style={{ backgroundColor: INV_WALL, minHeight: '100lvh' }}>
-      {/* Blurred, so the photograph is a soft wash of colour behind the
-          list rather than a picture competing with the cards. Scaled up a
-          little so the blur does not leave a pale rim at the edges. */}
-      <div className="absolute inset-x-0 top-0 h-[320px]"
-        style={{
-          WebkitMaskImage: 'linear-gradient(180deg, #000 0%, #000 55%, transparent 100%)',
-          maskImage: 'linear-gradient(180deg, #000 0%, #000 55%, transparent 100%)',
-        }}>
-        <div className="absolute inset-0"
-          style={{
-            backgroundImage: 'url(' + inventoryBg + ')',
-            backgroundSize: 'cover',
-            backgroundPosition: 'right top',
-            filter: 'blur(1.5px)',
-            transform: 'scale(1.02)',
-          }} />
-      </div>
-    </div>
-  )
-}
 
 // One of an item's dimension fields, by a pattern on its name ("Material",
 // "Menu Zones", "Vendor"…), the way the desktop card reads them. "Pieces" is
@@ -292,10 +245,9 @@ function Inventory({ profile }) {
 
   return (
     <div className="space-y-3.5">
-     <InventoryBackdrop />
      {/* Tabs */}
      {showTabs && (
-       <div className="flex gap-1 p-1 bg-white/80 backdrop-blur-md border border-white rounded-xl shadow-[0_4px_14px_-8px_rgba(90,60,30,0.3)]">
+       <div className="flex gap-1 p-1 bg-white border border-slate-200 rounded-xl shadow-[0_1px_2px_rgba(15,23,42,0.05)]">
          {[{ k: 'mine', label: 'My Items', icon: 'box' }, { k: 'all', label: 'Full Inventory', icon: 'list' }].map(function (tb) {
            var on = tab === tb.k
            return (
@@ -319,12 +271,12 @@ function Inventory({ profile }) {
            <input type="text" value={search}
              onChange={function (e) { setSearch(e.target.value) }}
              placeholder="Search item name, ID..."
-             className="w-full h-12 pl-11 pr-3 bg-white border border-white rounded-2xl text-[15px] text-slate-900 placeholder:text-slate-400 shadow-[0_6px_20px_-12px_rgba(90,60,30,0.35)] focus:outline-none focus:ring-4 focus:ring-[#8B6A50]/15"
+             className="w-full h-12 pl-11 pr-3 bg-white border border-slate-200 rounded-2xl text-[15px] text-slate-900 placeholder:text-slate-400 shadow-[0_6px_20px_-12px_rgba(90,60,30,0.35)] focus:outline-none focus:ring-4 focus:ring-[#8B6A50]/15"
              style={{ fontSize: '16px' }} />
          </div>
          <button type="button" onClick={function () { setFiltersOpen(!filtersOpen) }} aria-expanded={filtersOpen} aria-label="Filters" title="Filters"
            className={"relative shrink-0 w-12 h-12 inline-flex items-center justify-center rounded-2xl border shadow-[0_6px_20px_-12px_rgba(90,60,30,0.35)] transition-colors " +
-             (filtersOpen || filterCount > 0 ? "bg-[#F6EEE7] border-[#E7D8CA] text-[#8B6A50]" : "bg-white border-white text-slate-700 active:bg-slate-50")}>
+             (filtersOpen || filterCount > 0 ? "bg-[#F6EEE7] border-[#E7D8CA] text-[#8B6A50]" : "bg-white border-slate-200 text-slate-700 active:bg-slate-50")}>
            <Icon name="filter" size={20} />
            {filterCount > 0 && (
              <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 inline-flex items-center justify-center rounded-full bg-[#3B4668] text-white text-[10.5px] font-bold tabular-nums ring-2 ring-white">{filterCount}</span>
@@ -445,7 +397,7 @@ function Inventory({ profile }) {
         })
 
         return (
-          <div key={item.id} className="relative bg-white/95 border border-white rounded-3xl p-3.5 shadow-[0_10px_28px_-14px_rgba(90,60,30,0.35)]">
+          <div key={item.id} className="relative bg-white border border-slate-200 rounded-3xl p-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.06)]">
             <div className="flex gap-3.5">
               {/* The photograph, filling its tile. */}
               {item.image_path ? (

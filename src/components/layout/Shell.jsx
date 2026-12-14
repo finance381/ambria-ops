@@ -186,7 +186,6 @@ import { formatPoints } from '../../lib/format'
 import Icon from '../ui/Icon'
 import NotificationBell from '../ui/NotificationBell'
 import PageBackdrop from '../ui/PageBackdrop'
-import PageWave from '../ui/PageWave'
 
 // The screen on show (group / tab / sub) is kept in sessionStorage so a
 // refresh or pull-to-refresh lands back on it instead of the home grid. Per
@@ -584,14 +583,10 @@ function Shell({ profile, onSignOut, initialNotifLink }) {
   // PC & Direct Expenses screen, which was designed against this backdrop.
   // Opening any other tile sets `tab` and the artwork stops: those screens are
   // dense lists, where a calm ground matters more than a patterned one.
-  var pageArt = !tab || tab === 'expenses'
-  var waveArt = tab === 'broadcast'
-  // Screens whose own artwork starts at the top of the viewport, so the bar
+  var pageArt = !tab
+  // The menu pages' artwork starts at the top of the viewport, so the bar
   // has to let it through rather than capping it with white.
-  // The wallet draws its own ground on the phone, so the bar over it is
-  // frosted rather than a solid white strip.
-  // The Item List draws the inventory photograph behind it on the phone.
-  var artHeader = pageArt || waveArt || tab === 'wallet' || tab === 'my'
+  var artHeader = pageArt
 
 
   return (
@@ -602,7 +597,6 @@ function Shell({ profile, onSignOut, initialNotifLink }) {
           keeps the drawn washes: it is a dense list, and a picture under
           one is a different argument from a picture under eleven tiles. */}
       {pageArt && <PageBackdrop photo={!tab} />}
-      {waveArt && <PageWave />}
       {/* Header — hidden on the quote screen, which carries its own topbar */}
       {/* backdrop-blur is safe here now: the menu's click-outside overlay is
           portalled to <body>, so it is no longer a fixed child of this header
@@ -620,7 +614,7 @@ function Shell({ profile, onSignOut, initialNotifLink }) {
               onClick={goBack}
               aria-label="Back"
               className={"ambria-head-back -ml-1 w-9 h-9 shrink-0 flex items-center justify-center rounded-xl text-slate-600 hover:bg-slate-100 hover:text-slate-900 active:scale-95 transition-all " +
-                (tab === 'my' ? "bg-white/80 border border-white shadow-[0_2px_8px_-4px_rgba(90,60,30,0.35)]" : "")}
+                ""}
             >
               <Icon name="arrowLeft" className="w-[18px] h-[18px]" />
             </button>
@@ -634,7 +628,7 @@ function Shell({ profile, onSignOut, initialNotifLink }) {
                 screen, so the title it draws follows it there and nowhere
                 else. */}
             <h1 className={"font-bold text-slate-900 leading-tight tracking-[-0.01em] truncate " +
-              (tab === 'wallet' ? "font-serif text-[19px]" : "text-[15px]")}>
+              "text-[15px]"}>
               {headerTitle}
             </h1>
             {!activeGroup && !tab && (
