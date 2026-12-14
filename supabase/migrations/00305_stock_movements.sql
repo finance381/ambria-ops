@@ -1611,17 +1611,19 @@ SELECT 'inventory'::text AS item_source, va.item_id, va.venue_id, SUM(va.qty)::n
 FROM public.venue_allocations va GROUP BY va.item_id, va.venue_id
 UNION ALL
 SELECT 'inventory'::text, i.id, NULL::integer,
-       (i.qty - COALESCE((SELECT SUM(qty) FROM public.venue_allocations WHERE item_id = i.id), 0))::numeric
+       (i.qty - COALESCE(a.alloc_sum, 0))::numeric
 FROM public.inventory_items i
-WHERE (i.qty - COALESCE((SELECT SUM(qty) FROM public.venue_allocations WHERE item_id = i.id), 0)) <> 0
+LEFT JOIN (SELECT item_id, SUM(qty) AS alloc_sum FROM public.venue_allocations GROUP BY item_id) a ON a.item_id = i.id
+WHERE (i.qty - COALESCE(a.alloc_sum, 0)) <> 0
 UNION ALL
 SELECT 'catering_store'::text, csa.item_id, csa.venue_id, SUM(csa.qty)
 FROM public.cs_venue_allocations csa GROUP BY csa.item_id, csa.venue_id
 UNION ALL
 SELECT 'catering_store'::text, c.id, NULL::integer,
-       (COALESCE(c.qty, 0) - COALESCE((SELECT SUM(qty) FROM public.cs_venue_allocations WHERE item_id = c.id), 0))
+       (COALESCE(c.qty, 0) - COALESCE(ca.alloc_sum, 0))
 FROM public.catering_store_items c
-WHERE (COALESCE(c.qty, 0) - COALESCE((SELECT SUM(qty) FROM public.cs_venue_allocations WHERE item_id = c.id), 0)) <> 0;
+LEFT JOIN (SELECT item_id, SUM(qty) AS alloc_sum FROM public.cs_venue_allocations GROUP BY item_id) ca ON ca.item_id = c.id
+WHERE (COALESCE(c.qty, 0) - COALESCE(ca.alloc_sum, 0)) <> 0;
 REVOKE ALL ON public.v_stock_live FROM PUBLIC, authenticated, anon;
 
 -- Opening/In/Out/Transfers/Closing for a date range, one row per
