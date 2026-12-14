@@ -30,10 +30,12 @@ function qtyCell(n, cls) {
   return <span className={cls} data-notranslate>{fmtQty(num)}</span>
 }
 
-// 11 tracks -- name, unit, and 9 figure columns (Opening/In/Out/Transfers
-// in/Transfers out/Closing/Value/Live/Unreconciled). Shared by the header
-// row and every item row so a column and the figures under it can't drift.
-var GRID_COLS = '@lg:grid-cols-[1fr_3.5rem_4.5rem_4.5rem_4.5rem_4.5rem_4.5rem_5.5rem_6rem_5rem_5.5rem]'
+// 12 tracks -- name, unit, dept, and 9 figure columns (Opening/In/Out/
+// Transfers in/Transfers out/Closing/Value/Live/Unreconciled). Shared by
+// the header row and every item row so a column and the figures under it
+// can't drift.
+var GRID_COLS = '@lg:grid-cols-[1fr_3.5rem_6rem_4.5rem_4.5rem_4.5rem_4.5rem_4.5rem_5.5rem_6rem_5rem_5.5rem]'
+var PAGE_SIZE = 25
 var COL_HEAD = 'text-[10px] font-bold uppercase tracking-[0.08em] text-slate-500 text-right whitespace-nowrap'
 
 function InventoryStockSummary({ profile, onBack }) {
@@ -53,6 +55,10 @@ function InventoryStockSummary({ profile, onBack }) {
   var [dateTo, setDateTo] = useState(monthRange.to)
   var [venueFilters, setVenueFilters] = useState([]) // [] = every venue, incl. Unassigned
   var [hideZero, setHideZero] = useState(true)
+  var [filtersOpen, setFiltersOpen] = useState(false)
+  var [subDeptFilters, setSubDeptFilters] = useState([])
+  var [catFilters, setCatFilters] = useState([])
+  var [page, setPage] = useState(0)
   var [expanded, setExpanded] = useState({}) // itemKey -> true
   var [drill, setDrill] = useState(null) // { source, id, name, unit, venueId, venueLabel }
 
@@ -164,25 +170,29 @@ function InventoryStockSummary({ profile, onBack }) {
       return agg
     })
     if (hideZero) out = out.filter(function (a) { return a.hasMovement })
+    if (subDeptFilters.length > 0) out = out.filter(function (a) { return subDeptFilters.indexOf(a.dept || 'Unassigned') !== -1 })
+    if (catFilters.length > 0) out = out.filter(function (a) { return catFilters.indexOf(a.cat || 'Uncategorized') !== -1 })
     out.sort(function (a, b) { return (a.name || '').localeCompare(b.name || '') })
     return out
-  }, [rows, venueFilters, itemMeta, hideZero])
+  }, [rows, venueFilters, itemMeta, hideZero, subDeptFilters, catFilters])
 
-  var categories = useMemo(function () {
-    var byDept = {}
-    grouped.forEach(function (a) {
-      var dept = a.dept || 'Unassigned'
-      if (!byDept[dept]) byDept[dept] = []
-      byDept[dept].push(a)
-    })
-    return Object.keys(byDept).sort().map(function (dept) {
-      var items = byDept[dept]
-      var valueTotal = items.reduce(function (s, a) { return s + a.closing * (a.rate_paise || 0); }, 0)
-      return { dept: dept, items: items, valueTotal: valueTotal }
-    })
-  }, [grouped])
+  var subDeptOptions = useMemo(function () {
+    var seen = {}
+    Object.keys(itemMeta).forEach(function (k) { seen[itemMeta[k].dept || 'Unassigned'] = true })
+    return Object.keys(seen).sort().map(function (d) { return { value: d, label: d } })
+  }, [itemMeta])
 
-  var grandTotal = categories.reduce(function (s, c) { return s + c.valueTotal }, 0)
+  var catOptions = useMemo(function () {
+    var seen = {}
+    Object.keys(itemMeta).forEach(function (k) { seen[itemMeta[k].cat || 'Uncategorized'] = true })
+    return Object.keys(seen).sort().map(function (c) { return { value: c, label: c } })
+  }, [itemMeta])
+
+  var grandTotal = grouped.reduce(function (s, a) { return s + a.closing * (a.rate_paise || 0); }, 0)
+  var totalPages = Math.max(1, Math.ceil(grouped.length / PAGE_SIZE))
+  var pageClamped = Math.min(page, totalPages - 1)
+  var pageRows = grouped.slice(pageClamped * PAGE_SIZE, pageClamped * PAGE_SIZE + PAGE_SIZE)
+  var activeFilterCount = subDeptFilters.length + catFilters.length
 
   var anyOther = grouped.some(function (a) { return !!a.other })
 
@@ -252,7 +262,23 @@ function InventoryStockSummary({ profile, onBack }) {
             className={'h-9 px-3 rounded-xl text-[12.5px] font-bold border whitespace-nowrap ' + (hideZero ? ON : OFF)}>
             Hide no-movement items
           </button>
+          <button type="button" onClick={function () { setFiltersOpen(!filtersOpen) }} aria-pressed={filtersOpen}
+            className={'h-9 px-3 rounded-xl text-[12.5px] font-bold border whitespace-nowrap inline-flex items-center gap-1.5 ' + (filtersOpen || activeFilterCount > 0 ? ON : OFF)}>
+            <Icon name="filter" size={13} />
+            Filters{activeFilterCount > 0 ? ' (' + activeFilterCount + ')' : ''}
+          </button>
         </div>
+
+        {filtersOpen && (
+          <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
+            <div className="min-w-[200px] flex-1">
+              <MultiSearchDropdown items={subDeptOptions} values={subDeptFilters} onChange={setSubDeptFilters} placeholder="All departments" />
+            </div>
+            <div className="min-w-[200px] flex-1">
+              <MultiSearchDropdown items={catOptions} values={catFilters} onChange={setCatFilters} placeholder="All categories" />
+            </div>
+          </div>
+        )}
       </div>
 
       {!includesToday && (
@@ -263,13 +289,14 @@ function InventoryStockSummary({ profile, onBack }) {
 
       {loading ? (
         <div className="text-center py-12 text-sm text-slate-400">Loading…</div>
-      ) : categories.length === 0 ? (
+      ) : grouped.length === 0 ? (
         <div className={CARD + ' py-12 text-center text-sm text-slate-400'}>No stock movement for this range.</div>
       ) : (
         <>
           <div className={'hidden @lg:grid ' + GRID_COLS + ' gap-x-2 px-4'}>
             <span className={COL_HEAD + ' text-left'}>Item</span>
             <span className={COL_HEAD + ' text-left'}>Unit</span>
+            <span className={COL_HEAD + ' text-left'}>Dept</span>
             <span className={COL_HEAD}>Opening</span>
             <span className={COL_HEAD}>In</span>
             <span className={COL_HEAD}>Out</span>
@@ -280,78 +307,89 @@ function InventoryStockSummary({ profile, onBack }) {
             <span className={COL_HEAD}>Live</span>
             <span className={COL_HEAD}>Unreconciled</span>
           </div>
-          {categories.map(function (group) {
-            return (
-              <div key={group.dept} className={CARD + ' overflow-hidden'}>
-                <div className="px-4 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-                  <span className="text-[12px] font-bold uppercase tracking-[0.05em] text-slate-600">{group.dept}</span>
-                  <span className="text-[12.5px] font-bold text-slate-700 tabular-nums" data-notranslate>₹ {formatPaise(group.valueTotal)}</span>
-                </div>
-                <div className="divide-y divide-slate-100">
-                  {group.items.map(function (a) {
-                    var isOpen = !!expanded[a.key]
-                    var multiVenue = a.venues.length > 1 && venueFilters.length !== 1
-                    return (
-                      <div key={a.key}>
-                        <div className={'px-4 py-2.5 @lg:grid ' + GRID_COLS + ' @lg:items-center @lg:gap-x-2'}>
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            {multiVenue && (
-                              <button type="button" onClick={function () { toggleExpand(a.key) }}
-                                className="shrink-0 text-slate-400 hover:text-slate-700">
-                                <Icon name={isOpen ? 'chevronUp' : 'chevronDown'} size={14} />
-                              </button>
-                            )}
-                            <button type="button" onClick={function () {
-                              setDrill({ source: a.source, id: a.id, name: a.name, unit: a.unit, venueId: null, venueLabel: 'All venues' })
-                            }} className="min-w-0 text-left text-[13px] font-semibold text-slate-900 hover:text-indigo-700 truncate">
-                              {a.name}
-                            </button>
-                          </div>
-                          <span className="hidden @lg:block text-[11.5px] text-slate-500">{a.unit || '—'}</span>
-                          <span className="hidden @lg:block text-right">{qtyCell(a.opening, 'text-slate-700')}</span>
-                          <span className="hidden @lg:block text-right">{qtyCell(a.purchase_in, 'text-emerald-700')}</span>
-                          <span className="hidden @lg:block text-right">{qtyCell(-a.req_out, 'text-rose-700')}</span>
-                          <span className="hidden @lg:block text-right">{qtyCell(a.transfer_in, 'text-indigo-700')}</span>
-                          <span className="hidden @lg:block text-right">{qtyCell(-a.transfer_out, 'text-indigo-700')}</span>
-                          <span className="hidden @lg:block text-right font-bold">{qtyCell(a.closing, 'text-slate-900')}</span>
-                          <span className="hidden @lg:block text-right text-[12px] text-slate-600" data-notranslate>₹ {formatPaise(a.closing * (a.rate_paise || 0))}</span>
-                          <span className="hidden @lg:block text-right">{includesToday ? qtyCell(a.live_qty, 'text-slate-700') : <span className="text-slate-300">—</span>}</span>
-                          <span className="hidden @lg:block text-right">
-                            {includesToday && a.unreconciled
-                              ? <span className="text-[12.5px] font-bold text-amber-700 bg-amber-50 rounded-md px-1.5 py-0.5" data-notranslate>{fmtQty(a.unreconciled)}</span>
-                              : <span className="text-slate-300">—</span>}
-                          </span>
-                          {/* Phone: the same figures, stacked, since 10 columns do not fit. */}
-                          <div className="@lg:hidden mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[11.5px] text-slate-600">
-                            <span>Opening <b className="text-slate-900" data-notranslate>{fmtQty(a.opening)}</b></span>
-                            <span>In <b className="text-emerald-700" data-notranslate>{fmtQty(a.purchase_in)}</b></span>
-                            <span>Out <b className="text-rose-700" data-notranslate>{fmtQty(a.req_out)}</b></span>
-                            <span>Transfers <b className="text-indigo-700" data-notranslate>{fmtQty(a.transfer_in)} / {fmtQty(a.transfer_out)}</b></span>
-                            <span>Closing <b className="text-slate-900" data-notranslate>{fmtQty(a.closing)}</b></span>
-                            {includesToday && <span>Live <b className="text-slate-900" data-notranslate>{fmtQty(a.live_qty)}</b></span>}
-                            {includesToday && !!a.unreconciled && <span className="text-amber-700 font-bold">Unreconciled {fmtQty(a.unreconciled)}</span>}
-                          </div>
-                        </div>
-                        {isOpen && a.venues.map(function (v, vi) {
-                          var label = v.venue_id == null ? 'Unassigned' : (venueNameById[v.venue_id] || ('Venue #' + v.venue_id))
-                          return (
-                            <div key={vi} className="pl-9 pr-4 py-1.5 bg-slate-50/60 border-t border-slate-100 flex items-center justify-between text-[11.5px]">
-                              <button type="button" onClick={function () {
-                                setDrill({ source: a.source, id: a.id, name: a.name, unit: a.unit, venueId: v.venue_id, venueLabel: label, unassignedOnly: v.venue_id == null })
-                              }} className="text-slate-600 hover:text-indigo-700 font-semibold">{label}</button>
-                              <span className="text-slate-500" data-notranslate>
-                                Closing {fmtQty(v.closing)}{includesToday ? ' · Live ' + fmtQty(v.live_qty) : ''}
-                              </span>
-                            </div>
-                          )
-                        })}
+          <div className={CARD + ' overflow-hidden'}>
+            <div className="divide-y divide-slate-100">
+              {pageRows.map(function (a) {
+                var isOpen = !!expanded[a.key]
+                var multiVenue = a.venues.length > 1 && venueFilters.length !== 1
+                return (
+                  <div key={a.key}>
+                    <div className={'px-4 py-2.5 @lg:grid ' + GRID_COLS + ' @lg:items-center @lg:gap-x-2'}>
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        {multiVenue && (
+                          <button type="button" onClick={function () { toggleExpand(a.key) }}
+                            className="shrink-0 text-slate-400 hover:text-slate-700">
+                            <Icon name={isOpen ? 'chevronUp' : 'chevronDown'} size={14} />
+                          </button>
+                        )}
+                        <button type="button" onClick={function () {
+                          setDrill({ source: a.source, id: a.id, name: a.name, unit: a.unit, venueId: null, venueLabel: 'All venues' })
+                        }} className="min-w-0 text-left text-[13px] font-semibold text-slate-900 hover:text-indigo-700 truncate">
+                          {a.name}
+                        </button>
                       </div>
-                    )
-                  })}
-                </div>
-              </div>
-            )
-          })}
+                      <span className="hidden @lg:block text-[11.5px] text-slate-500">{a.unit || '—'}</span>
+                      <span className="hidden @lg:block text-[11.5px] text-slate-500 truncate">{a.dept || '—'}</span>
+                      <span className="hidden @lg:block text-right">{qtyCell(a.opening, 'text-slate-700')}</span>
+                      <span className="hidden @lg:block text-right">{qtyCell(a.purchase_in, 'text-emerald-700')}</span>
+                      <span className="hidden @lg:block text-right">{qtyCell(-a.req_out, 'text-rose-700')}</span>
+                      <span className="hidden @lg:block text-right">{qtyCell(a.transfer_in, 'text-indigo-700')}</span>
+                      <span className="hidden @lg:block text-right">{qtyCell(-a.transfer_out, 'text-indigo-700')}</span>
+                      <span className="hidden @lg:block text-right font-bold">{qtyCell(a.closing, 'text-slate-900')}</span>
+                      <span className="hidden @lg:block text-right text-[12px] text-slate-600" data-notranslate>₹ {formatPaise(a.closing * (a.rate_paise || 0))}</span>
+                      <span className="hidden @lg:block text-right">{includesToday ? qtyCell(a.live_qty, 'text-slate-700') : <span className="text-slate-300">—</span>}</span>
+                      <span className="hidden @lg:block text-right">
+                        {includesToday && a.unreconciled
+                          ? <span className="text-[12.5px] font-bold text-amber-700 bg-amber-50 rounded-md px-1.5 py-0.5" data-notranslate>{fmtQty(a.unreconciled)}</span>
+                          : <span className="text-slate-300">—</span>}
+                      </span>
+                      {/* Phone: the same figures, stacked, since 11 columns do not fit. */}
+                      <div className="@lg:hidden mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[11.5px] text-slate-600">
+                        <span>Dept <b className="text-slate-900">{a.dept || '—'}</b></span>
+                        <span>Opening <b className="text-slate-900" data-notranslate>{fmtQty(a.opening)}</b></span>
+                        <span>In <b className="text-emerald-700" data-notranslate>{fmtQty(a.purchase_in)}</b></span>
+                        <span>Out <b className="text-rose-700" data-notranslate>{fmtQty(a.req_out)}</b></span>
+                        <span>Transfers <b className="text-indigo-700" data-notranslate>{fmtQty(a.transfer_in)} / {fmtQty(a.transfer_out)}</b></span>
+                        <span>Closing <b className="text-slate-900" data-notranslate>{fmtQty(a.closing)}</b></span>
+                        {includesToday && <span>Live <b className="text-slate-900" data-notranslate>{fmtQty(a.live_qty)}</b></span>}
+                        {includesToday && !!a.unreconciled && <span className="text-amber-700 font-bold">Unreconciled {fmtQty(a.unreconciled)}</span>}
+                      </div>
+                    </div>
+                    {isOpen && a.venues.map(function (v, vi) {
+                      var label = v.venue_id == null ? 'Unassigned' : (venueNameById[v.venue_id] || ('Venue #' + v.venue_id))
+                      return (
+                        <div key={vi} className="pl-9 pr-4 py-1.5 bg-slate-50/60 border-t border-slate-100 flex items-center justify-between text-[11.5px]">
+                          <button type="button" onClick={function () {
+                            setDrill({ source: a.source, id: a.id, name: a.name, unit: a.unit, venueId: v.venue_id, venueLabel: label, unassignedOnly: v.venue_id == null })
+                          }} className="text-slate-600 hover:text-indigo-700 font-semibold">{label}</button>
+                          <span className="text-slate-500" data-notranslate>
+                            Closing {fmtQty(v.closing)}{includesToday ? ' · Live ' + fmtQty(v.live_qty) : ''}
+                          </span>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+
+          <div className={CARD + ' px-4 py-2.5 flex items-center justify-between flex-wrap gap-2'}>
+            <span className="text-[12px] text-slate-500">
+              Showing {pageClamped * PAGE_SIZE + 1}–{Math.min((pageClamped + 1) * PAGE_SIZE, grouped.length)} of {grouped.length}
+            </span>
+            <div className="flex items-center gap-2">
+              <button type="button" disabled={pageClamped <= 0} onClick={function () { setPage(pageClamped - 1) }}
+                className="h-8 px-3 rounded-lg text-[12.5px] font-bold border border-slate-300 bg-white text-slate-600 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-slate-50">
+                Prev
+              </button>
+              <span className="text-[12px] text-slate-500">Page {pageClamped + 1} of {totalPages}</span>
+              <button type="button" disabled={pageClamped >= totalPages - 1} onClick={function () { setPage(pageClamped + 1) }}
+                className="h-8 px-3 rounded-lg text-[12.5px] font-bold border border-slate-300 bg-white text-slate-600 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-slate-50">
+                Next
+              </button>
+            </div>
+          </div>
 
           <div className={CARD + ' px-4 py-3 flex items-center justify-between'}>
             <span className="text-[12.5px] font-bold text-slate-600">Grand total</span>
