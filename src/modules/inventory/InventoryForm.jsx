@@ -126,6 +126,11 @@ function InventoryForm({ item, prefill, profile, onClose, onSaved, variant }) {
   // one picked from the list. autoHindi marks a Hindi name this filled, so a
   // later change of name replaces it rather than leaving the old one.
   var autoHindi = useRef(false)
+  // Snapshot of this item's allocation rows as loaded, so a save can tell
+  // whether something else (e.g. a fulfilled Store Transfer) moved this
+  // item's stock between venues while the form was open, instead of
+  // blindly overwriting it with the stale split the form loaded.
+  var initialAllocsRef = useRef(null)
   useEffect(function () {
     var n = (name || '').trim()
     if (!n || hiEdited) return
@@ -268,6 +273,7 @@ function InventoryForm({ item, prefill, profile, onClose, onSaved, variant }) {
         supabase.from(allocTbl).select('venue_id, sub_venue_id, sub_department_id, qty').eq('item_id', item.id)
           .then(function (res) {
             var data = res.data || []
+            initialAllocsRef.current = data
             if (data.length > 0) {
               setAllocations(data.map(function (va) {
                 return { department: item.department || '', sub_department_id: va.sub_department_id ? String(va.sub_department_id) : '', venue_id: String(va.venue_id), sub_venue_id: va.sub_venue_id ? String(va.sub_venue_id) : '', qty: String(va.qty) }
@@ -469,6 +475,23 @@ function InventoryForm({ item, prefill, profile, onClose, onSaved, variant }) {
     return { cats: allCats, csId: cateringStoreId }
   }
 
+  // True if any venue/sub-venue/sub-department row's qty for this item has
+  // changed in the DB since the form loaded (added, removed, or a different
+  // qty) -- e.g. a Store Transfer fulfilled while this form sat open.
+  function allocsChangedSinceLoad(freshRows) {
+    var snap = initialAllocsRef.current
+    if (snap == null) return false
+    function keyOf(r) { return r.venue_id + '|' + (r.sub_venue_id || '') + '|' + (r.sub_department_id || '') }
+    var snapMap = {}; snap.forEach(function (r) { snapMap[keyOf(r)] = Number(r.qty) })
+    var freshMap = {}; (freshRows || []).forEach(function (r) { freshMap[keyOf(r)] = Number(r.qty) })
+    var keys = Object.keys(Object.assign({}, snapMap, freshMap))
+    for (var i = 0; i < keys.length; i++) {
+      var a = snapMap[keys[i]] != null ? snapMap[keys[i]] : 0
+      var b = freshMap[keys[i]] != null ? freshMap[keys[i]] : 0
+      if (Math.abs(a - b) > 1e-9) return true
+    }
+    return false
+  }
   function updateAllocation(index, field, value) {
     setAllocations(function (prev) { return prev.map(function (row, i) { if (i !== index) return row; var updated = { ...row, [field]: value }; if (field === 'venue_id') updated.sub_venue_id = ''; if (field === 'department') updated.sub_department_id = ''; return updated }) })
   }
@@ -860,6 +883,10 @@ function InventoryForm({ item, prefill, profile, onClose, onSaved, variant }) {
           try { await logActivity('ITEM_EDIT_MERGE', payload.name + ' → merged into existing (qty +' + (Number(qty) || 0) + ')') } catch (_) {}
         } else {
           // No merge needed — standard update (qty first so allocation trigger passes)
+          var { data: freshAllocs } = await supabase.from(allocTable).select('venue_id, sub_venue_id, sub_department_id, qty').eq('item_id', item.id)
+          if (allocsChangedSinceLoad(freshAllocs)) {
+            throw new Error('This item\'s stock allocations changed since you opened this form (e.g. a Store Transfer moved stock between venues). Close and reopen it to see the current numbers before saving.')
+          }
           var { error: updateError } = await supabase.from(tableName).update(payload).eq('id', item.id)
           if (updateError) throw updateError
           await supabase.from(allocTable).delete().eq('item_id', item.id)
