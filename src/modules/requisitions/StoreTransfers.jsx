@@ -36,7 +36,7 @@ function StoreTransfers({ profile }) {
     setLoading(true)
     var offset = page * PAGE_SIZE
     var q = supabase.from('store_transfers')
-      .select('id, transfer_no, from_venue_id, to_venue_id, transfer_date, status, total_paise, requested_by, requested_at', { count: 'exact' })
+      .select('id, transfer_no, from_venue_id, to_venue_id, transfer_date, status, total_paise, requested_by, requested_at, store_transfer_items(count)', { count: 'exact' })
       .order('transfer_date', { ascending: false })
       .order('id', { ascending: false })
       .range(offset, offset + PAGE_SIZE - 1)
@@ -144,24 +144,28 @@ function StoreTransfers({ profile }) {
             {rows.map(function (r) {
               var badge = STATUS_BADGE[r.status] || STATUS_BADGE.requested
               var names = [venueName(r.from_venue_id), venueName(r.to_venue_id)]
+              var itemCount = (r.store_transfer_items && r.store_transfer_items[0] && r.store_transfer_items[0].count) || 0
               return (
                 <button key={r.id} type="button" onClick={function () { openDetail(r.id) }}
                   className="w-full text-left bg-white border border-slate-200 rounded-xl px-3.5 pt-3 pb-2.5 transition-all duration-200 ease-out hover:border-indigo-300 hover:shadow-[0_10px_24px_-12px_rgba(79,70,229,0.3)]">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
-                        <span className="px-1.5 py-0.5 rounded-md bg-slate-100 text-[12px] font-bold text-slate-700">{venueCode(r.from_venue_id)}</span>
-                        <Icon name="arrowRight" size={13} className="shrink-0 text-slate-400" />
-                        <span className="px-1.5 py-0.5 rounded-md bg-indigo-50 text-[12px] font-bold text-indigo-700">{venueCode(r.to_venue_id)}</span>
+                        <span className="px-2 py-0.5 rounded-md bg-slate-100 text-[13px] font-extrabold text-slate-800">{venueCode(r.from_venue_id)}</span>
+                        <Icon name="arrowRight" size={14} className="shrink-0 text-slate-500" />
+                        <span className="px-2 py-0.5 rounded-md bg-indigo-50 text-[13px] font-extrabold text-indigo-700">{venueCode(r.to_venue_id)}</span>
                       </div>
                       {(names[0] || names[1]) && (
-                        <p className="mt-1 text-[12px] text-slate-500 truncate">{names[0]} → {names[1]}</p>
+                        <p className="mt-1 text-[12.5px] font-semibold text-slate-600 truncate">{names[0]} → {names[1]}</p>
                       )}
                     </div>
-                    <p className="shrink-0 text-[16px] font-bold text-slate-900 tabular-nums">{formatPoints(r.total_paise || 0)}</p>
+                    <div className="shrink-0 text-right">
+                      <p className="text-[17px] font-extrabold text-slate-900 tabular-nums leading-tight">{formatPoints(r.total_paise || 0)}</p>
+                      <p className="mt-0.5 text-[12px] font-semibold text-slate-600 tabular-nums">{itemCount} item{itemCount === 1 ? '' : 's'}</p>
+                    </div>
                   </div>
                   <div className="mt-2 pt-2 border-t border-slate-100 flex items-center justify-between gap-3">
-                    <p className="min-w-0 truncate text-[11.5px] text-slate-400">
+                    <p className="min-w-0 truncate text-[12px] font-medium text-slate-500">
                       {formatDate(r.transfer_date)} · #{r.id}{r.transfer_no ? ' · Slip ' + r.transfer_no : ''}
                     </p>
                     <span className={'shrink-0 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-bold ' + badge.cls}>

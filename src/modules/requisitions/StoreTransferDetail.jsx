@@ -165,19 +165,19 @@ function StoreTransferDetail({ id, profile, onBack }) {
     var v = venueMap[vid]
     return (
       <div className={'min-w-0 flex-1 sm:flex-none sm:w-64 rounded-lg px-3 py-2 ' + tone}>
-        <p className="text-[10.5px] font-semibold uppercase tracking-wide opacity-70">{label}</p>
-        <p className="text-[15px] font-bold leading-tight">{v ? v.code : '#' + vid}</p>
-        {v && <p className="text-[11.5px] leading-snug truncate opacity-80" title={v.name}>{v.name}</p>}
+        <p className="text-[11px] font-bold uppercase tracking-wide opacity-75">{label}</p>
+        <p className="text-[17px] font-extrabold leading-tight">{v ? v.code : '#' + vid}</p>
+        {v && <p className="text-[12.5px] font-semibold leading-snug truncate opacity-90" title={v.name}>{v.name}</p>}
       </div>
     )
   }
   function infoRow(label, value, sub) {
     return (
       <div className="flex items-baseline justify-between gap-3 py-1.5 sm:block sm:py-0">
-        <dt className="shrink-0 text-[12.5px] text-slate-500 sm:text-[11px] sm:font-semibold sm:uppercase sm:tracking-wide sm:text-slate-400">{label}</dt>
-        <dd className="min-w-0 text-right text-[12.5px] text-slate-800 sm:mt-0.5 sm:text-left sm:text-[13.5px]">
-          <span className="font-semibold">{value}</span>
-          {sub && <span className="block text-[11px] text-slate-400">{sub}</span>}
+        <dt className="shrink-0 text-[12.5px] font-medium text-slate-500 sm:text-[11px] sm:font-bold sm:uppercase sm:tracking-wide sm:text-slate-500">{label}</dt>
+        <dd className="min-w-0 text-right text-[13px] text-slate-900 sm:mt-0.5 sm:text-left sm:text-[14px]">
+          <span className="font-bold">{value}</span>
+          {sub && <span className="block text-[11.5px] font-medium text-slate-500">{sub}</span>}
         </dd>
       </div>
     )
@@ -203,7 +203,7 @@ function StoreTransferDetail({ id, profile, onBack }) {
       <div className="bg-white border border-slate-200 rounded-xl p-3.5 sm:p-5 space-y-3">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <h2 className="text-[17px] sm:text-lg font-bold text-slate-900">Store Transfer #{row.id}</h2>
+            <h2 className="text-[18px] sm:text-xl font-extrabold text-slate-900">Store Transfer #{row.id}</h2>
             {row.transfer_no && <p className="text-[12px] text-slate-500">Slip {row.transfer_no}</p>}
           </div>
           <div className="shrink-0 text-right">
@@ -214,8 +214,8 @@ function StoreTransferDetail({ id, profile, onBack }) {
 
         <div className="flex items-stretch gap-2">
           {venueBox(row.from_venue_id, 'From', 'bg-slate-50 text-slate-800')}
-          <div className="shrink-0 self-center w-7 h-7 rounded-full bg-white border border-slate-200 text-slate-400 flex items-center justify-center">
-            <Icon name="arrowRight" size={13} />
+          <div className="shrink-0 self-center w-7 h-7 rounded-full bg-white border border-slate-200 text-slate-500 flex items-center justify-center">
+            <Icon name="arrowRight" size={14} />
           </div>
           {venueBox(row.to_venue_id, 'To', 'bg-indigo-50 text-indigo-900')}
         </div>
