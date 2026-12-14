@@ -6,6 +6,7 @@ import { logActivity } from '../../lib/logger'
 import Icon from '../../components/ui/Icon'
 import ReverseDialog from '../../components/ui/ReverseDialog'
 import Modal from '../../components/ui/Modal'
+import { getReceiptUrl } from '../../lib/uploadHelper'
 
 var STATUS_BADGE = {
   requested: { label: 'Requested', cls: 'bg-amber-50 text-amber-700 border-amber-200' },
@@ -203,6 +204,18 @@ function StoreTransferDetail({ id, profile, onBack }) {
           )}
           {row.remarks && <p className="sm:col-span-2">Remarks: {row.remarks}</p>}
         </div>
+        {(row.image_paths || []).length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {row.image_paths.map(function (p) {
+              var url = getReceiptUrl(p)
+              return (
+                <a key={p} href={url} target="_blank" rel="noreferrer" title="Open photo">
+                  <img src={url} alt="Transfer slip" className="w-16 h-16 object-cover rounded-lg border border-slate-200 hover:border-indigo-300" />
+                </a>
+              )
+            })}
+          </div>
+        )}
         {(row.status === 'fulfilled' || row.status === 'reversed') && (
           <p className="text-[12.5px] text-slate-500 bg-slate-50 border border-slate-100 rounded-lg px-3 py-2">
             Credits {venueMap[row.from_venue_id] ? venueMap[row.from_venue_id].code : row.from_venue_id} {formatPoints(total)} · Debits {venueMap[row.to_venue_id] ? venueMap[row.to_venue_id].code : row.to_venue_id} {formatPoints(total)}
