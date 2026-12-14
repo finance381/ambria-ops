@@ -164,7 +164,7 @@ function StoreTransferDetail({ id, profile, onBack }) {
   function venueBox(vid, label, tone) {
     var v = venueMap[vid]
     return (
-      <div className={'min-w-0 flex-1 rounded-lg px-3 py-2 ' + tone}>
+      <div className={'min-w-0 flex-1 sm:flex-none sm:w-64 rounded-lg px-3 py-2 ' + tone}>
         <p className="text-[10.5px] font-semibold uppercase tracking-wide opacity-70">{label}</p>
         <p className="text-[15px] font-bold leading-tight">{v ? v.code : '#' + vid}</p>
         {v && <p className="text-[11.5px] leading-snug truncate opacity-80" title={v.name}>{v.name}</p>}
@@ -173,9 +173,9 @@ function StoreTransferDetail({ id, profile, onBack }) {
   }
   function infoRow(label, value, sub) {
     return (
-      <div className="flex items-baseline justify-between gap-3 py-1.5">
-        <dt className="shrink-0 text-[12.5px] text-slate-500">{label}</dt>
-        <dd className="min-w-0 text-right text-[12.5px] text-slate-800">
+      <div className="flex items-baseline justify-between gap-3 py-1.5 sm:block sm:py-0">
+        <dt className="shrink-0 text-[12.5px] text-slate-500 sm:text-[11px] sm:font-semibold sm:uppercase sm:tracking-wide sm:text-slate-400">{label}</dt>
+        <dd className="min-w-0 text-right text-[12.5px] text-slate-800 sm:mt-0.5 sm:text-left sm:text-[13.5px]">
           <span className="font-semibold">{value}</span>
           {sub && <span className="block text-[11px] text-slate-400">{sub}</span>}
         </dd>
@@ -220,7 +220,7 @@ function StoreTransferDetail({ id, profile, onBack }) {
           {venueBox(row.to_venue_id, 'To', 'bg-indigo-50 text-indigo-900')}
         </div>
 
-        <dl className="divide-y divide-slate-100 border-t border-slate-100 sm:grid sm:grid-cols-2 sm:gap-x-8 sm:divide-y-0">
+        <dl className="divide-y divide-slate-100 border-t border-slate-100 sm:flex sm:flex-wrap sm:gap-x-12 sm:gap-y-3 sm:pt-3 sm:divide-y-0">
           {infoRow('Transfer date', formatDate(row.transfer_date))}
           {infoRow('Requested by', nameMap[row.requested_by] || '—', formatDateTime(row.requested_at))}
           {(row.status === 'fulfilled' || row.status === 'reversed') && infoRow('Fulfilled by', nameMap[row.fulfilled_by] || '—', formatDateTime(row.fulfilled_at))}
@@ -262,7 +262,7 @@ function StoreTransferDetail({ id, profile, onBack }) {
           <p className="text-[13px] font-bold text-slate-700">Items</p>
           <span className="px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[11px] font-bold tabular-nums">{lines.length}</span>
         </div>
-        <div className="hidden sm:grid grid-cols-[minmax(0,1fr)_140px_80px_100px_110px] gap-2.5 px-1 py-1.5 border-b border-slate-100">
+        <div className="hidden sm:grid grid-cols-[minmax(0,2fr)_minmax(0,1.2fr)_minmax(0,0.6fr)_minmax(0,0.8fr)_minmax(0,0.8fr)] gap-2.5 px-1 py-1.5 border-b border-slate-100">
           <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wide">Item</span>
           <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wide">Department</span>
           <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wide text-right">Qty</span>
@@ -284,7 +284,7 @@ function StoreTransferDetail({ id, profile, onBack }) {
                 </div>
                 <p className="shrink-0 text-[14px] font-bold text-slate-900 tabular-nums">{formatPoints(l.amount_paise)}</p>
               </div>
-              <div className="hidden sm:grid grid-cols-[minmax(0,1fr)_140px_80px_100px_110px] gap-2.5 items-center">
+              <div className="hidden sm:grid grid-cols-[minmax(0,2fr)_minmax(0,1.2fr)_minmax(0,0.6fr)_minmax(0,0.8fr)_minmax(0,0.8fr)] gap-2.5 items-center">
                 <div className="min-w-0">
                   <p className="font-semibold text-[13.5px] text-slate-900 truncate" title={l.item_name}>{l.item_name}</p>
                   <p className="text-[11.5px] text-slate-500">{l.unit} · {meta}
