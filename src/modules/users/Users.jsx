@@ -230,7 +230,6 @@ function Users({ profile }) {
     setEditWalletId(null)
     setEditWalletLocked(false)
     setEditPinInput('')
-    setEditPinRevealed(null)
     setEditPinMsg('')
     setEditPinBusy(false)
     // Bumped unconditionally (even for a pending invite, or when this viewer
