@@ -130,7 +130,7 @@ function StoreTransfers({ profile }) {
       {loadError ? (
         <p className="text-red-600 text-sm text-center py-8">Failed to load: {loadError}</p>
       ) : loading ? (
-        <div className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
           {[0, 1, 2].map(function (i) { return <div key={i} className="h-[92px] rounded-xl bg-white border border-slate-200 animate-pulse" /> })}
         </div>
       ) : rows.length === 0 ? (
@@ -140,14 +140,14 @@ function StoreTransfers({ profile }) {
         </div>
       ) : (
         <>
-          <div className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
             {rows.map(function (r) {
               var badge = STATUS_BADGE[r.status] || STATUS_BADGE.requested
               var names = [venueName(r.from_venue_id), venueName(r.to_venue_id)]
               var itemCount = (r.store_transfer_items && r.store_transfer_items[0] && r.store_transfer_items[0].count) || 0
               return (
                 <button key={r.id} type="button" onClick={function () { openDetail(r.id) }}
-                  className="w-full text-left bg-white border border-slate-200 rounded-xl px-3.5 pt-3 pb-2.5 transition-all duration-200 ease-out hover:border-indigo-300 hover:shadow-[0_10px_24px_-12px_rgba(79,70,229,0.3)]">
+                  className="w-full min-w-0 text-left bg-white border border-slate-200 rounded-xl px-3.5 pt-3 pb-2.5 transition-all duration-200 ease-out hover:border-indigo-300 hover:shadow-[0_10px_24px_-12px_rgba(79,70,229,0.3)]">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
