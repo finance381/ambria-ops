@@ -13,6 +13,7 @@ import SearchField from '../../components/ui/SearchField'
 import Icon from '../../components/ui/Icon'
 import { CARD } from '../../lib/ui'
 import { itemIcon } from '../../lib/itemThumb'
+import InventoryStockSummary from './InventoryStockSummary'
 
 // How many rows a page holds, and the sizes offered. The rows carry a
 // photograph now, so fifty of them is a very long page.
@@ -72,6 +73,13 @@ function InventoryLedger({ profile, deepLinkInventoryItem, onDeepLinkInventoryIt
   var [history, setHistory] = useState([])
   var [loading, setLoading] = useState(true)
   var [selectedItem, setSelectedItem] = useState(null)
+  // 'rates' is this screen's original purchase-history view, left
+  // untouched; 'stock' is the new Stock Movement ledger (00305) -- Opening/
+  // In/Out/Transfers/Closing per item and venue, fed by Purchase receive,
+  // Store Requisition and Store Transfer only (the other ~9 paths that can
+  // change qty aren't instrumented yet, hence that view's "Unreconciled"
+  // column).
+  var [mode, setMode] = useState('rates')
   var [search, setSearch] = useState('')
   var [catFilters, setCatFilters] = useState([])
   var [subCatFilters, setSubCatFilters] = useState([])
@@ -594,6 +602,9 @@ function InventoryLedger({ profile, deepLinkInventoryItem, onDeepLinkInventoryIt
   }
 
   if (!canView) return <div className="text-center py-12 text-sm text-gray-500">You don't have permission to view the Inventory Ledger.</div>
+
+  if (mode === 'stock') return <InventoryStockSummary profile={profile} onBack={function () { setMode('rates') }} />
+
   if (loading) return <div className="text-center py-12 text-sm text-gray-400">Loading...</div>
 
   if (selectedItem) {
@@ -797,6 +808,18 @@ function InventoryLedger({ profile, deepLinkInventoryItem, onDeepLinkInventoryIt
           Items, and this screen is the ledger of what they cost. */}
       <div className={CARD + ' px-4 py-3 space-y-3'}>
         <div className="flex flex-wrap items-center gap-2">
+          <div className="basis-full @lg:basis-auto inline-flex rounded-xl border border-slate-300 bg-slate-50 p-0.5">
+            <button type="button" onClick={function () { setMode('rates') }}
+              className={'px-3 h-8 rounded-[10px] text-[12.5px] font-bold transition-colors ' +
+                (mode === 'rates' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-500 hover:text-slate-700')}>
+              Purchase rates
+            </button>
+            <button type="button" onClick={function () { setMode('stock') }}
+              className={'px-3 h-8 rounded-[10px] text-[12.5px] font-bold transition-colors ' +
+                (mode === 'stock' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-500 hover:text-slate-700')}>
+              Stock summary
+            </button>
+          </div>
           <SearchField
             value={search}
             onChange={function (v) { setSearch(v) }}
