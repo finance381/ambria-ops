@@ -1674,18 +1674,39 @@ BEGIN
     FROM public.stock_movements sm WHERE sm.business_date BETWEEN p_from AND p_to
     GROUP BY sm.item_source, sm.item_id, sm.venue_id
   ),
-  -- Computed once per distinct item (not once per item+venue row, which
-  -- re-ran fn_item_latest_rate's own scan over v_item_purchase_history for
-  -- every venue of every item and risked a statement timeout). The catalog
-  -- fallback columns are aliased -- RETURNS TABLE makes `rate_paise` an
-  -- output variable, so an unqualified reference to a same-named column in
-  -- a correlated subquery is ambiguous and fails on every call.
+  -- fn_item_latest_rate(item_id, item_source) itself scans
+  -- v_item_purchase_history in full on every call -- that view unions
+  -- purchase_order_items with a jsonb_array_elements expansion over every
+  -- expense's item_receipts, and has no indexable item_id (it's a computed
+  -- CASE expression), so there's nothing for Postgres to push the WHERE
+  -- item_id = ... filter into. Calling it once per distinct item (as the
+  -- comment this replaces intended, to at least avoid once per item+venue)
+  -- still re-scans that whole view once per item -- with a few thousand
+  -- catalog items that's a few thousand full scans, which is what actually
+  -- timed out, not the two row-multiplying joins fixed alongside this.
+  -- Replaced with one single DISTINCT ON scan of the view (and of
+  -- stock_batches, fn_item_latest_rate's own fallback), joined once here --
+  -- same tie-break order as the live fn_item_latest_rate (00298): txn_date,
+  -- then logged_at, then source_id, each DESC.
   item_rates AS (
     SELECT ki.item_source, ki.item_id,
-      COALESCE(public.fn_item_latest_rate(ki.item_id, ki.item_source),
-               (CASE WHEN ki.item_source = 'catering_store' THEN (SELECT c.rate_paise FROM public.catering_store_items c WHERE c.id = ki.item_id)
-                     ELSE (SELECT i.rate_paise FROM public.inventory_items i WHERE i.id = ki.item_id) END)) AS rate_paise
+      COALESCE(vph_best.rate_paise, sb_best.rate_paise,
+               (CASE WHEN ki.item_source = 'catering_store' THEN cs.rate_paise ELSE inv.rate_paise END)) AS rate_paise
     FROM (SELECT DISTINCT keys.item_source, keys.item_id FROM keys) ki
+    LEFT JOIN (
+      SELECT DISTINCT ON (v.item_source, v.item_id) v.item_source, v.item_id, v.rate_paise
+      FROM public.v_item_purchase_history v
+      WHERE v.rate_paise IS NOT NULL
+      ORDER BY v.item_source, v.item_id, v.txn_date DESC NULLS LAST, v.logged_at DESC NULLS LAST, v.source_id DESC
+    ) vph_best ON vph_best.item_source = ki.item_source AND vph_best.item_id = ki.item_id
+    LEFT JOIN (
+      SELECT DISTINCT ON (sb.item_source, sb.item_id) sb.item_source, sb.item_id, sb.rate_paise
+      FROM public.stock_batches sb
+      WHERE sb.rate_paise IS NOT NULL
+      ORDER BY sb.item_source, sb.item_id, sb.created_at DESC
+    ) sb_best ON sb_best.item_source = ki.item_source AND sb_best.item_id = ki.item_id
+    LEFT JOIN public.catering_store_items cs ON ki.item_source = 'catering_store' AND cs.id = ki.item_id
+    LEFT JOIN public.inventory_items inv ON ki.item_source = 'inventory' AND inv.id = ki.item_id
   )
   SELECT
     k.item_source, k.item_id, k.venue_id,
