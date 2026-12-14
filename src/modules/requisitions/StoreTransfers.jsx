@@ -16,7 +16,27 @@ var STATUS_BADGE = {
   reversed: { label: 'Reversed', cls: 'bg-rose-50 text-rose-700', dot: 'bg-rose-500' },
 }
 
+// iOS Safari ignores minimum-scale while the fingers are down: a pinch-out
+// shrinks the whole page into a corner and only springs back on release.
+// Its gesture events report the pinch scale, so a pinch that would go below
+// 1x is cancelled; pinching in to zoom still works.
+function useNoPinchOut() {
+  useEffect(function () {
+    function block(e) {
+      var vs = window.visualViewport ? window.visualViewport.scale : 1
+      if (e.scale < 1 && vs <= 1.01) e.preventDefault()
+    }
+    document.addEventListener('gesturestart', block, { passive: false })
+    document.addEventListener('gesturechange', block, { passive: false })
+    return function () {
+      document.removeEventListener('gesturestart', block)
+      document.removeEventListener('gesturechange', block)
+    }
+  }, [])
+}
+
 function StoreTransfers({ profile }) {
+  useNoPinchOut()
   var canFulfil = hasPerm(profile?.permsNew, 'procurement.store_transfers.fulfil')
   var [view, setView] = useState('list')
   var [detailId, setDetailId] = useState(null)
