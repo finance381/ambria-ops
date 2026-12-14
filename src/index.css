@@ -75,6 +75,10 @@
      and the sticky header would stop sticking. */
   html, body { overflow-x: clip; }
 
+  /* No two-finger or double-tap zoom anywhere: scrolling only. The reason
+     is in lib/noPinchOut.js, which cancels the same gesture in script. */
+  html { touch-action: pan-x pan-y; }
+
   body {
     background-color: var(--color-canvas);
     color: var(--color-slate-900);

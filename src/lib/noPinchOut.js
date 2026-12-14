@@ -1,29 +1,18 @@
-// iOS Safari ignores the viewport's minimum-scale while the fingers are
-// down: a pinch-out shrinks the whole app into a corner of the screen (and
-// from a page already zoomed in it goes straight past 1x), springing back
-// only on release. Safari reports the pinch's scale relative to where it
-// started on both its gesture events and its two-finger touchmoves, so the
-// zoom a pinch would land on is the starting zoom times that; anything that
-// would go below 1x is cancelled on both. Zooming in, and back out to 1x,
-// still work. Other browsers never set event.scale, so this does nothing
-// there. Installed once, at the document.
+// Two-finger zoom is off across the app. iOS Safari ignores the viewport's
+// minimum-scale and user-scalable while the fingers are down, so a pinch
+// could shrink the whole app into a corner of the screen; cancelling only
+// the pinch-out half was not enough, because once Safari has started a zoom
+// (a pinch in) it owns the rest of that gesture and the way back out can no
+// longer be cancelled. So the pinch is cancelled before it starts: on
+// Safari's gesture events and on every two-finger touchmove. `touch-action:
+// pan-x pan-y` on <html> (index.css) says the same thing to the browser
+// itself. One-finger scrolling is untouched. Installed once, at the document.
 export function initNoPinchOut() {
   if (typeof document === 'undefined') return
-  var startScale = 1
-  function current() { return window.visualViewport ? window.visualViewport.scale : 1 }
-  function wouldShrink(scale) { return typeof scale === 'number' && startScale * scale < 0.999 }
-
-  document.addEventListener('touchstart', function (e) {
-    if (e.touches.length >= 2) startScale = current()
-  }, { passive: true })
+  function cancel(e) { if (e.cancelable) e.preventDefault() }
+  document.addEventListener('gesturestart', cancel, { passive: false })
+  document.addEventListener('gesturechange', cancel, { passive: false })
   document.addEventListener('touchmove', function (e) {
-    if (e.touches.length >= 2 && wouldShrink(e.scale)) e.preventDefault()
-  }, { passive: false })
-  document.addEventListener('gesturestart', function (e) {
-    startScale = current()
-    if (wouldShrink(e.scale)) e.preventDefault()
-  }, { passive: false })
-  document.addEventListener('gesturechange', function (e) {
-    if (wouldShrink(e.scale)) e.preventDefault()
+    if (e.touches.length >= 2) cancel(e)
   }, { passive: false })
 }
