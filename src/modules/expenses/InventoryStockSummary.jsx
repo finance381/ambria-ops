@@ -34,7 +34,7 @@ function qtyCell(n, cls) {
 // in/Transfers out/Closing/Value/Live/Unreconciled). Shared by the header
 // row and every item row so a column and the figures under it can't drift.
 var GRID_COLS = '@lg:grid-cols-[1fr_3.5rem_4.5rem_4.5rem_4.5rem_4.5rem_4.5rem_5.5rem_6rem_5rem_5.5rem]'
-var COL_HEAD = 'text-[10px] font-bold uppercase tracking-[0.08em] text-slate-500 text-right'
+var COL_HEAD = 'text-[10px] font-bold uppercase tracking-[0.08em] text-slate-500 text-right whitespace-nowrap'
 
 function InventoryStockSummary({ profile, onBack }) {
   var refData = useReferenceData()
@@ -63,15 +63,24 @@ function InventoryStockSummary({ profile, onBack }) {
   useEffect(function () {
     async function loadMeta() {
       var results = await Promise.all([
-        fetchAll(supabase.from('inventory_items').select('id, name, unit, categories(name)')),
-        fetchAll(supabase.from('catering_store_items').select('id, name, unit, categories(name)')),
+        fetchAll(supabase.from('inventory_items').select('id, name, unit, categories(name, sub_department_id)')),
+        fetchAll(supabase.from('catering_store_items').select('id, name, unit, categories(name, sub_department_id)')),
+        fetchAll(supabase.from('sub_departments').select('id, name, code')),
       ])
+      var subDeptById = {}
+      ;(results[2] || []).forEach(function (sd) { subDeptById[sd.id] = (sd.code ? sd.code + ' — ' : '') + sd.name })
       var m = {}
       ;(results[0] || []).forEach(function (r) {
-        m['inventory:' + r.id] = { name: r.name || '', unit: r.unit || '', cat: (r.categories && r.categories.name) || 'Uncategorized' }
+        m['inventory:' + r.id] = {
+          name: r.name || '', unit: r.unit || '', cat: (r.categories && r.categories.name) || 'Uncategorized',
+          dept: (r.categories && subDeptById[r.categories.sub_department_id]) || 'Unassigned'
+        }
       })
       ;(results[1] || []).forEach(function (r) {
-        m['catering_store:' + r.id] = { name: r.name || '', unit: r.unit || '', cat: (r.categories && r.categories.name) || 'Uncategorized' }
+        m['catering_store:' + r.id] = {
+          name: r.name || '', unit: r.unit || '', cat: (r.categories && r.categories.name) || 'Uncategorized',
+          dept: (r.categories && subDeptById[r.categories.sub_department_id]) || 'Unassigned'
+        }
       })
       setItemMeta(m)
     }
@@ -145,10 +154,11 @@ function InventoryStockSummary({ profile, onBack }) {
     })
     var out = Object.keys(byItem).map(function (k) {
       var agg = byItem[k]
-      var meta = itemMeta[k] || { name: '(item #' + agg.id + ')', unit: '', cat: 'Uncategorized' }
+      var meta = itemMeta[k] || { name: '(item #' + agg.id + ')', unit: '', cat: 'Uncategorized', dept: 'Unassigned' }
       agg.name = meta.name
       agg.unit = meta.unit
       agg.cat = meta.cat
+      agg.dept = meta.dept
       agg.unreconciled = agg.live_qty - agg.closing
       agg.hasMovement = !!(agg.opening || agg.purchase_in || agg.req_out || agg.transfer_in || agg.transfer_out || agg.other || agg.closing || agg.live_qty)
       return agg
@@ -159,16 +169,16 @@ function InventoryStockSummary({ profile, onBack }) {
   }, [rows, venueFilters, itemMeta, hideZero])
 
   var categories = useMemo(function () {
-    var byCat = {}
+    var byDept = {}
     grouped.forEach(function (a) {
-      var cat = a.cat || 'Uncategorized'
-      if (!byCat[cat]) byCat[cat] = []
-      byCat[cat].push(a)
+      var dept = a.dept || 'Unassigned'
+      if (!byDept[dept]) byDept[dept] = []
+      byDept[dept].push(a)
     })
-    return Object.keys(byCat).sort().map(function (cat) {
-      var items = byCat[cat]
+    return Object.keys(byDept).sort().map(function (dept) {
+      var items = byDept[dept]
       var valueTotal = items.reduce(function (s, a) { return s + a.closing * (a.rate_paise || 0); }, 0)
-      return { cat: cat, items: items, valueTotal: valueTotal }
+      return { dept: dept, items: items, valueTotal: valueTotal }
     })
   }, [grouped])
 
@@ -263,8 +273,8 @@ function InventoryStockSummary({ profile, onBack }) {
             <span className={COL_HEAD}>Opening</span>
             <span className={COL_HEAD}>In</span>
             <span className={COL_HEAD}>Out</span>
-            <span className={COL_HEAD}>Transfers in</span>
-            <span className={COL_HEAD}>Transfers out</span>
+            <span className={COL_HEAD}>Trf in</span>
+            <span className={COL_HEAD}>Trf out</span>
             <span className={COL_HEAD}>Closing</span>
             <span className={COL_HEAD}>Value ₹</span>
             <span className={COL_HEAD}>Live</span>
@@ -272,9 +282,9 @@ function InventoryStockSummary({ profile, onBack }) {
           </div>
           {categories.map(function (group) {
             return (
-              <div key={group.cat} className={CARD + ' overflow-hidden'}>
+              <div key={group.dept} className={CARD + ' overflow-hidden'}>
                 <div className="px-4 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-                  <span className="text-[12px] font-bold uppercase tracking-[0.05em] text-slate-600">{group.cat}</span>
+                  <span className="text-[12px] font-bold uppercase tracking-[0.05em] text-slate-600">{group.dept}</span>
                   <span className="text-[12.5px] font-bold text-slate-700 tabular-nums" data-notranslate>₹ {formatPaise(group.valueTotal)}</span>
                 </div>
                 <div className="divide-y divide-slate-100">
