@@ -1673,7 +1673,7 @@ BEGIN
       COALESCE(public.fn_item_latest_rate(ki.item_id, ki.item_source),
                (CASE WHEN ki.item_source = 'catering_store' THEN (SELECT c.rate_paise FROM public.catering_store_items c WHERE c.id = ki.item_id)
                      ELSE (SELECT i.rate_paise FROM public.inventory_items i WHERE i.id = ki.item_id) END)) AS rate_paise
-    FROM (SELECT DISTINCT item_source, item_id FROM keys) ki
+    FROM (SELECT DISTINCT keys.item_source, keys.item_id FROM keys) ki
   )
   SELECT
     k.item_source, k.item_id, k.venue_id,

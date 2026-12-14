@@ -89,6 +89,7 @@ function makeEntry() {
     // which is where turning it on belongs.
     isItemPurchase: false,
     items: [],
+    itemsVenueId: '',
     _itemAddQuery: '',
     paymentCreditRupees: '',  // vendor-credit total (rupees). Cash = amount - credit.
     payWithCash: false,       // cash leg toggle (only when credit > 0)
@@ -235,6 +236,14 @@ function hydrateEntry(exp) {
     }
   }) : []
 
+  // One venue applies to every item under this entry (the common case --
+  // a single purchase line going to one store). Carried as venue_id on
+  // every item_receipts row server-side (00310), so reading any one of
+  // them back (they're always written identically) recovers the entry-level
+  // selection on edit.
+  var itemsVenueIdFromMeta = (Array.isArray(meta.item_receipts) && meta.item_receipts[0] && meta.item_receipts[0].venue_id)
+    ? String(meta.item_receipts[0].venue_id) : ''
+
   var isItemP = !!exp.item_receipt_status || itemsFromMeta.length > 0
 
   // Locking item details on edit is only meant to protect items a receiver
@@ -266,6 +275,7 @@ function hydrateEntry(exp) {
     isItemPurchase: isItemP,
     itemsLocked: itemsLocked,
     items: isItemP ? itemsFromMeta : [],
+    itemsVenueId: itemsVenueIdFromMeta,
     _itemAddQuery: '',
     showAllocations: allocs.length > 1 || allocs.some(function (a) { return !!a.venueId || !!a.eventId }),
     paymentCreditRupees: exp.payment_credit_paise ? String(exp.payment_credit_paise / 100) : '',
@@ -1954,6 +1964,7 @@ function ExpenseForm({ profile, walletBalance, editExp, onDone, inAdmin, onCance
               notes: (im.itemNotes || '').trim() || null,
               rate_paise: Math.round(rateN * 100),
               line_total_paise: Math.round(qtyN * rateN * 100),
+              venue_id: e0.itemsVenueId ? Number(e0.itemsVenueId) : null,
               // These three only ever get set once an item has actually been
               // received into inventory — editing the form never touches
               // them, and itemsLocked already prevents editing items at all
@@ -2161,6 +2172,7 @@ function ExpenseForm({ profile, walletBalance, editExp, onDone, inAdmin, onCance
                 notes: (im.itemNotes || '').trim() || null,
                 rate_paise: Math.round(rateN * 100),
                 line_total_paise: Math.round(qtyN * rateN * 100),
+                venue_id: e.itemsVenueId ? Number(e.itemsVenueId) : null,
                 resulting_item_id: null,
                 received_by: null,
                 received_at: null,
@@ -2964,6 +2976,18 @@ function ExpenseForm({ profile, walletBalance, editExp, onDone, inAdmin, onCance
                                 </div>
                               </button>
                             </div>
+
+                            {entry.isItemPurchase && (
+                              <div className="mt-3">
+                                <label htmlFor={'items-venue-' + idx} className="block text-[11px] font-semibold text-slate-600 mb-1">These items go to venue <span className="text-slate-500">(optional — Unassigned if left blank)</span></label>
+                                <SmartSelect id={'items-venue-' + idx} value={entry.itemsVenueId} disabled={entry.itemsLocked}
+                                  onChange={function (e) { updateEntry(idx, 'itemsVenueId', e.target.value) }}
+                                  className="w-full px-3 py-2.5 bg-white border border-slate-200 rounded-xl text-[13px] text-slate-900 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 hover:border-slate-300 disabled:bg-slate-50 disabled:text-slate-400" style={{ fontSize: '16px' }}>
+                                  <option value="">No venue (Unassigned)</option>
+                                  {venues.map(function (v) { return <option key={v.id} value={String(v.id)}>{(v.code ? v.code + ' — ' : '') + v.name}</option> })}
+                                </SmartSelect>
+                              </div>
+                            )}
 
                             {entry.isItemPurchase && entry.itemsLocked && (
                               <div className="mt-3 mb-2 p-2 rounded-lg bg-amber-50 border border-amber-200">
