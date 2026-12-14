@@ -144,6 +144,14 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
   }, [])
 
   var [entryDate, setEntryDate] = useState('')
+  // Which venue's store this requisition draws stock from -- new, feeds the
+  // Stock Movement ledger (migration 00305). Required so "In/Out" per venue
+  // means something; prefilled from the user's own venue(s) the same way
+  // StoreTransferForm.jsx does (profile.venue_ids[0] -- profiles has no
+  // default_venue_id column, despite the scope-note in permissions.js).
+  var [venueId, setVenueId] = useState(function () {
+    return profile && profile.venue_ids && profile.venue_ids.length ? String(profile.venue_ids[0]) : ''
+  })
   // When the function this requisition's consumption was actually for ran —
   // separate from entryDate (when this form is being filled in, which is
   // often a day or more later). Drives the contract list below; not its own
@@ -327,13 +335,14 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
     if (!editId) return
     setLoadingExisting(true)
     Promise.all([
-      supabase.from('store_requisitions').select('date_from, date_to, event_ids, requisition_no, casual_slip_paths').eq('id', editId).single(),
+      supabase.from('store_requisitions').select('date_from, date_to, event_ids, requisition_no, casual_slip_paths, venue_id').eq('id', editId).single(),
       supabase.from('store_requisition_dept_rows').select('id, department_id, sub_department_id, section, remarks, req_no, req_image_paths, sort_order').eq('store_requisition_id', editId).order('sort_order'),
     ]).then(function (res) {
       var reqRow = res[0].data
       var drRows = res[1].data || []
       if (reqRow) {
         setEntryDate(reqRow.date_from); setRequisitionNo(reqRow.requisition_no || ''); setSelectedEventIds(reqRow.event_ids || [])
+        setVenueId(reqRow.venue_id != null ? String(reqRow.venue_id) : '')
         setCasualSlips((reqRow.casual_slip_paths || []).map(function (p, i) {
           return { id: i + 1, file: null, path: p, previewUrl: imagePublicUrl(p) }
         }))
@@ -959,11 +968,16 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
 
   var grandTotal = deptRows.reduce(function (s, r) { return s + rowTotal(r) }, 0)
 
-  var canSubmit = entryDate && deptRows.length > 0 &&
+  // inventory_items.qty is an integer column -- a fractional requisition
+  // line on one would silently round on write, and the new stock-movement
+  // row would then disagree with what the catalog actually recorded.
+  function inventoryQtyOk(l) { return l.itemSource !== 'inventory' || Number(l.qty) === Math.trunc(Number(l.qty)) }
+
+  var canSubmit = entryDate && !!venueId && deptRows.length > 0 &&
     deptRows.every(function (r) {
       return r.departmentId && r.subDepartmentId &&
         (r.inventoryRows.length > 0 || r.casualRows.length > 0 || (r.addExpenseRows || []).length > 0 || (r.expenseRows || []).length > 0) &&
-        r.inventoryRows.every(function (l) { return Number(l.qty) > 0 }) &&
+        r.inventoryRows.every(function (l) { return Number(l.qty) > 0 && inventoryQtyOk(l) }) &&
         r.casualRows.every(function (l) { return Number(l.qty) > 0 }) &&
         (r.addExpenseRows || []).every(function (l) { return l.expense_type_id && Number(l.qty) > 0 && Number(l.amountPaise) > 0 }) &&
         (r.expenseRows || []).every(function (l) { return l.expense_type_id && Number(l.amountRupees) > 0 })
@@ -972,6 +986,7 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
   // under the button instead of leaving a dead button to guess at.
   var submitBlocker = (function () {
     if (!entryDate) return 'Pick the entry date.'
+    if (!venueId) return 'Pick the venue this is drawing stock from.'
     if (deptRows.length === 0) return 'Add a dept row.'
     for (var i = 0; i < deptRows.length; i++) {
       var r = deptRows[i]
@@ -980,6 +995,7 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
       if (!r.subDepartmentId) return tag + 'pick a sub-department.'
       if (r.inventoryRows.length === 0 && r.casualRows.length === 0 && (r.addExpenseRows || []).length === 0 && (r.expenseRows || []).length === 0) return tag + 'add an item, a casual, an expense or a credit.'
       if (!r.inventoryRows.every(function (l) { return Number(l.qty) > 0 })) return tag + 'every item needs a quantity.'
+      if (!r.inventoryRows.every(inventoryQtyOk)) return tag + 'inventory items must be requisitioned in whole numbers.'
       if (!r.casualRows.every(function (l) { return Number(l.qty) > 0 })) return tag + 'every casual needs a quantity.'
       if (!(r.addExpenseRows || []).every(function (l) { return l.expense_type_id && Number(l.qty) > 0 && Number(l.amountPaise) > 0 })) return tag + 'each added expense needs a type, a quantity and an amount.'
       if (!(r.expenseRows || []).every(function (l) { return l.expense_type_id && Number(l.amountRupees) > 0 })) return tag + 'each credit needs a type and an amount.'
@@ -1050,8 +1066,8 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
         }
       })
       var res = editId
-        ? await supabase.rpc('rpc_update_store_requisition', { p_id: editId, p_date_from: entryDate, p_date_to: entryDate, p_dept_rows: payload, p_event_ids: selectedEventIds, p_requisition_no: requisitionNo, p_casual_slip_paths: finalCasualSlipPaths })
-        : await supabase.rpc('rpc_submit_store_requisition', { p_date_from: entryDate, p_date_to: entryDate, p_dept_rows: payload, p_event_ids: selectedEventIds, p_requisition_no: requisitionNo, p_casual_slip_paths: finalCasualSlipPaths })
+        ? await supabase.rpc('rpc_update_store_requisition', { p_id: editId, p_date_from: entryDate, p_date_to: entryDate, p_dept_rows: payload, p_event_ids: selectedEventIds, p_requisition_no: requisitionNo, p_casual_slip_paths: finalCasualSlipPaths, p_venue_id: Number(venueId) })
+        : await supabase.rpc('rpc_submit_store_requisition', { p_date_from: entryDate, p_date_to: entryDate, p_dept_rows: payload, p_event_ids: selectedEventIds, p_requisition_no: requisitionNo, p_casual_slip_paths: finalCasualSlipPaths, p_venue_id: Number(venueId) })
       if (res.error) { setSaving(false); setError(res.error.message); return }
       if (removedPathsRef.current.length > 0) {
         try { await supabase.storage.from('receipts').remove(removedPathsRef.current) } catch (_) {}
@@ -1704,6 +1720,17 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
                   onChange={function (v) { setEntryDate(v) }} />
               )
             })()}
+          </div>
+          <div>
+            <label className={LABEL}>Venue{REQ}</label>
+            <SmartSelect value={venueId} onChange={function (e) { setVenueId(e.target.value) }} className={CTRL}>
+              <option value="">Select venue</option>
+              {/* The RPC rejects an inactive venue, so only active ones are offered --
+                  except whichever one this record already has, so an edit doesn't
+                  silently blank out a venue that was deactivated after the fact. */}
+              {venues.filter(function (v) { return v.active !== false || String(v.id) === String(venueId) })
+                .map(function (v) { return <option key={v.id} value={v.id}>{v.code || v.name}</option> })}
+            </SmartSelect>
           </div>
           <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-3 items-start">
             <div className="min-w-0">
