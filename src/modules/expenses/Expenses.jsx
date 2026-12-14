@@ -551,7 +551,7 @@ function Expenses({ profile, masterMode, inAdmin, deepLinkExpense, onDeepLinkHan
             row with the draft-restore prompt, which only the form knows about. */}
         {/* Which mode you are in, and the way out. It was a 10px caps line and
             a text link — the smallest type on the page carrying the only exit. */}
-        <div className={"flex items-center justify-between gap-3 px-3.5 py-2.5 sm:py-3 rounded-2xl bg-white/70 border border-indigo-100 shadow-[0_1px_2px_rgba(15,23,42,0.04)]" +
+        <div className={"flex items-center justify-between gap-3 px-3.5 py-2.5 sm:py-3 rounded-2xl bg-white border border-indigo-100 shadow-[0_1px_2px_rgba(15,23,42,0.04)]" +
           (inAdmin ? " hidden" : "")}>
           <div className="flex items-center gap-3 min-w-0">
             <span className="shrink-0 w-9 h-9 rounded-xl bg-indigo-600 text-white inline-flex items-center justify-center shadow-[0_2px_6px_rgba(79,70,229,0.30)]">
@@ -586,7 +586,7 @@ function Expenses({ profile, masterMode, inAdmin, deepLinkExpense, onDeepLinkHan
   // (already reset to a blank success state) sitting frozen for that gap.
   // ═══════════════════════════════════════════════
   if (view === 'saving') {
-    var skelCard = inAdmin ? CARD : "ambria-glass-card rounded-2xl"
+    var skelCard = CARD
     return (
       <div className={"space-y-3" + (inAdmin ? "" : " -mx-4 px-4 -mt-4 pt-4 -mb-8 pb-8 min-h-[calc(100dvh-3.5rem)]")}>
         {[0, 1, 2, 3].map(function (i) {
@@ -649,11 +649,9 @@ function Expenses({ profile, masterMode, inAdmin, deepLinkExpense, onDeepLinkHan
   }
 
 
-  // The phone shell draws artwork behind this screen, so its surfaces are
-  // frosted rather than solid white — seven opaque rectangles would blank out
-  // the thing they are sitting on. Admin keeps solid cards: the ground there
-  // is different and a table of amounts should not be read through glass.
-  var glass = !inAdmin
+  // Solid cards everywhere: the page sits on the plain app ground, the same as
+  // every other screen, so there is nothing behind them to show through.
+  var glass = false
 
   // Whether anything is narrowing the list. An empty list means two very
   // different things — nothing logged yet, or nothing matching — and offering

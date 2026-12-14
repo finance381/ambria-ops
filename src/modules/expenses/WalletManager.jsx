@@ -17,12 +17,6 @@ import { useAudioRecorder } from '../../hooks/useAudioRecorder'
 import { generateCollectionReceiptPdf } from '../../lib/pdfReceipt'
 import { loadFunctionPickerPool, buildDeptContractBuckets, loadFullContractPool, resolveContractPool } from '../../lib/functionPicker'
 import { isLmsRowCancelled, fetchConsolidatedContractBalance, rememberLmsCollected } from '../../lib/contractBalance'
-// Imported rather than read out of public/, for the same reasons PageBackdrop
-// gives: the base path is handled for us, and the content hash means a new
-// backdrop is never served from a stale cache. It was a 1.05MB PNG; as WebP at
-// quality 92 the same artwork is 23KB, which is why it used to be visibly
-// absent for a moment every time the wallet opened.
-import walletBg from '../../assets/wallet-bg.webp'
 import { registerPdfFont } from '../../lib/pdfFont'
 import { openOrSharePdf } from '../../lib/pdfOutput'
 import { plainParticularsLines, plainDateLines, makeStatementCellHooks } from '../../lib/pdfStatementTable'
@@ -45,19 +39,6 @@ var SORT_LABELS = {
   activity: 'Recent activity',
 }
 
-// The artwork every wallet screen sits on. It was inline in the list view,
-// so opening a wallet dropped you onto flat grey — the same screen, minus
-// its ground.
-//
-// fixed, so it holds still while the rows scroll. -z-10 works because the
-// phone shell root is relative + isolate; without that stacking context it
-// falls behind the body and disappears.
-//
-// 100% auto, not cover: cover sizes against both axes, and a fixed element
-// on a phone changes height every time the URL bar hides — which rescaled
-// the image mid-scroll and read as a zoom. Width cannot change while
-// scrolling, so sizing to it makes that impossible. The colour finishes the
-// bottom of a tall screen, where a width-sized image no longer reaches.
 // A proof photo, and what to show when there is not one after all.
 //
 // A storage object that 404s — deleted, or never uploaded because the
@@ -115,50 +96,12 @@ function ProofThumb({ url, label, tone, onOpen }) {
   )
 }
 
-// The artwork's own bottom edge, read off the file: a dark sliver at one side,
-// a wash of #ecf0fd–#f4f6fe across the middle, and the leaf at the other. Laid
-// out left to right it continues the picture downwards, so the artwork can stop
-// where it stops and the screen still ends in the colours it was ending in.
-var WALLET_BG_FOOT = 'linear-gradient(to right, ' + [
-  '#a7b6ce 0%', '#edf0fd 4%', '#f4f6fe 25%', '#eef2fd 42%',
-  '#ecf0fd 60%', '#ecf0fe 90%', '#a2bbaf 95%', '#8baa9c 100%',
-].join(', ') + ')'
-
 // EventDatePicker draws its own bordered box. Inside the shared pill that is a
 // border within a border, so the trigger is flattened to just its contents —
 // inline, because these have to beat the classes the component sets itself.
 var DATE_TRIGGER = {
   border: 0, background: 'transparent', borderRadius: 0,
   padding: '12px 10px 12px 12px',
-}
-
-function WalletBackdrop({ inAdmin }) {
-  // Nothing on the desktop. The wallet is one tab of Finance and the others
-  // are plain, so a ground here made this one screen look like it belonged to
-  // a different section.
-  if (inAdmin) return null
-  return (
-    // Two pieces stacked, the foot taking whatever the artwork leaves. As
-    // background layers the foot was painted across the whole element and the
-    // artwork over the top of it, so until the artwork arrived — and it is a
-    // megabyte — the edge colours it continues were the entire screen: a dark
-    // stripe down one side and a green one down the other. It can only ever be
-    // the part below the artwork, so it is laid out as that part.
-    //
-    // Nothing here is measured against height. The artwork is as wide as the
-    // element and as tall as its own proportions make it, so the element
-    // growing taller when the address bar retracts cannot resize it — that
-    // rescaling, over and over as the bar slid in and out, was the background
-    // appearing to zoom while the page scrolled. aspect-ratio means the box is
-    // the right size before the file is there rather than after, which is what
-    // keeps the foot at the foot while it loads.
-    <div aria-hidden="true" className="pointer-events-none fixed inset-0 -z-10 flex flex-col overflow-hidden"
-      style={{ backgroundColor: '#ecf0fd' }}>
-      <img src={walletBg} alt="" fetchpriority="high" decoding="async"
-        className="w-full shrink-0" style={{ aspectRatio: '977 / 1609' }} />
-      <div className="flex-1" style={{ backgroundImage: WALLET_BG_FOOT }} />
-    </div>
-  )
 }
 
 import VoiceInput from '../../components/ui/VoiceInput'
@@ -304,6 +247,8 @@ var REF_TYPE_LABELS = {
   po_return: 'PO Return',
   ledger_reversal: 'Reversal',
   salary_payout_cancel: 'Salary Payout Cancel',
+  extra_plate_collection: 'Extra Plates',
+  extra_plate_cancel: 'Extra Plates Cancel',
 }
 
 // The shape is shared and the tone is the kind's own — written once each,
@@ -330,6 +275,8 @@ var REF_TYPE_TONES = {
   vendor_deduction: 'text-amber-700 border-amber-300',
   salary_payment: 'text-red-700 border-red-300',
   salary_adjustment: 'text-amber-700 border-amber-300',
+  extra_plate_collection: 'text-emerald-700 border-emerald-300',
+  extra_plate_cancel: 'text-rose-700 border-rose-300',
 }
 
 // The glyph and tint for a row's leading square. Same families as the chip
@@ -353,6 +300,8 @@ var REF_TYPE_MARKS = {
   vendor_deduction:  { icon: 'creditCard', tone: 'bg-amber-50 text-amber-600' },
   salary_payment:    { icon: 'bank',       tone: 'bg-red-50 text-red-600' },
   salary_adjustment: { icon: 'bank',       tone: 'bg-amber-50 text-amber-600' },
+  extra_plate_collection: { icon: 'utensils', tone: 'bg-emerald-50 text-emerald-600' },
+  extra_plate_cancel: { icon: 'close', tone: 'bg-rose-50 text-rose-600' },
 }
 
 
@@ -4922,7 +4871,6 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     return (
       <div className="@container">
         <div className="space-y-4 max-w-md mx-auto">
-          <WalletBackdrop inAdmin={inAdmin} />
           {(isAdmin || isAuditor) && (
             <button type="button" onClick={handleBack}
               className="inline-flex items-center gap-1.5 h-8 -ml-1 px-2 rounded-lg text-[13px] font-bold text-indigo-600 hover:bg-indigo-50 transition-colors">
@@ -4990,7 +4938,6 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     return (
       <div className="@container">
       <div className="space-y-4 max-w-2xl mx-auto @3xl:max-w-none">
-        <WalletBackdrop inAdmin={inAdmin} />
         <div className="space-y-2">
           {inAdmin && (
             <button type="button" onClick={handleBack}
@@ -5117,7 +5064,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
               <p className="mt-1 text-[12px] text-slate-500 leading-snug">Collecting cash or receiving a transfer will show up here.</p>
             </div>
           ) : (
-            <div className="space-y-2">
+            <div className="bg-white border border-slate-200 rounded-2xl shadow-[0_1px_2px_rgba(15,23,42,0.04)] divide-y divide-slate-100 overflow-hidden">
               {previewTxns.slice(0, 5).map(function (t) {
                 var isCredit = t.type === 'credit'
                 // See renderTxnRow's own copy of this for why -- a merged
@@ -5139,41 +5086,42 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                   var cpId = t.type === 'debit' ? tr.to_user_id : tr.from_user_id
                   cpName = walletProfiles[cpId]?.name
                 }
-                var enrichLine = null
+                // One plain line under the title saying what kind of entry
+                // this is -- the tile already carries the colour.
+                var enrichText = ''
                 if (isExpKind) {
                   var typeName = xp?.expense_types?.name || ''
                   var subTypeName = xp?.expense_sub_types?.name || ''
                   var alloc = (xp?.expense_allocations && xp.expense_allocations[0]) || null
                   var dept = alloc?.department || ''
                   var parts = []
-                  if (typeName) parts.push((xp.expense_types?.icon ? xp.expense_types.icon + ' ' : '') + typeName + (subTypeName ? ' › ' + subTypeName : ''))
+                  if (typeName) parts.push(typeName + (subTypeName ? ' › ' + subTypeName : ''))
                   if (dept) parts.push(dept)
                   if (t.reference_type === 'expense_refund' && xp?.amount_paise) parts.push('orig ' + formatPoints(xp.amount_paise))
-                  if (parts.length > 0) enrichLine = <p className="text-[11px] text-indigo-600 truncate">{parts.join(' · ')}</p>
-                  else enrichLine = <p className="text-[11px] text-gray-400 italic truncate">No type / dept set</p>
+                  enrichText = parts.length > 0 ? parts.join(' · ') : 'No type / dept set'
                 } else if (t.reference_type === 'collection') {
-                  enrichLine = <p className="text-[11px] text-emerald-600 truncate">🎉 Event Collection{t.payment_mode ? ' · ' + t.payment_mode : ''}</p>
-                } else if (t.reference_type === 'collection_cancel') {
-                  enrichLine = <p className="text-[11px] text-rose-600 truncate">🔁 Cancellation reversal</p>
+                  enrichText = 'Event collection' + (t.payment_mode ? ' · ' + t.payment_mode : '')
                 } else if (t.reference_type === 'other_income') {
-                  enrichLine = <p className="text-[11px] text-emerald-600 truncate">💰 Other Income{t.payment_mode ? ' · ' + t.payment_mode : ''}</p>
-                } else if (t.reference_type === 'other_income_cancel') {
-                  enrichLine = <p className="text-[11px] text-rose-600 truncate">🔁 Cancellation reversal</p>
+                  enrichText = 'Other income' + (t.payment_mode ? ' · ' + t.payment_mode : '')
                 } else if (t.reference_type === 'restro_collection') {
-                  enrichLine = <p className="text-[11px] text-teal-600 truncate">🍽 Restro Collection{t.payment_mode ? ' · ' + t.payment_mode : ''}</p>
-                } else if (t.reference_type === 'restro_collection_cancel') {
-                  enrichLine = <p className="text-[11px] text-rose-600 truncate">🔁 Cancellation reversal</p>
+                  enrichText = 'Restro collection' + (t.payment_mode ? ' · ' + t.payment_mode : '')
+                } else if (t.reference_type === 'collection_cancel' || t.reference_type === 'other_income_cancel' || t.reference_type === 'restro_collection_cancel') {
+                  enrichText = 'Cancellation reversal'
                 } else if (isEpc) {
-                  enrichLine = <p className="text-[11px] text-emerald-600 truncate">🍽 Extra Plates · {epcHit.epc.extras_charged}{epcHit.epc.payment_mode ? ' · ' + epcHit.epc.payment_mode : ''}</p>
+                  enrichText = 'Extra plates · ' + epcHit.epc.extras_charged + (epcHit.epc.payment_mode ? ' · ' + epcHit.epc.payment_mode : '')
                 } else if (isEpcCancel) {
-                  enrichLine = <p className="text-[11px] text-rose-600 truncate">🔁 Extra Plate cancel</p>
+                  enrichText = 'Extra plates cancelled'
                 } else if (t.reference_type === 'issued') {
-                  enrichLine = <p className="text-[11px] text-purple-600 truncate">Issued by admin</p>
+                  enrichText = 'Issued by admin'
                 } else if (t.reference_type === 'deducted') {
-                  enrichLine = <p className="text-[11px] text-orange-600 truncate">Deducted by admin</p>
+                  enrichText = 'Deducted by admin'
                 } else if (t.reference_type === 'opening') {
-                  enrichLine = <p className="text-[11px] text-gray-500 truncate">Opening balance</p>
+                  enrichText = 'Opening balance'
+                } else if (t.reference_type) {
+                  enrichText = REF_TYPE_LABELS[t.reference_type] || String(t.reference_type).replace(/_/g, ' ')
                 }
+                if (cpName) enrichText = (enrichText ? enrichText + ' · ' : '') + (t.type === 'debit' ? 'to ' : 'from ') + cpName
+                var mark = REF_TYPE_MARKS[t.reference_type] || null
                 var epcCancellable = isEpc && epcHit.epc.status !== 'cancelled' && (isAdmin || epcHit.epc.collected_by === profile.id)
                 var collCancellable = t.reference_type === 'collection' && !isCancelled && (isAdmin || t.performed_by === profile.id)
                 var oiCancellable = t.reference_type === 'other_income' && !isCancelled && (isAdmin || t.performed_by === profile.id)
@@ -5198,29 +5146,21 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                 return (
                   <div key={t.id}
                     onClick={handleRowClick}
-                    className={"flex items-center gap-3 p-3 bg-white border rounded-xl " + (isCancelled ? "border-gray-200 opacity-50" : "border-gray-200") + (rowIsClickable ? " cursor-pointer hover:border-indigo-300 hover:bg-indigo-50/30 transition-colors" : "")}>
-                    <div className={"w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 " + (displayCredit ? "bg-green-50 text-green-600" : "bg-red-50 text-red-600")}>
-                      <span className="text-sm font-bold">{displayCredit ? '+' : '−'}</span>
-                    </div>
+                    className={"flex items-start gap-3 px-3.5 py-3 " + (isCancelled ? "opacity-50" : "") + (rowIsClickable ? " cursor-pointer hover:bg-slate-50 transition-colors" : "")}>
+                    <span className={"mt-0.5 w-9 h-9 rounded-xl inline-flex items-center justify-center shrink-0 " + (mark ? mark.tone : (displayCredit ? "bg-emerald-50 text-emerald-600" : "bg-rose-50 text-rose-600"))}>
+                      <Icon name={mark ? mark.icon : (displayCredit ? 'plus' : 'minus')} size={16} />
+                    </span>
                     <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        {t.reference_type && (
-                          <span className={CHIP + (REF_TYPE_TONES[t.reference_type] || CHIP_NEUTRAL) + " flex-shrink-0"}>
-                            {REF_TYPE_LABELS[t.reference_type] || t.reference_type}
-                          </span>
-                        )}
-                        <p className={"text-sm font-bold text-gray-800 truncate " + (isCancelled ? "line-through" : "")}>{t.description || (displayCredit ? 'Credit' : 'Debit')}</p>
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <p className={"text-[14px] font-semibold text-slate-900 truncate " + (isCancelled ? "line-through" : "")}>{t.description || (displayCredit ? 'Credit' : 'Debit')}</p>
                         {t.status === 'pending' && <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 bg-amber-100 text-amber-700 rounded flex-shrink-0">Pending</span>}
                         {isCancelled && <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 bg-rose-100 text-rose-700 rounded flex-shrink-0">Cancelled</span>}
                       </div>
-                      {enrichLine}
-                      {isCancelled && t.cancelled_reason && (
-                        <p className="text-[10px] text-rose-600 italic truncate">Reason: {t.cancelled_reason}</p>
-                      )}
-                      <p className="text-[11px] text-slate-500">
-                        {tr && tr.transfer_date && tr.transfer_date !== String(t.created_at).slice(0, 10)
+                      <p className="mt-0.5 text-[12px] text-slate-500 truncate">
+                        {enrichText && <span>{enrichText} · </span>}
+                        <span className="tabular-nums">{tr && tr.transfer_date && tr.transfer_date !== String(t.created_at).slice(0, 10)
                           ? formatDate(tr.transfer_date)
-                          : formatDate(t.created_at)}
+                          : formatDate(t.created_at)}</span>
                         {/* An admin-issued credit sits pending (created_at = when it
                             was issued) until the recipient confirms it, which can be
                             days later (received_at) -- the row sorts by received_at
@@ -5230,7 +5170,10 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                           <span className="text-emerald-600 font-semibold"> · Confirmed {formatDate(t.received_at)}</span>
                         )}
                       </p>
-                      <div className="flex gap-1 flex-wrap mt-1" onClick={function (ev) { ev.stopPropagation() }}>
+                      {isCancelled && t.cancelled_reason && (
+                        <p className="text-[10px] text-rose-600 italic truncate">Reason: {t.cancelled_reason}</p>
+                      )}
+                      <div className="flex gap-1 flex-wrap mt-1.5 empty:hidden" onClick={function (ev) { ev.stopPropagation() }}>
                         {t.reference_type === 'collection' && t.receipt_no && (
                           <button onClick={function (ev) { ev.stopPropagation(); printReceipt(t) }}
                             className="px-2 py-1 text-[10px] font-bold text-blue-700 bg-blue-50 border border-blue-200 rounded hover:bg-blue-100 transition-colors">
@@ -5269,8 +5212,8 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                         )}
                       </div>
                     </div>
-                    <span className="flex-shrink-0 text-right">
-                      <span className={"block text-sm font-bold " + (displayCredit ? "text-green-600" : "text-red-600")}>
+                    <span className="flex-shrink-0 text-right pt-0.5">
+                      <span className={"block text-[14px] font-bold tabular-nums whitespace-nowrap " + (displayCredit ? "text-emerald-600" : "text-rose-600")}>
                         {displayCredit ? '+' : '−'}{formatPoints(displayAmountPaise)}
                       </span>
                       {hasZeroNetRefund && (
@@ -5672,19 +5615,6 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
     return (
       <div className="space-y-4">
 
-        {/* The artwork is the whole screen behind the list, not a strip behind
-            the title: the illustration sits at the top of a 977x1609 image and
-            the leaves run down both sides, so cropping it to a 280px band threw
-            away everything but the empty middle.
-
-            fixed, so it stays put while ninety rows scroll over it. -z-10 works
-            because the phone shell root is relative + isolate — without that
-            stacking context it would fall behind the body and vanish.
-
-            bg-top keeps the wallet anchored: cover on a portrait image in a
-            narrower portrait viewport crops the sides, and centring it would
-            push the illustration off the top on a short screen. */}
-        <WalletBackdrop inAdmin={inAdmin} />
 
         <div className="relative -mx-4 px-4 pt-3 pb-5">
 
@@ -5706,7 +5636,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                   Admin keeps Jakarta. There the wallet is one page of a
                   console whose other pages all head in that face. */}
               <h1 className={"text-slate-900 leading-none tracking-[-0.03em] " +
-                (inAdmin ? "font-display text-[30px] font-extrabold" : "font-serif text-[32px] font-bold")}>Wallet</h1>
+                "font-display text-[30px] font-extrabold"}>Wallet</h1>
               <p className="mt-2 text-[14px] font-medium text-slate-500">Manage and track wallet balances</p>
             </div>
             {inAdmin && <div className="shrink-0">{renderWalletActions()}</div>}
@@ -5738,7 +5668,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
           ) : (
             <>
             {/* Two figures about the list as a whole, split down the middle. */}
-            <div className="relative mt-5 bg-white/85 backdrop-blur-sm border border-white/70 rounded-2xl shadow-[0_2px_10px_rgba(15,23,42,0.06)] px-4 py-3.5 flex items-center">
+            <div className="relative mt-5 bg-white border border-slate-200 rounded-2xl shadow-[0_2px_10px_rgba(15,23,42,0.06)] px-4 py-3.5 flex items-center">
               <button type="button" onClick={function () { setWalletRoleFilter(''); setWalletBalanceState('all'); setWalletPendingOnly(false) }}
                 className="flex-1 min-w-0 flex items-center gap-3 text-left">
                 <span className="shrink-0 w-10 h-10 rounded-2xl bg-indigo-100 text-indigo-600 inline-flex items-center justify-center">
@@ -5787,7 +5717,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
         {inAdmin ? (
           /* One toolbar. Stacked, these five took four rows and most of a
              screen before a single wallet appeared. */
-          <div className="bg-white/75 border border-slate-200 rounded-2xl px-4 py-3.5 flex flex-wrap items-center gap-3">
+          <div className="bg-white border border-slate-200 rounded-2xl px-4 py-3.5 flex flex-wrap items-center gap-3">
             {renderWalletSearch()}
             {renderRoleSelect()}
             {renderBalanceTabs()}
@@ -6738,7 +6668,6 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
       var bal = selectedWallet.balance_paise || 0
       return (
         <div className="space-y-4">
-          <WalletBackdrop inAdmin={inAdmin} />
 
           <button type="button" onClick={goBack}
             className="inline-flex items-center gap-1.5 h-8 -ml-1 px-2 rounded-lg text-[13px] font-bold text-indigo-600 hover:bg-indigo-50 transition-colors">
@@ -7115,7 +7044,6 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
 
     return (
       <div className="space-y-4">
-        <WalletBackdrop inAdmin={inAdmin} />
         <div className="space-y-3">
           {/* Only where nothing else offers a way back. This calls backNav's
              goBack — the very same handler the phone shell's ← pops — so on a
