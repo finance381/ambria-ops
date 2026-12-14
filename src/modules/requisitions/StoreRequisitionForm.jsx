@@ -11,7 +11,7 @@ import ExpenseTypeFields from '../expenses/ExpenseTypeFields'
 import SearchDropdown from '../../components/ui/SearchDropdown'
 import VoiceInput from '../../components/ui/VoiceInput'
 
-var KITCHEN_SECTIONS = ['Indian', 'Chinese', 'Chaat', 'Tandoor', 'Conti', 'Halwai', 'Staff Food', 'KST']
+var KITCHEN_SECTIONS = ['Indian', 'Chinese', 'Chaat', 'Tandoor', 'Conti', 'Halwai', 'Staff Food', 'KST', 'Bakery']
 var VENUE_LOCATIONS = ['Pantry', 'Kitchen']
 
 function emptyDeptRow(id) {
@@ -1233,7 +1233,7 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
               className="bg-white border border-gray-200 rounded-2xl px-4 py-3 flex items-center justify-between gap-3 cursor-pointer hover:border-indigo-300 transition-colors">
               <div className="min-w-0">
                 <p className="text-sm font-bold text-gray-900 wrap-break-word">
-                  {deptName ? (deptName + (subDeptName ? ' · ' + subDeptName : '')) : ('Dept Row ' + (idx + 1))}
+                  {deptName ? (deptName + (subDeptName ? ' · ' + subDeptName : '') + (row.section ? ' · ' + row.section : '')) : ('Dept Row ' + (idx + 1))}
                 </p>
                 <div className="flex flex-wrap gap-1.5 mt-1">
                   {itemCount > 0 && <span className="text-[10px] font-bold text-gray-500 bg-gray-100 rounded-full px-2 py-0.5">{itemCount} item{itemCount === 1 ? '' : 's'}</span>}
@@ -1260,7 +1260,7 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
             <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-t-2xl bg-violet-50 border-b border-violet-100 cursor-pointer" onClick={function () { toggleRowExpanded(row.id) }}>
               <p className="min-w-0 flex items-center gap-2.5 text-[15px] font-bold text-slate-900">
                 <span className="shrink-0 w-8 h-8 rounded-lg bg-white border border-violet-100 text-violet-600 inline-flex items-center justify-center"><Icon name="list" size={16} /></span>
-                <span className="min-w-0 wrap-break-word">Dept Row {idx + 1}{deptName ? <span className="font-semibold text-slate-500">{' · ' + deptName}</span> : null}</span>
+                <span className="min-w-0 wrap-break-word">Dept Row {idx + 1}{deptName ? <span className="font-semibold text-slate-500">{' · ' + deptName + (subDeptName ? ' · ' + subDeptName : '') + (row.section ? ' · ' + row.section : '')}</span> : null}</span>
               </p>
               <div className="shrink-0 flex items-center gap-1.5">
                 <button onClick={function (e) { e.stopPropagation(); removeDeptRow(row.id) }} aria-label="Remove row"

@@ -4,8 +4,10 @@ import { formatDate, formatPoints, formatPointsPlain } from '../../lib/format'
 import { computePlateSummary } from '../../lib/plateInfo'
 import { cateringMenuLabel } from '../../lib/constants'
 import { generateStoreRequisitionReportPdf } from '../../lib/pdf'
+import { fetchPickableDepartments } from '../../lib/departments'
 import Icon from '../../components/ui/Icon'
 import DescriptionNote from '../../components/ui/DescriptionNote'
+import SmartSelect from '../../components/ui/SmartSelect'
 
 var CARD = 'bg-white border border-slate-200 rounded-2xl'
 
@@ -47,6 +49,28 @@ function StoreRequisitionReport({ reqs, dateFrom, dateTo, linkFilter }) {
   // the jump from the one that closed above it is easy to follow
   var [flashKey, setFlashKey] = useState(null)
   var rowRefs = useRef({})
+
+  // Dept/sub-dept filter — narrows the breakdown below to just one
+  // department (or one of its sub-departments) so "what did we spend on
+  // Decor's ADD sub-department this period" is a direct answer instead of
+  // scrolling the whole breakdown table hunting for one row. Independent of
+  // the date/contract filters above (those pick which requisitions this
+  // period covers; this just scopes which of their dept rows count).
+  var [departments, setDepartments] = useState([])
+  var [subDepartments, setSubDepartments] = useState([])
+  var [deptFilterId, setDeptFilterId] = useState('')
+  var [subDeptFilterId, setSubDeptFilterId] = useState('')
+  useEffect(function () {
+    fetchPickableDepartments().then(function (res) { setDepartments(res.data || []) })
+    supabase.from('sub_departments').select('id, name, department_id').eq('active', true).order('name')
+      .then(function (res) { setSubDepartments(res.data || []) })
+  }, [])
+  function subDeptsFor(deptId) {
+    return subDepartments.filter(function (sd) { return String(sd.department_id) === String(deptId) })
+  }
+  var deptFilterName = (departments.find(function (d) { return String(d.id) === deptFilterId }) || {}).name
+  var subDeptFilterName = (subDepartments.find(function (sd) { return String(sd.id) === subDeptFilterId }) || {}).name
+  var deptFilterActive = !!(deptFilterId || subDeptFilterId)
 
   var reqIds = reqs.map(function (r) { return r.id })
   var reqIdsKey = reqIds.slice().sort().join(',')
@@ -90,10 +114,16 @@ function StoreRequisitionReport({ reqs, dateFrom, dateTo, linkFilter }) {
 
   var totalPaise = reqs.reduce(function (s, r) { return s + (r.total_paise || 0) }, 0)
 
+  var filteredDeptRows = deptRows.filter(function (dr) {
+    if (deptFilterId && String(dr.department_id) !== deptFilterId) return false
+    if (subDeptFilterId && String(dr.sub_department_id) !== subDeptFilterId) return false
+    return true
+  })
+
   var groups = (function () {
     var byKey = {}
     var order = []
-    deptRows.forEach(function (dr) {
+    filteredDeptRows.forEach(function (dr) {
       var k = groupKey(dr)
       if (!byKey[k]) { byKey[k] = { key: k, label: deptRowLabel(dr), rows: [], items: [], casuals: [], expenses: [], credits: [], remarks: [] }; order.push(k) }
       var g = byKey[k]
@@ -145,6 +175,7 @@ function StoreRequisitionReport({ reqs, dateFrom, dateTo, linkFilter }) {
         dateFrom: dateFrom, dateTo: dateTo, linkFilter: linkFilter,
         reqCount: reqs.length, totalPaise: totalPaise,
         plateSummary: plateSummary, linkedEvents: linkedEvents, groups: groups,
+        deptFilterActive: deptFilterActive, deptFilterName: deptFilterName, subDeptFilterName: subDeptFilterName,
       })
     } catch (e) { alert('Export failed: ' + e.message) }
     setExporting(false)
@@ -202,6 +233,51 @@ function StoreRequisitionReport({ reqs, dateFrom, dateTo, linkFilter }) {
         </button>
       </div>
 
+      <div className={CARD + ' p-4 space-y-3'}>
+        <p className="flex items-center gap-1.5 text-[13px] font-bold text-slate-900">
+          <Icon name="filter" size={14} className="text-slate-400" />
+          Cost by department
+        </p>
+        <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] gap-3 items-end">
+          <div>
+            <label className="block text-[12px] font-medium text-slate-500 mb-1.5">Department</label>
+            <SmartSelect value={deptFilterId} onChange={function (e) { setDeptFilterId(e.target.value); setSubDeptFilterId('') }}
+              className="w-full h-10 px-3 border border-slate-300 rounded-lg bg-white text-slate-800 focus:outline-none focus:border-violet-500 focus:ring-2 focus:ring-violet-500/20" style={{ fontSize: '15px' }}>
+              <option value="">All departments</option>
+              {departments.map(function (d) { return <option key={d.id} value={d.id}>{d.name}</option> })}
+            </SmartSelect>
+          </div>
+          <div>
+            <label className="block text-[12px] font-medium text-slate-500 mb-1.5">Sub-Department</label>
+            <SmartSelect value={subDeptFilterId} onChange={function (e) { setSubDeptFilterId(e.target.value) }} disabled={!deptFilterId}
+              className="w-full h-10 px-3 border border-slate-300 rounded-lg bg-white text-slate-800 disabled:bg-slate-50 disabled:text-slate-400 focus:outline-none focus:border-violet-500 focus:ring-2 focus:ring-violet-500/20" style={{ fontSize: '15px' }}>
+              <option value="">All sub-departments</option>
+              {subDeptsFor(deptFilterId).map(function (sd) { return <option key={sd.id} value={sd.id}>{sd.name}</option> })}
+            </SmartSelect>
+          </div>
+          {deptFilterActive && (
+            <button type="button" onClick={function () { setDeptFilterId(''); setSubDeptFilterId('') }}
+              className="h-10 px-3.5 inline-flex items-center justify-center gap-1.5 rounded-lg text-[13px] font-semibold text-red-600 hover:bg-red-50 transition-colors">
+              <Icon name="refresh" size={14} />Reset
+            </button>
+          )}
+        </div>
+        {deptFilterActive && (
+          <div className="rounded-xl bg-violet-50 border border-violet-100 px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
+            <div className="min-w-0">
+              <p className="text-[12.5px] font-semibold text-violet-700">
+                Costing for {deptFilterName || 'department'}{subDeptFilterName ? ' · ' + subDeptFilterName : ''}
+              </p>
+              <p className="text-[11.5px] text-violet-500 mt-0.5">
+                {dateFrom === dateTo ? formatDate(dateFrom) : (formatDate(dateFrom) + ' – ' + formatDate(dateTo))}
+                {!loading && (' · ' + groups.length + ' line' + (groups.length === 1 ? '' : 's') + ' in the breakdown')}
+              </p>
+            </div>
+            <p className="text-[20px] font-bold text-violet-900 tabular-nums">{loading ? '…' : formatPoints(grandTotal)}</p>
+          </div>
+        )}
+      </div>
+
       {reqs.length === 0 ? (
         <div className={CARD + ' p-8 text-center'}><p className="text-slate-500 text-sm">No store requisitions match these filters.</p></div>
       ) : loading ? (
@@ -229,7 +305,7 @@ function StoreRequisitionReport({ reqs, dateFrom, dateTo, linkFilter }) {
               )}
             </div>
             <div className="rounded-2xl bg-gradient-to-br from-[#2A2550] to-[#3A3170] px-5 py-4 text-white flex flex-col justify-center shadow-[0_12px_30px_-14px_rgba(42,37,80,0.6)]">
-              <p className="text-[12.5px] font-medium text-white/70">Total</p>
+              <p className="text-[12.5px] font-medium text-white/70">{deptFilterActive ? 'Period total (all depts)' : 'Total'}</p>
               <p className="text-[26px] font-bold tabular-nums leading-tight">{formatPoints(totalPaise)}</p>
               <p className="mt-1 text-[12px] text-white/60">{reqs.length} requisition{reqs.length === 1 ? '' : 's'}, {groups.length} dept{groups.length === 1 ? '' : 's'}</p>
             </div>

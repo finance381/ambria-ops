@@ -408,11 +408,18 @@ export async function generateStoreRequisitionReportPdf(report) {
   var doc = newDoc()
   var period = report.dateFrom === report.dateTo ? formatDate(report.dateFrom) : (formatDate(report.dateFrom) + ' – ' + formatDate(report.dateTo))
   var filterLabel = report.linkFilter === 'linked' ? 'Linked' : 'Unlinked'
-  var y = addHeader(doc, 'Store Requisition Report', period + '  ·  ' + filterLabel + ' requisitions  ·  ' + report.reqCount + ' merged')
+  // report.groups is already scoped to the on-screen dept/sub-dept filter (if
+  // any) -- computed once here so the header, the meta "Total" and the
+  // department table's own Total row all agree, instead of the meta line
+  // quoting the whole period's total_paise next to a table that only lists
+  // the filtered department(s).
+  var deptScope = report.deptFilterActive ? ((report.deptFilterName || 'Department') + (report.subDeptFilterName ? ' · ' + report.subDeptFilterName : '')) : null
+  var grandTotal = report.groups.reduce(function (s, g) { return s + g.rowTotal }, 0)
+  var y = addHeader(doc, 'Store Requisition Report', period + '  ·  ' + filterLabel + ' requisitions  ·  ' + report.reqCount + ' merged' + (deptScope ? '  ·  Filtered to ' + deptScope : ''))
 
   var ps = report.plateSummary
   y = addMeta(doc, y, [
-    ['Total', formatPointsPlain(report.totalPaise) + ' pts'],
+    [deptScope ? 'Total (' + deptScope + ')' : 'Total', formatPointsPlain(deptScope ? grandTotal : report.totalPaise) + ' pts'],
     ['Booking Plate', ps ? ps.booking : '—'],
     ['Extra Plate', ps ? ps.extra : '—'],
     ['Returned Plate', ps ? ps.balance : '—'],
@@ -453,7 +460,6 @@ export async function generateStoreRequisitionReportPdf(report) {
   var deptRows = report.groups.map(function (g) {
     return [g.label + (g.rows.length > 1 ? ' (merged ×' + g.rows.length + ')' : ''), g.items.length, g.casuals.length, formatPointsPlain(g.rowTotal)]
   })
-  var grandTotal = report.groups.reduce(function (s, g) { return s + g.rowTotal }, 0)
   var totalItems = report.groups.reduce(function (s, g) { return s + g.items.length }, 0)
   var totalCasuals = report.groups.reduce(function (s, g) { return s + g.casuals.length }, 0)
   deptRows.push(['Total', totalItems, totalCasuals, formatPointsPlain(grandTotal)])
