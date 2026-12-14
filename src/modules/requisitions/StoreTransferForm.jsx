@@ -74,6 +74,18 @@ function StoreTransferForm({ profile, onCancel, onDone }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fromVenueId])
 
+  // Same, but for the receiving venue's current stock of each item — shown
+  // alongside the sender's so both sides of the move are visible together.
+  useEffect(function () {
+    if (!toVenueId || lines.length === 0) return
+    lines.forEach(function (l) {
+      fetchAvailable(l.itemSource, l.itemId, toVenueId).then(function (qty) {
+        patchLine(l.id, { destAvailableQty: qty })
+      })
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [toVenueId])
+
   function onInvSearchChange(e) {
     var term = e.target.value
     setInvSearch(term)
@@ -120,7 +132,7 @@ function StoreTransferForm({ profile, onCancel, onDone }) {
     var newLine = {
       id: lineId, itemSource: pick.itemSource, itemId: pick.itemId, name: pick.name, unit: pick.unit,
       qty: '', ratePaise: pick.catalogRatePaise == null ? '' : pick.catalogRatePaise, rateSource: pick.catalogRatePaise == null ? null : 'catalog',
-      rateEdited: false, availableQty: null,
+      rateEdited: false, availableQty: null, destAvailableQty: null,
     }
     setLines(function (prev) { return prev.concat([newLine]) })
     setInvSearch(''); setInvResults([]); setInvHlIdx(-1)
@@ -132,6 +144,9 @@ function StoreTransferForm({ profile, onCancel, onDone }) {
     })
     fetchAvailable(pick.itemSource, pick.itemId, fromVenueId).then(function (qty) {
       patchLine(lineId, { availableQty: qty })
+    })
+    fetchAvailable(pick.itemSource, pick.itemId, toVenueId).then(function (qty) {
+      patchLine(lineId, { destAvailableQty: qty })
     })
   }
 
@@ -168,6 +183,9 @@ function StoreTransferForm({ profile, onCancel, onDone }) {
     if (qty > l.availableQty) return 'Only ' + l.availableQty + ' available right now — can still be requested ahead of a restock'
     return null
   }
+
+  var fromCode = (venues.find(function (v) { return String(v.id) === fromVenueId }) || {}).code
+  var toCode = (venues.find(function (v) { return String(v.id) === toVenueId }) || {}).code
 
   var canSubmit = !saving && !!fromVenueId && !!toVenueId && fromVenueId !== toVenueId && lines.length > 0 &&
     lines.every(function (l) {
@@ -276,9 +294,10 @@ function StoreTransferForm({ profile, onCancel, onDone }) {
                   <div className={LINE_GRID + ' gap-2.5 items-center'}>
                     <div className="min-w-0">
                       <p className="font-semibold text-[13.5px] text-slate-900 truncate" title={l.name}>{l.name}</p>
-                      <div className="flex items-center gap-1.5 text-[11.5px] text-slate-500">
+                      <div className="flex items-center gap-1.5 text-[11.5px] text-slate-500 flex-wrap">
                         <span>{l.unit}</span>
-                        {l.availableQty != null && <span>· {l.availableQty} at source</span>}
+                        {l.availableQty != null && <span>· {fromCode || 'Source'}: <span className="font-semibold text-slate-700">{l.availableQty}</span></span>}
+                        {l.destAvailableQty != null && <span>· {toCode || 'Dest'}: <span className="font-semibold text-slate-700">{l.destAvailableQty}</span></span>}
                         {l.rateSource && <span className="text-slate-400">· {RATE_SOURCE_LABEL[l.rateSource]}</span>}
                       </div>
                     </div>
