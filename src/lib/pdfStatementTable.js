@@ -35,7 +35,7 @@ export function plainParticularsLines(lines) {
   return lines.map(function (l) {
     if (l.kind === 'alloc' || l.kind === 'foot') return '  ' + l.text + '   ' + l.amount
     if (l.kind === 'status') return '(' + l.text + ')'
-    if (l.kind === 'warn') return '⚠ ' + l.text
+    if (l.kind === 'warn') return '[!] ' + l.text
     return l.text
   })
 }
@@ -147,8 +147,11 @@ export function makeStatementCellHooks(doc, FONT, opts) {
           doc.setFont(FONT, 'normal'); doc.setFontSize(6.8); doc.setTextColor(120)
           doc.text('(' + l.text + ')', x0 + padL, yy); yy += lineH
         } else if (l.kind === 'warn') {
+          // '[!]', not '⚠' -- the registered PDF font (NotoSans, pdfFont.js)
+          // and the helvetica fallback both lack a U+26A0 glyph, so the real
+          // warning sign silently drew as a hollow .notdef box.
           doc.setFont(FONT, 'bold'); doc.setFontSize(7); doc.setTextColor(180, 30, 30)
-          doc.splitTextToSize('⚠ ' + l.text, innerW).forEach(function (wl) { doc.text(wl, x0 + padL, yy); yy += lineH })
+          doc.splitTextToSize('[!] ' + l.text, innerW).forEach(function (wl) { doc.text(wl, x0 + padL, yy); yy += lineH })
           doc.setTextColor(0)
         } else if (l.kind === 'tag') {
           doc.setFont(FONT, 'bold'); doc.setFontSize(6.6)

@@ -3386,7 +3386,26 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
         var tn = (e && e.expense_types?.name) || ''
         var stn = (e && e.expense_sub_types?.name) || ''
 
-        var lines = [{ kind: 'header', text: tn ? (tn + (stn ? ' > ' + stn : '')) : (refLabel + (refNo ? ' #' + refNo : '')) }]
+        // Transfer header: "A -> B" with BOTH names, same as the on-screen
+        // card's title (renderTxnRow's transferFromName/transferToName) --
+        // a generic "Transfer #<ref>" header only named one side (buried as
+        // a small chip further down, and only when the counterparty profile
+        // resolved), nothing like what the app itself shows for the same row.
+        // Plain "->", not "→" -- the registered PDF font (NotoSans, pdfFont.js)
+        // has no U+2192 glyph, and neither does the helvetica fallback, so the
+        // real arrow silently drew as a hollow .notdef box in the exported
+        // PDF. That's the actual reason this looked like it "wasn't showing
+        // the name" at all: the box reads as noise, not as a missing name.
+        var headerText
+        var transferTr = t.reference_type === 'transfer' && t.reference_id ? transferParties[t.reference_id] : null
+        if (transferTr) {
+          var transferCpId = t.type === 'debit' ? transferTr.to_user_id : transferTr.from_user_id
+          var transferCpName = walletProfiles[transferCpId]?.name || '—'
+          headerText = (t.type === 'debit' ? userName + '  ->  ' + transferCpName : transferCpName + '  ->  ' + userName)
+        } else {
+          headerText = tn ? (tn + (stn ? ' > ' + stn : '')) : (refLabel + (refNo ? ' #' + refNo : ''))
+        }
+        var lines = [{ kind: 'header', text: headerText }]
         // The debit already happened and stays in this statement for audit even
         // after the expense is deleted (see getExportRows/showDeletedTxns) —
         // without this line it prints identically to a live expense.
@@ -3425,13 +3444,14 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
           }
           if (e._event_name) lines.push({ kind: 'tag', text: e._event_name })
           if (e.expense_date) lines.push({ kind: 'chip', text: 'Expense date: ' + fmtD(e.expense_date) })
-        } else if (t.reference_type === 'transfer' && t.reference_id) {
-          var tr = transferParties[t.reference_id]
-          if (tr) {
-            var cpId = t.type === 'debit' ? tr.to_user_id : tr.from_user_id
-            var cpName = walletProfiles[cpId]?.name
-            if (cpName) lines.push({ kind: 'chip', text: (t.type === 'debit' ? '→ ' : '← ') + cpName })
-          }
+        } else if (t.reference_type === 'transfer' && t.reference_id && transferTr) {
+          // Both names are already in the header above -- this is just the
+          // reference number, for tying a row back to the transfer record.
+          // Guarded on transferTr (not just reference_type/reference_id): when
+          // it didn't resolve, the header already fell back to the generic
+          // "Transfer #<ref>" label above, and printing the same ref number
+          // again here would just be noise, not new information.
+          lines.push({ kind: 'chip', text: 'Ref #' + String(t.reference_id).slice(0, 10) })
         } else if (t.reference_type === 'collection' || t.reference_type === 'other_income') {
           var bits = []
           if (t.payment_mode) bits.push(t.payment_mode)
