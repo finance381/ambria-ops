@@ -12,7 +12,7 @@ import SearchDropdown from '../../components/ui/SearchDropdown'
 import VoiceInput from '../../components/ui/VoiceInput'
 
 var KITCHEN_SECTIONS = ['Indian', 'Chinese', 'Chaat', 'Tandoor', 'Conti', 'Halwai', 'Staff Food', 'KST', 'Bakery']
-var VENUE_LOCATIONS = ['Pantry', 'Kitchen']
+var VENUE_LOCATIONS = ['Pantry', 'Kitchen', 'Housekeeping']
 
 function emptyDeptRow(id) {
   return {
