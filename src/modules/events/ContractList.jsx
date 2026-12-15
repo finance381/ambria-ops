@@ -1,6 +1,6 @@
 import SmartSelect from '../../components/ui/SmartSelect'
 import { useState, useEffect, useMemo, useRef } from 'react'
-import { supabase } from '../../lib/supabase'
+import { supabase, fetchAll } from '../../lib/supabase'
 import { fetchPickableDepartments } from '../../lib/departments'
 import { Badge } from '../../components/ui/Badge'
 import { formatDate, formatPaise, titleCase } from '../../lib/format'
@@ -472,29 +472,29 @@ function ContractList({ profile, deepLinkContractId }) {
   var [enteringId, setEnteringId] = useState(null)
   var [enteredFilter, setEnteredFilter] = useState('')
 
-  // The list only ever fetches function_date >= (today - 5 days) -- a
-  // contract ages out of view on its own once its date rolls past that
-  // floor, with no sync/data problem at all (confirmed live: contract #00568,
-  // Nov 18, was visible on Nov 23 -- floor Nov 18 -- and gone on Nov 24 --
-  // floor Nov 19). Setting an earlier "From" date in Filters widens the
-  // floor to match (never narrows it -- that's dateTo's job, client-side on
-  // whatever's already loaded) so a past contract can still be found.
+  // Used to silently cap the list to function_date >= (today - 5 days), so
+  // a contract aged out of view on its own once its date rolled past that
+  // floor with no way to find it again short of knowing to widen "From" in
+  // Filters first -- confirmed live, a search for an older contract by name
+  // ("yash") came back "0 contracts" even though the contract genuinely
+  // existed, just older than the invisible floor. Removed: the list now
+  // fetches every contract regardless of age (fetchAll pages past
+  // PostgREST's 1000-row cap instead of the old single .limit(2000), which
+  // would itself have silently truncated a full, no-floor history). An
+  // explicit "From" date in Filters still narrows what's fetched, same as
+  // before, it's just no longer forced on by default.
   useEffect(function () { load() }, [dateFrom, showCancelled])
 
   async function load() {
     var mySeq = ++loadSeq.current
     setLoading(true)
-    var defaultFloor = new Date()
-    defaultFloor.setDate(defaultFloor.getDate() - 5)
-    var defaultFloorStr = defaultFloor.toISOString().split('T')[0]
-    var dateFloorStr = dateFrom && dateFrom < defaultFloorStr ? dateFrom : defaultFloorStr
+    var mainQuery = supabase.from('events_safe')
+      .select(CONTRACT_SELECT)
+      .is('merged_into_id', null)
+      .order('function_date', { ascending: false })
+    if (dateFrom) mainQuery = mainQuery.gte('function_date', dateFrom)
     var queries = [
-      supabase.from('events_safe')
-        .select(CONTRACT_SELECT)
-        .gte('function_date', dateFloorStr)
-        .is('merged_into_id', null)
-        .order('function_date', { ascending: false })
-        .limit(2000),
+      fetchAll(mainQuery),
       fetchPickableDepartments(),
     ]
     if (showCancelled) {
@@ -505,13 +505,14 @@ function ContractList({ profile, deepLinkContractId }) {
       // a readable table, not a new access path). Capped lower than the
       // main query -- a cancelled contract is only useful here to merge its
       // collections into a live replacement, not to browse at volume.
-      queries.push(
-        supabase.from('events')
+      var cancelledQuery = supabase.from('events')
           .select(CONTRACT_SELECT)
           .not('lms_cancelled_at', 'is', null)
-          .gte('function_date', dateFloorStr)
           .is('merged_into_id', null)
           .order('function_date', { ascending: false })
+      if (dateFrom) cancelledQuery = cancelledQuery.gte('function_date', dateFrom)
+      queries.push(
+        cancelledQuery
           .limit(500)
       )
     }
@@ -535,28 +536,36 @@ function ContractList({ profile, deepLinkContractId }) {
         .or('manual_venue_link_contract_no.not.is.null,manual_addon_contract_no.not.is.null')
         .limit(300)
     )
-    var results = await Promise.all(queries)
-    if (mySeq !== loadSeq.current) return
-    var res = results[0], deptRes = results[1]
-    var cancelledRes = showCancelled ? results[2] : null
-    var linkedCancelledRes = showCancelled ? results[3] : results[2]
-    setDepartments(deptRes.data || [])
-    var rows = res.data || []
-    var seenCancelledIds = {}
-    if (cancelledRes) {
-      ;(cancelledRes.data || []).forEach(function (r) {
-        seenCancelledIds[r.id] = true
+    try {
+      var results = await Promise.all(queries)
+      if (mySeq !== loadSeq.current) return
+      // fetchAll(mainQuery) resolves to a plain array (it throws on error
+      // instead of returning one), unlike every other query here which
+      // resolves to the usual { data, error } shape.
+      var mainRows = results[0], deptRes = results[1]
+      var cancelledRes = showCancelled ? results[2] : null
+      var linkedCancelledRes = showCancelled ? results[3] : results[2]
+      setDepartments(deptRes.data || [])
+      var rows = mainRows || []
+      var seenCancelledIds = {}
+      if (cancelledRes) {
+        ;(cancelledRes.data || []).forEach(function (r) {
+          seenCancelledIds[r.id] = true
+          rows.push(Object.assign({}, r, { _cancelled: true }))
+        })
+      }
+      ;(linkedCancelledRes && linkedCancelledRes.data || []).forEach(function (r) {
+        if (seenCancelledIds[r.id]) return
         rows.push(Object.assign({}, r, { _cancelled: true }))
       })
+      setContracts(rows)
+      loadEnteredNames(rows)
+      loadSalespersonNames(rows)
+    } catch (e) {
+      console.error('CONTRACT_LIST_LOAD_FAIL', e)
+      if (mySeq === loadSeq.current) setContracts([])
     }
-    ;(linkedCancelledRes && linkedCancelledRes.data || []).forEach(function (r) {
-      if (seenCancelledIds[r.id]) return
-      rows.push(Object.assign({}, r, { _cancelled: true }))
-    })
-    setContracts(rows)
-    loadEnteredNames(rows)
-    loadSalespersonNames(rows)
-    setLoading(false)
+    if (mySeq === loadSeq.current) setLoading(false)
   }
 
   function loadEnteredNames(rows) {
