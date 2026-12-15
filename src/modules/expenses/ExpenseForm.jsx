@@ -232,7 +232,16 @@ function hydrateEntry(exp) {
       itemNotes: it.notes || '',
       itemRate: it.rate_paise != null ? String(it.rate_paise / 100) : '',
       itemLastPurchase: null,
-      itemLastPurchaseLoading: false
+      itemLastPurchaseLoading: false,
+      // Whether this specific line has already been pulled into stock (by
+      // auto-receive or a manual receive) or cancelled — distinct from the
+      // whole-entry itemsStructureLocked below. A received/cancelled line
+      // still allows a qty/rate correction (see fn_edit_expense, 00320);
+      // itemOrigQty is the qty this line carried when the form loaded, used
+      // to detect a qty change in validation (whole-number rule on inventory).
+      itemReceived: !!(it.resulting_item_id || it.received_at) && !it.cancel_reason,
+      itemCancelled: !!it.cancel_reason,
+      itemOrigQty: it.qty != null ? Number(it.qty) : null
     }
   }) : []
 
@@ -246,15 +255,17 @@ function hydrateEntry(exp) {
 
   var isItemP = !!exp.item_receipt_status || itemsFromMeta.length > 0
 
-  // Locking item details on edit is only meant to protect items a receiver
-  // has already pulled into inventory (resulting_item_id/received_at set on
-  // that item_receipts row) — editing the expense-side qty/rate/name after
-  // that would desync from the inventory record already created from it.
-  // It was locking on every edit of an item-purchase expense regardless,
-  // including ones the receiver hasn't touched yet, which have nothing to
-  // desync and no reason to be uneditable.
-  var itemsLocked = Array.isArray(meta.item_receipts) && meta.item_receipts.some(function (it) {
-    return !!(it.resulting_item_id || it.received_at)
+  // Locking item STRUCTURE on edit protects items a receiver has already
+  // pulled into inventory (resulting_item_id/received_at set) or cancelled —
+  // the item's identity, venue and line count can't change underneath stock
+  // that's already posted against them. Qty and rate on a received line are
+  // still editable: fn_edit_expense (00320) patches the catalog qty, the
+  // stock_movements row and the venue allocation by the delta when it saves,
+  // instead of leaving the ledger silently stale. A line with neither flag
+  // set (the receiver hasn't touched it yet) has nothing to desync and was
+  // never meant to be locked at all.
+  var itemsStructureLocked = Array.isArray(meta.item_receipts) && meta.item_receipts.some(function (it) {
+    return !!(it.resulting_item_id || it.received_at || it.cancel_reason)
   })
 
   return {
@@ -273,7 +284,7 @@ function hydrateEntry(exp) {
     audioUrl: '',
     recording: false,
     isItemPurchase: isItemP,
-    itemsLocked: itemsLocked,
+    itemsStructureLocked: itemsStructureLocked,
     items: isItemP ? itemsFromMeta : [],
     itemsVenueId: itemsVenueIdFromMeta,
     _itemAddQuery: '',
@@ -1796,6 +1807,14 @@ function ExpenseForm({ profile, walletBalance, editExp, onDone, inAdmin, onCance
           if (!im.itemQty || Number(im.itemQty) <= 0) return itLabel + ': Qty must be > 0'
           if (!im.itemUnit) return itLabel + ': Unit required'
           if (im.itemRate === '' || im.itemRate === null || im.itemRate === undefined || Number(im.itemRate) < 0) return itLabel + ': Rate required'
+          // A received line's qty can still be corrected (fn_edit_expense/00320
+          // patches stock by the delta), but inventory_items.qty is a true
+          // integer column -- the same whole-number rule Store Requisition
+          // already enforces on inventory lines applies here too.
+          if (im.itemReceived && im.itemMatchedSource === 'inventory' && Number(im.itemQty) !== im.itemOrigQty
+              && Number(im.itemQty) !== Math.trunc(Number(im.itemQty))) {
+            return itLabel + ': Qty must be a whole number for inventory items'
+          }
         }
         if (computeItemsTotal(e) <= 0) return 'Entry ' + (i + 1) + ': Items total must be > 0'
         if (Number(e.amount) < computeItemsTotal(e)) return 'Entry ' + (i + 1) + ': Amount can\'t be less than the items total'
@@ -1948,13 +1967,22 @@ function ExpenseForm({ profile, walletBalance, editExp, onDone, inAdmin, onCance
         // Matched by index (same order hydrateEntry read them in) rather than
         // by matched_item_id, so a "new" line with no id yet still lines up
         // with its own original row.
+        // Built as Object.assign({}, _orig, {...}) rather than a fresh object
+        // literal so every key the form doesn't manage directly (qty_received,
+        // auto_received, resulting_item_id, received_*, cancel_reason, and the
+        // GV-only source/gv_number) survives an edit untouched, instead of
+        // being silently dropped. For a received line the identity/venue
+        // values sent here don't matter anyway: fn_edit_expense (00320)
+        // re-imposes the database's own values for those on any resolved
+        // line — only qty and rate (and the stock delta they drive) actually
+        // come from what's submitted here.
         if (e0.isItemPurchase) {
           var _origItems = Array.isArray(editMeta.item_receipts) ? editMeta.item_receipts : []
           editMeta.item_receipts = e0.items.map(function (im, _ii) {
             var qtyN = Number(im.itemQty) || 0
             var rateN = Number(im.itemRate) || 0
             var _orig = _origItems[_ii] || {}
-            return {
+            return Object.assign({}, _orig, {
               query: (im.itemQuery || '').trim(),
               matched_item_id: im.itemMode === 'new' ? null : im.itemMatchedId,
               matched_source: im.itemMode === 'new' ? 'new' : im.itemMatchedSource,
@@ -1964,17 +1992,8 @@ function ExpenseForm({ profile, walletBalance, editExp, onDone, inAdmin, onCance
               notes: (im.itemNotes || '').trim() || null,
               rate_paise: Math.round(rateN * 100),
               line_total_paise: Math.round(qtyN * rateN * 100),
-              venue_id: e0.itemsVenueId ? Number(e0.itemsVenueId) : null,
-              // These three only ever get set once an item has actually been
-              // received into inventory — editing the form never touches
-              // them, and itemsLocked already prevents editing items at all
-              // once any of them are set, so carrying them over unchanged
-              // from the original row (by position) is always correct.
-              resulting_item_id: _orig.resulting_item_id || null,
-              received_by: _orig.received_by || null,
-              received_at: _orig.received_at || null,
-              cancel_reason: _orig.cancel_reason || null,
-            }
+              venue_id: e0.itemsVenueId ? Number(e0.itemsVenueId) : null
+            })
           })
         }
         var keepPaths = existingReceipts.filter(function (p) { return removedReceipts.indexOf(p) === -1 })
@@ -2980,7 +2999,7 @@ function ExpenseForm({ profile, walletBalance, editExp, onDone, inAdmin, onCance
                             {entry.isItemPurchase && (
                               <div className="mt-3">
                                 <label htmlFor={'items-venue-' + idx} className="block text-[11px] font-semibold text-slate-600 mb-1">These items go to venue <span className="text-slate-500">(optional — Unassigned if left blank)</span></label>
-                                <SmartSelect id={'items-venue-' + idx} value={entry.itemsVenueId} disabled={entry.itemsLocked}
+                                <SmartSelect id={'items-venue-' + idx} value={entry.itemsVenueId} disabled={entry.itemsStructureLocked}
                                   onChange={function (e) { updateEntry(idx, 'itemsVenueId', e.target.value) }}
                                   className="w-full px-3 py-2.5 bg-white border border-slate-200 rounded-xl text-[13px] text-slate-900 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 hover:border-slate-300 disabled:bg-slate-50 disabled:text-slate-400" style={{ fontSize: '16px' }}>
                                   <option value="">No venue (Unassigned)</option>
@@ -2989,16 +3008,16 @@ function ExpenseForm({ profile, walletBalance, editExp, onDone, inAdmin, onCance
                               </div>
                             )}
 
-                            {entry.isItemPurchase && entry.itemsLocked && (
+                            {entry.isItemPurchase && entry.itemsStructureLocked && (
                               <div className="mt-3 mb-2 p-2 rounded-lg bg-amber-50 border border-amber-200">
                                 <p className="flex items-start gap-1.5 text-[11px] text-amber-700">
                                   <Icon name="lock" className="w-3.5 h-3.5 shrink-0 mt-px" />
-                                  Item details locked. Contact receiver to modify processed items.
+                                  Some items are already in stock. You can still correct their qty and rate — stock updates to match where it can. To change the item, the venue, or add or remove lines, contact the store receiver.
                                 </p>
                               </div>
                             )}
                             {entry.isItemPurchase && (
-                              <div className={"mt-3 space-y-2 " + (entry.itemsLocked ? "pointer-events-none opacity-70" : "")}>
+                              <div className="mt-3 space-y-2">
                                 {entry.items.length > 0 && (
                                   <div className="rounded-xl border border-slate-200 bg-white overflow-hidden divide-y divide-slate-100">
                                     <div className="grid grid-cols-[1fr_60px_76px_68px_28px] gap-2 px-2.5 pt-2 pb-1">
@@ -3012,10 +3031,14 @@ function ExpenseForm({ profile, walletBalance, editExp, onDone, inAdmin, onCance
                                       var lineTotal = (Number(im.itemQty) || 0) * (Number(im.itemRate) || 0)
                                       var complete = isItemComplete(im)
                                       var detailOpen = entry._editingItemIdx === iIdx
+                                      // A received/cancelled line keeps its identity, venue and (if
+                                      // cancelled) qty/rate locked, but qty/rate stay editable once
+                                      // received — see itemsStructureLocked's comment in hydrateEntry.
+                                      var lineLocked = im.itemReceived || im.itemCancelled
                                       return (
                                         <div key={im._key} className={"transition-colors " + (complete ? "bg-white" : "bg-amber-50/40")}>
                                           <div className="grid grid-cols-[1fr_60px_76px_68px_28px] gap-2 items-center px-2.5 py-1.5">
-                                            <button type="button" onClick={function () { if (!entry.itemsLocked) toggleItemDetail(idx, iIdx) }}
+                                            <button type="button" onClick={function () { if (!lineLocked) toggleItemDetail(idx, iIdx) }}
                                               className="min-w-0 overflow-hidden flex items-center gap-1 text-left">
                                               {im.itemMode === 'new'
                                                 ? <Icon name="sparkle" className="w-3.5 h-3.5 shrink-0 text-slate-400" />
@@ -3024,22 +3047,22 @@ function ExpenseForm({ profile, walletBalance, editExp, onDone, inAdmin, onCance
                                                 <span className="block text-[12.5px] font-semibold text-slate-900 truncate">
                                                   {im.itemQuery ? im.itemQuery : <span className="font-normal text-slate-400">Unnamed item</span>}
                                                 </span>
-                                                <span className="block text-[10px] text-slate-500 truncate">{im.itemUnit}{im.itemNotes ? ' · ' + im.itemNotes : ''}</span>
+                                                <span className="block text-[10px] text-slate-500 truncate">{im.itemUnit}{im.itemNotes ? ' · ' + im.itemNotes : ''}{im.itemReceived ? ' · In stock' : ''}</span>
                                               </span>
                                               <Icon name={detailOpen ? 'chevronUp' : 'chevronDown'} className="w-3 h-3 shrink-0 text-slate-400" />
                                             </button>
-                                            <input id={'item-qty-' + idx + '-' + iIdx} type="number" inputMode="numeric" value={im.itemQty} disabled={entry.itemsLocked}
+                                            <input id={'item-qty-' + idx + '-' + iIdx} type="number" inputMode="numeric" value={im.itemQty} disabled={im.itemCancelled}
                                               onChange={function (e) { updateItem(idx, iIdx, 'itemQty', e.target.value) }}
                                               placeholder="0" min="0" step="any"
                                               className="w-full h-8 px-1 text-right border border-slate-300 rounded text-[13px] text-slate-900 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 disabled:bg-slate-50 disabled:text-slate-400" style={{ fontSize: '16px' }} />
-                                            <input id={'item-rate-' + idx + '-' + iIdx} type="number" inputMode="decimal" value={im.itemRate} disabled={entry.itemsLocked}
+                                            <input id={'item-rate-' + idx + '-' + iIdx} type="number" inputMode="decimal" value={im.itemRate} disabled={im.itemCancelled}
                                               onChange={function (e) { updateItem(idx, iIdx, 'itemRate', e.target.value) }}
                                               placeholder="0" min="0" step="any"
                                               className="w-full h-8 px-1 text-right border border-slate-300 rounded text-[13px] text-slate-900 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 disabled:bg-slate-50 disabled:text-slate-400" style={{ fontSize: '16px' }} />
                                             <p className="text-right text-[12.5px] font-bold text-slate-900 tabular-nums truncate" title={lineTotal > 0 ? lineTotal.toLocaleString('en-IN', { maximumFractionDigits: 2 }) : ''}>
                                               {lineTotal > 0 ? lineTotal.toLocaleString('en-IN', { maximumFractionDigits: 2 }) : '—'}
                                             </p>
-                                            {!entry.itemsLocked && (
+                                            {!entry.itemsStructureLocked && (
                                               <button type="button" onClick={function () { removeItem(idx, iIdx) }}
                                                 className="justify-self-end w-7 h-7 rounded-md bg-red-50 text-red-600 flex items-center justify-center hover:bg-red-100 transition-colors" title="Delete item" aria-label="Delete item"><Icon name="trash" className="w-3 h-3" /></button>
                                             )}
@@ -3047,7 +3070,7 @@ function ExpenseForm({ profile, walletBalance, editExp, onDone, inAdmin, onCance
 
                                           {detailOpen && (
                                             <div className="px-2.5 pb-2.5 pt-1 border-t border-slate-100 space-y-2">
-                                              {!entry.itemsLocked && (
+                                              {!lineLocked && (
                                                 <button type="button" onClick={function () { toggleItemMode(idx, iIdx) }}
                                                   className="flex items-center gap-1.5" title={im.itemMode === 'new' ? 'Switch to inventory search' : 'Create as new item'}>
                                                   <span className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-[0.08em] text-slate-500">
@@ -3064,7 +3087,7 @@ function ExpenseForm({ profile, walletBalance, editExp, onDone, inAdmin, onCance
                                                 <div className="space-y-2">
                                                   <div>
                                                     <label className="block text-[11px] font-semibold text-slate-600 mb-1">Item Name <span className="text-red-500">*</span></label>
-                                                    <input type="text" value={im.itemQuery} disabled={entry.itemsLocked}
+                                                    <input type="text" value={im.itemQuery} disabled={lineLocked}
                                                       onChange={function (e) { updateItem(idx, iIdx, 'itemQuery', e.target.value) }}
                                                       placeholder="Item name (e.g. A4 Sheets, Broom, Chair)" maxLength="200"
                                                       className="w-full px-3 py-2.5 bg-white border border-slate-200 rounded-xl text-[13px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 hover:border-slate-300 transition-[border-color,box-shadow] duration-150 disabled:bg-slate-50 disabled:text-slate-400" style={{ fontSize: '16px' }} />
@@ -3072,7 +3095,7 @@ function ExpenseForm({ profile, walletBalance, editExp, onDone, inAdmin, onCance
                                                   <div className="grid grid-cols-2 gap-2">
                                                     <div>
                                                       <label htmlFor={'item-unit-' + idx + '-' + iIdx} className="block text-[11px] font-semibold text-slate-600 mb-1">Unit</label>
-                                                      <SmartSelect id={'item-unit-' + idx + '-' + iIdx} value={im.itemUnit} disabled={entry.itemsLocked}
+                                                      <SmartSelect id={'item-unit-' + idx + '-' + iIdx} value={im.itemUnit} disabled={lineLocked}
                                                         onChange={function (e) { updateItem(idx, iIdx, 'itemUnit', e.target.value) }}
                                                         className="w-full px-3 py-2.5 bg-white border border-slate-200 rounded-xl text-[13px] text-slate-900 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 hover:border-slate-300 disabled:bg-slate-50 disabled:text-slate-400" style={{ fontSize: '16px' }}>
                                                         {['Pieces', 'Nos', 'Sets', 'Pairs', 'Dozens', 'Kg', 'Grams', 'Liters', 'ML', 'Meters', 'Feet', 'Rolls', 'Packets', 'Bags', 'Boxes', 'Cartons', 'Bottles', 'Sheets', 'Reams'].map(function (u) {
@@ -3082,7 +3105,7 @@ function ExpenseForm({ profile, walletBalance, editExp, onDone, inAdmin, onCance
                                                     </div>
                                                     <div>
                                                       <label className="block text-[11px] font-semibold text-slate-600 mb-1">Category <span className="text-slate-500">(optional)</span></label>
-                                                      <SmartSelect value={im.itemMatchedCategoryId || ''} disabled={entry.itemsLocked}
+                                                      <SmartSelect value={im.itemMatchedCategoryId || ''} disabled={lineLocked}
                                                         onChange={function (e) { updateItem(idx, iIdx, 'itemMatchedCategoryId', e.target.value ? Number(e.target.value) : null) }}
                                                         className="w-full px-3 py-2.5 bg-white border border-slate-200 rounded-xl text-[13px] text-slate-900 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 hover:border-slate-300 disabled:bg-slate-50 disabled:text-slate-400" style={{ fontSize: '16px' }}>
                                                         <option value="">Category (optional)</option>
@@ -3111,7 +3134,7 @@ function ExpenseForm({ profile, walletBalance, editExp, onDone, inAdmin, onCance
 
                                               <div>
                                                 <label htmlFor={'item-notes-' + idx + '-' + iIdx} className="block text-[11px] font-semibold text-slate-600 mb-1">Notes <span className="font-normal text-slate-500">(brand, size, spec)</span></label>
-                                                <input id={'item-notes-' + idx + '-' + iIdx} type="text" value={im.itemNotes} disabled={entry.itemsLocked}
+                                                <input id={'item-notes-' + idx + '-' + iIdx} type="text" value={im.itemNotes} disabled={lineLocked}
                                                   onChange={function (e) { updateItem(idx, iIdx, 'itemNotes', e.target.value) }}
                                                   placeholder="e.g. White ceramic, 10-inch round"
                                                   className="w-full px-3 py-2.5 bg-white border border-slate-200 rounded-xl text-[13px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 hover:border-slate-300 transition-[border-color,box-shadow] duration-150 disabled:bg-slate-50 disabled:text-slate-400" style={{ fontSize: '16px' }} />
@@ -3128,7 +3151,7 @@ function ExpenseForm({ profile, walletBalance, editExp, onDone, inAdmin, onCance
                                     picking a result (or an unmatched typed name) appends a row and
                                     clears back to empty so the next item can be added immediately,
                                     same pattern as Store Requisition's inventory-line search. */}
-                                {!entry.itemsLocked && (
+                                {!entry.itemsStructureLocked && (
                                   <div className="relative" ref={function (el) { itemAddAnchorRefs.current[String(idx)] = el }}>
                                     <input type="text" value={entry._itemAddQuery || ''}
                                       onChange={function (e) { onItemAddSearchChange(idx, e.target.value) }}
