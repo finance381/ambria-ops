@@ -107,10 +107,6 @@ BEGIN
       RAISE EXCEPTION 'No purchase rate for % -- enter a rate', v_name;
     END IF;
 
-    IF v_source = 'inventory' AND v_qty <> trunc(v_qty) THEN
-      RAISE EXCEPTION '% must be transferred in whole numbers', v_name;
-    END IF;
-
     v_sort := v_sort + 1;
     v_amount := ROUND(v_qty * v_rate);
     INSERT INTO public.store_transfer_items
