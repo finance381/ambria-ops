@@ -12,7 +12,7 @@ import EnteredMark from '../../components/ui/EnteredMark'
 import Icon from '../../components/ui/Icon'
 import EventLedger from '../expenses/EventLedger'
 import EventDatePicker from '../../components/ui/EventDatePicker'
-import { fetchContractBalanceSummary, fetchConsolidatedContractBalance, fetchContractBalancesBatch, fetchLmsCollected, fetchLmsCollectedCached, settleAcrossChannels, isLmsRowCancelled } from '../../lib/contractBalance'
+import { fetchContractBalanceSummary, fetchConsolidatedContractBalance, fetchContractBalancesBatch, fetchLmsCollected, fetchLmsCollectedCached, settleAcrossChannels, isLmsRowCancelled, reconcileFunctionAddons } from '../../lib/contractBalance'
 // LMS answers: the shared 30-min cache in lib/contractBalance (the detail
 // view reads the same one, so a contract checked here opens instantly)
 var cachedLmsCollected = fetchLmsCollectedCached
@@ -53,69 +53,18 @@ var DEPT_BADGE = {
 
 // A live, reconciled balance (fn_event_group_balance-backed, same shape
 // fetchContractBalanceSummary/fetchContractBalancesBatch return) turned into
-// one true-scale settled/due/adv figure -- shared by the list's own Balance
-// column and each Add-on card's mini "Balance" line, both of which used to
-// trust the stale LMS-synced balance_amount field instead (confirmed live:
-// it can read 0/"settled" while real money is still pending). Cash is
-// revealed ×10 before summing with bank/tax (already true scale) -- the same
-// no-mixed-scale-sum rule the Balance box's own Surplus line follows.
-// functionAddonsTotalPaise (optional, true scale, default 0): a net-negative
-// Function Add-on total (a discount) is netted against pendingCash then
-// pendingBank, same as ContractList's own netFunctionAddonCredit; a
-// net-positive total (a surcharge) has no collection channel of its own, so
-// only a genuine cash surplus pays it down, any remainder still counts as
-// due -- same two mechanisms the detail view's Settled badge/Balance box
-// already apply, kept in sync here. Omitted (the add-on-card/linked-venue
-// mini-balance call sites), it behaves exactly as before.
+// one true-scale settled/due/surplus figure for the list's own Balance
+// column. Thin wrapper around reconcileFunctionAddons (lib/contractBalance.js)
+// -- the one shared place this math lives now, used by the list here, the
+// detail view's Settled badge, its own Balance box breakdown, and the print
+// statement, after those each grew their own near-duplicate copy of it (see
+// reconcileFunctionAddons' own comment for the live mismatches that caused).
 function reconciledDueDisplay(lb, functionAddonsTotalPaise) {
-  if (!lb) return null
-  var addonNet = Number(functionAddonsTotalPaise || 0)
-  var pendingCashTrue = Number(lb.pending_cash_paise || 0) * 10
-  var pendingBankTrue = Number(lb.pending_bank_paise || 0) + Number(lb.pending_tax_paise || 0)
-  if (addonNet < 0) {
-    var credit = -addonNet
-    var creditToCash = Math.min(credit, Math.max(0, pendingCashTrue))
-    pendingCashTrue -= creditToCash
-    var remaining = credit - creditToCash
-    var creditToBank = Math.min(remaining, Math.max(0, pendingBankTrue))
-    pendingBankTrue -= creditToBank
-    var leftover = remaining - creditToBank
-    if (leftover > 0) pendingCashTrue -= leftover
-  }
-  var surplusAvailable = Math.max(0, -pendingCashTrue)
-  var addonOffset = addonNet > 0 ? Math.min(addonNet, surplusAvailable) : 0
-  var addonDue = addonNet > 0 ? addonNet - addonOffset : 0
-  var duePaise = Math.max(0, pendingCashTrue) + pendingBankTrue
-  if (duePaise + addonDue > 0) return { settled: false, amountPaise: duePaise + addonDue, label: 'due' }
-  var remainingSurplus = surplusAvailable - addonOffset
-  if (pendingBankTrue <= 0 && remainingSurplus > 0) return { settled: false, amountPaise: remainingSurplus, label: 'surplus' }
+  var r = reconcileFunctionAddons(lb, functionAddonsTotalPaise)
+  if (!r) return null
+  if (r.totalPendingPaise > 0) return { settled: false, amountPaise: r.totalPendingPaise, label: 'due' }
+  if (r.pendingBankPaise <= 0 && r.surplusPaise > 0) return { settled: false, amountPaise: r.surplusPaise, label: 'surplus' }
   return { settled: true }
-}
-
-// A net-negative Function Add-on total is a discount/credit against the
-// real amount owed, not a separate due with its own collection flow (a
-// net-positive total stays that way -- see functionAddonsSurplusOffset,
-// only a genuine cash surplus pays that down). The credit is applied cash
-// first, then bank, same channel-priority settleAcrossChannels itself
-// uses -- confirmed live, contract #00595: a -Rs.58,800 net Function
-// Add-on total left Pending -- cash still showing the full Rs.58,800 LMS-
-// package shortfall forever, even though the collected total already
-// matched the discounted Total Deal exactly, because pendingCashPaise/
-// pendingBankPaise only ever settle against LMS's own agreed_cash/
-// agreed_bank and never knew the discount existed. All paise here must
-// already be true scale (functionAddonsTotalPaise always is; pass
-// pending_cash_paise *10 in, same as every other true-scale use of it).
-function netFunctionAddonCredit(pendingCashPaise, pendingBankPaise, functionAddonsTotalPaise) {
-  if (functionAddonsTotalPaise >= 0) return { cash: pendingCashPaise, bank: pendingBankPaise }
-  var credit = -functionAddonsTotalPaise
-  var creditToCash = Math.min(credit, Math.max(0, pendingCashPaise))
-  var cash = pendingCashPaise - creditToCash
-  var remaining = credit - creditToCash
-  var creditToBank = Math.min(remaining, Math.max(0, pendingBankPaise))
-  var bank = pendingBankPaise - creditToBank
-  var leftover = remaining - creditToBank
-  if (leftover > 0) cash -= leftover
-  return { cash: cash, bank: bank }
 }
 
 var CONTRACT_SELECT = 'id, lms_event_id, contract_no, contract_date, function_date, department, contract_type, ' +
@@ -1119,13 +1068,28 @@ function ContractList({ profile, deepLinkContractId }) {
     var cancelled = false
     setListBalancesLoading(true)
     setLmsChecking({})
+
+    // A row with its own linked Decor/Entertainment add-on contract or a
+    // linked Venue sibling has real agreed/collected money (and possibly its
+    // own Function Add-ons) sitting on THAT contract, not this one -- known
+    // synchronously from groupsToShow, no async dependency.
+    function linkedRowsOf(g) {
+      var out = []
+      ;((g.addons && g.addons.Decor) || []).forEach(function (ag) { out.push(ag.rows[0]) })
+      ;((g.addons && g.addons.Entertainment) || []).forEach(function (ag) { out.push(ag.rows[0]) })
+      if (g.linkedVenue) out.push(g.linkedVenue.rows[0])
+      return out
+    }
+    var consolidatedGroups = groupsToShow.filter(function (g) { return linkedRowsOf(g).length > 0 })
+
     // the pool lookup only needs the contract numbers -- start it now, beside
-    // the balance batch, instead of after it
+    // the balance batch, instead of after it. Includes every consolidated
+    // row's linked contract numbers too, so the Function Add-ons pool below
+    // can see those contracts' own functions, not just the base's.
     var earlyNos = []
-    groupsToShow.forEach(function (g) {
-      var p0 = g.rows[0]
-      if (p0.contract_no && earlyNos.indexOf(p0.contract_no) === -1) earlyNos.push(p0.contract_no)
-    })
+    function addNo(no) { if (no && earlyNos.indexOf(no) === -1) earlyNos.push(no) }
+    groupsToShow.forEach(function (g) { addNo(g.rows[0].contract_no) })
+    consolidatedGroups.forEach(function (g) { linkedRowsOf(g).forEach(function (r) { addNo(r.contract_no) }) })
     var poolEarly = earlyNos.length === 0 ? Promise.resolve({ data: [] })
       : supabase.from('events').select('id, contract_no, department').in('contract_no', earlyNos).is('merged_into_id', null)
     fetchContractBalancesBatch(groupsToShow.map(function (g) {
@@ -1149,13 +1113,7 @@ function ContractList({ profile, deepLinkContractId }) {
       // of a multi-function contract from g.rows while fetchContractBalancesBatch
       // still pools that sibling's money server-side, which would otherwise
       // silently miss that sibling's own Function Add-ons too.
-      var nos = []
-      groupsToShow.forEach(function (g) {
-        var p = g.rows[0]
-        if (p.contract_no && nos.indexOf(p.contract_no) === -1) nos.push(p.contract_no)
-      })
-      var poolReady = poolEarly
-      return poolReady.then(function (poolRes) {
+      return poolEarly.then(function (poolRes) {
         if (cancelled) return
         var poolByKey = {}
         ;(poolRes.data || []).forEach(function (e) {
@@ -1169,6 +1127,18 @@ function ContractList({ profile, deepLinkContractId }) {
           var p = g.rows[0]
           var key = p.contract_no + '|' + p.department
           var ids = (p.contract_no && poolByKey[key] && poolByKey[key].length > 0) ? poolByKey[key] : [p.id]
+          // A consolidated row also pools its linked add-on/Venue contract's
+          // own functions here -- the detail view's own Function Add-ons
+          // fetch already pools base + every add-on + linked Venue (see its
+          // effect), so a Function Add-on tagged to the LINKED contract
+          // (not the base) would otherwise be counted there but missed
+          // here, or a discount on the linked contract wouldn't net against
+          // this row's own due -- the exact list-vs-detail mismatch this fix
+          // exists to close, just one layer further in.
+          linkedRowsOf(g).forEach(function (r) {
+            var rk = r.contract_no + '|' + r.department
+            if (r.contract_no && poolByKey[rk]) ids = ids.concat(poolByKey[rk])
+          })
           poolIdsByPrimary[p.id] = ids
           ids.forEach(function (id) { if (addonPoolIds.indexOf(id) === -1) addonPoolIds.push(id) })
         })
@@ -1180,13 +1150,61 @@ function ContractList({ profile, deepLinkContractId }) {
         ;(addonRes.data || []).forEach(function (a) {
           addonTotalByEventId[a.event_id] = (addonTotalByEventId[a.event_id] || 0) + Number(a.amount_paise || 0)
         })
+        // Kept in its own map, independent of whether the Ops-only batch
+        // above could read this row (next[id] may be missing) -- a row the
+        // batch failed on still needs its real Function Add-ons total once
+        // its consolidated balance (below) lands, not a silent 0 that could
+        // read Settled while an add-on is genuinely still due.
+        var functionAddonsTotalByPrimaryId = {}
         groupsToShow.forEach(function (g) {
           var id = g.rows[0].id
-          if (!next[id]) return
           var total = 0
           ;(poolIdsByPrimary[id] || [id]).forEach(function (eid) { total += addonTotalByEventId[eid] || 0 })
-          next[id].functionAddonsTotalPaise = total
+          functionAddonsTotalByPrimaryId[id] = total
+          if (next[id]) next[id].functionAddonsTotalPaise = total
         })
+        // Settled/due rows from the cheap Ops-only batch paint right away --
+        // each consolidated row below is patched in as its own call lands,
+        // not held back waiting on the slowest one of them.
+        setListBalances(Object.assign({}, next))
+
+        // fetchContractBalancesBatch above only ever reads this row's own
+        // contract_no+department pool, so a genuine surplus sitting on a
+        // linked add-on/Venue contract (which the detail view's liveBalance
+        // DOES pool in, via fetchConsolidatedContractBalance) could never
+        // pay down this row's own Function Add-on here. Confirmed live,
+        // contract #00540 (HALDI): the list showed Rs.18,000 due on its
+        // Genset Function Add-on while the detail view, pooling the linked
+        // Decor Add-on contract's own collections, correctly read Settled.
+        // Only the (typically few) rows that actually have an add-on/linked
+        // contract pay for this extra round trip.
+        var consolidatedOkIds = {}
+        var consolidatedReady = consolidatedGroups.length === 0 ? Promise.resolve() : Promise.all(consolidatedGroups.map(function (g) {
+          var base = g.rows[0]
+          var primaries = [base].concat(linkedRowsOf(g))
+          return fetchConsolidatedContractBalance(primaries).then(function (r) {
+            if (cancelled || !r || !r.total) return
+            // Only apply -- and only treat this row as "LMS already folded
+            // in" below -- once the BASE contract's own balance actually
+            // resolved inside the consolidated call. Otherwise a base-side
+            // read failure (base still genuinely unreadable, add-ons fine)
+            // would silently replace this row with an add-on-only total
+            // that was never really this contract's own balance, and would
+            // also skip it from the LMS fallback below with nothing to show
+            // for it. Matched by `id` (always unique), not department+
+            // contract_no (both null on an unlinked/tentative row would
+            // otherwise match each other).
+            var baseEntry = (r.byContract || []).find(function (c) { return c.id === base.id })
+            if (!baseEntry) return
+            var prevAddons = functionAddonsTotalByPrimaryId[base.id] || 0
+            next[base.id] = Object.assign({}, r.total, { functionAddonsTotalPaise: prevAddons })
+            consolidatedOkIds[base.id] = true
+            setListBalances(function (prev) { var row = {}; row[base.id] = next[base.id]; return Object.assign({}, prev, row) })
+          }).catch(function () { /* network/LMS hiccup on this one row -- it just keeps its Ops-only batch figure, same as before this fix existed */ })
+        }))
+
+        return consolidatedReady.then(function () {
+        if (cancelled) return
 
         // fetchContractBalancesBatch is Ambria Ops' own money only (see its own
         // comment) -- a contract collected straight through LMS instead showed
@@ -1195,7 +1213,12 @@ function ContractList({ profile, deepLinkContractId }) {
         // (one live edge-function call per contract), so it's only done for
         // rows this batch itself says still have something due -- a contract
         // already Settled can only stay Settled with MORE money counted in.
+        // Excludes consolidatedOkIds -- fetchConsolidatedContractBalance
+        // already folds LMS's own payment history in per contract (see
+        // loadContractPool), so running finishWithLms on one of those too
+        // would add the same LMS money on top a second time.
         var dueGroups = groupsToShow.filter(function (g) {
+          if (consolidatedOkIds[g.rows[0].id]) return false
           var b = next[g.rows[0].id]
           var d = b && reconciledDueDisplay(b, b.functionAddonsTotalPaise)
           return d && !d.settled
@@ -1212,6 +1235,7 @@ function ContractList({ profile, deepLinkContractId }) {
         setListBalances(Object.assign({}, next))
         setLmsChecking(checking)
         finishWithLms(dueGroups, next)
+        })
         })
       })
     }).catch(function () {
@@ -2035,11 +2059,6 @@ function ContractList({ profile, deepLinkContractId }) {
               var totalDealPaise = venuePkg + venueTax + decor.pkg + decor.tax + ent.pkg + ent.tax + linkedPkg + linkedTax + functionAddonsTotalPaise
               var advCashPaise = Number(balance.collected_cash_paise || 0) * 10
               var advBankPaise = Number(balance.collected_bank_paise || 0)
-              var pendingCashPaise = Number(balance.pending_cash_paise || 0) * 10
-              var pendingBankPaise = Number(balance.pending_bank_paise || 0) + Number(balance.pending_tax_paise || 0)
-              var pendingNet = netFunctionAddonCredit(pendingCashPaise, pendingBankPaise, functionAddonsTotalPaise)
-              pendingCashPaise = pendingNet.cash
-              pendingBankPaise = pendingNet.bank
               var totalCollectedPaise = advCashPaise + advBankPaise
               var surplusPaise = totalCollectedPaise > totalDealPaise ? totalCollectedPaise - totalDealPaise : 0
               // A Function Add-on has no collection flow of its own, but real
@@ -2054,9 +2073,11 @@ function ContractList({ profile, deepLinkContractId }) {
               // (Rs.6,86,800) was fully settled, but the two never netted
               // against each other, so isSettled stayed false and Pending --
               // Function Add-ons kept showing the full amount forever.
-              var functionAddonsSurplusOffset = functionAddonsTotalPaise > 0 ? Math.min(functionAddonsTotalPaise, Math.max(0, -pendingCashPaise)) : 0
-              var functionAddonsDuePaise = functionAddonsTotalPaise - functionAddonsSurplusOffset
-              var isSettled = pendingCashPaise <= 0 && pendingBankPaise <= 0 && functionAddonsDuePaise <= 0
+              var addonsCalc = reconcileFunctionAddons(balance, functionAddonsTotalPaise)
+              var pendingCashPaise = addonsCalc.pendingCashPaise
+              var pendingBankPaise = addonsCalc.pendingBankPaise
+              var functionAddonsDuePaise = addonsCalc.addonDuePaise
+              var isSettled = addonsCalc.settled
 
               var packageLines = [{
                 label: selected.department === 'Venue' ? 'Venue Contract package' : selected.department + ' Contract package',
@@ -2378,7 +2399,7 @@ function ContractList({ profile, deepLinkContractId }) {
                 advBankPaise: advBankPaise,
                 pendingCashPaise: pendingCashPaise,
                 pendingBankPaise: pendingBankPaise,
-                totalPendingPaise: Math.max(0, pendingCashPaise) + Math.max(0, pendingBankPaise) + Math.max(0, functionAddonsDuePaise),
+                totalPendingPaise: addonsCalc.totalPendingPaise,
                 surplusPaise: surplusPaise,
                 status: isSettled ? 'Settled' : null,
                 addonContracts: addonContracts,
@@ -2857,21 +2878,7 @@ function ContractList({ profile, deepLinkContractId }) {
               <div className="bg-gray-50 rounded-lg p-3 space-y-1.5">
                 <div className="flex items-center justify-between mb-1">
                   <p className="text-xs font-bold text-gray-500 uppercase tracking-wide">Balance</p>
-                  {liveBalance && (function () {
-                    // A real over-collection (pending_cash_paise going negative --
-                    // the only pending figure settleAcrossChannels ever lets go
-                    // negative) counts toward a Function Add-on due, same as the
-                    // print statement's own isSettled -- see its note for why. A
-                    // net-negative Function Add-on total is the opposite -- a
-                    // discount/credit against the real amount owed -- and nets
-                    // against pendingCash/pendingBank instead, see
-                    // netFunctionAddonCredit's own note for why.
-                    var pendingCashTrue = Number(liveBalance.pending_cash_paise || 0) * 10
-                    var pendingBankTrue = Number(liveBalance.pending_bank_paise || 0) + Number(liveBalance.pending_tax_paise || 0)
-                    var net = netFunctionAddonCredit(pendingCashTrue, pendingBankTrue, functionAddonsTotalPaise)
-                    var addonsDue = functionAddonsTotalPaise > 0 ? Math.max(0, functionAddonsTotalPaise - Math.max(0, -pendingCashTrue)) : 0
-                    return net.cash <= 0 && net.bank <= 0 && addonsDue <= 0
-                  })() && (
+                  {liveBalance && !!(reconcileFunctionAddons(liveBalance, functionAddonsTotalPaise) || {}).settled && (
                     <span className="inline-flex items-center text-[10.5px] font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full uppercase tracking-wide">Settled</span>
                   )}
                 </div>
@@ -2927,21 +2934,15 @@ function ContractList({ profile, deepLinkContractId }) {
                   // -- clubbed into Pending bank here rather than shown as a
                   // separate Pending tax line (effective agreed bank = agreed
                   // bank + agreed tax, per the user's own framing).
-                  // A net-negative Function Add-on total (a discount) is netted
-                  // in true scale, then cash is brought back to masked scale --
-                  // see netFunctionAddonCredit's own note for why pendingCash/
-                  // pendingBank can't just stay whatever liveBalance gave us.
-                  var pendingNetDisp = netFunctionAddonCredit(Number(liveBalance.pending_cash_paise || 0) * 10,
-                    Number(liveBalance.pending_bank_paise || 0) + Number(liveBalance.pending_tax_paise || 0), functionAddonsTotalPaise)
-                  var pendingCash = pendingNetDisp.cash / 10
-                  var pendingBank = pendingNetDisp.bank
-                  var addonsDuePaise = functionAddonsTotalPaise > 0 ? Math.max(0, functionAddonsTotalPaise - Math.max(0, -Number(liveBalance.pending_cash_paise || 0) * 10)) : 0
-                  // Total Pending must match the print statement's own total
-                  // (which uses pendingCashPaise at real/true scale) -- sum
-                  // pendingNetDisp.cash here too, NOT the masked pendingCash
-                  // above, or this would silently add a ÷10'd cash figure to
-                  // real-scale bank and add-on figures.
-                  var totalPendingPaise = Math.max(0, pendingNetDisp.cash) + Math.max(0, pendingBank) + addonsDuePaise
+                  // Same reconcileFunctionAddons the list/print/Settled badge
+                  // all use now -- cash is brought back to masked (÷10) scale
+                  // for display only, same as liveBalance.collected_cash_paise
+                  // right below.
+                  var addonsCalc = reconcileFunctionAddons(liveBalance, functionAddonsTotalPaise)
+                  var pendingCash = addonsCalc.pendingCashPaise / 10
+                  var pendingBank = addonsCalc.pendingBankPaise
+                  var addonsDuePaise = addonsCalc.addonDuePaise
+                  var totalPendingPaise = addonsCalc.totalPendingPaise
                   // What finance actually means by "the LMS package" is this
                   // package+tax total, not LMS's own agreed_cash/agreed_bank
                   // fields that pending_cash/bank_paise above are settled

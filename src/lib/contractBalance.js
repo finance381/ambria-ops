@@ -123,6 +123,87 @@ export function settleAcrossChannels(agreedCash, collCash, agreedBank, collBank,
   return { pending_cash_paise: pendingCash, pending_bank_paise: pendingBank, pending_tax_paise: pendingTax }
 }
 
+// A net-negative Function Add-on total is a discount/credit against the
+// real amount owed, not a separate due with its own collection flow (a
+// net-positive total stays that way -- see reconcileFunctionAddons below,
+// only a genuine cash surplus pays that down). The credit is applied cash
+// first, then bank, same channel-priority settleAcrossChannels itself
+// uses -- confirmed live, contract #00595: a -Rs.58,800 net Function
+// Add-on total left Pending -- cash still showing the full Rs.58,800 LMS-
+// package shortfall forever, even though the collected total already
+// matched the discounted Total Deal exactly, because pendingCashPaise/
+// pendingBankPaise only ever settle against LMS's own agreed_cash/
+// agreed_bank and never knew the discount existed. All paise here must
+// already be true scale (functionAddonsTotalPaise always is; pass
+// pending_cash_paise *10 in, same as every other true-scale use of it).
+export function netFunctionAddonCredit(pendingCashPaise, pendingBankPaise, functionAddonsTotalPaise) {
+  if (functionAddonsTotalPaise >= 0) return { cash: pendingCashPaise, bank: pendingBankPaise }
+  var credit = -functionAddonsTotalPaise
+  var creditToCash = Math.min(credit, Math.max(0, pendingCashPaise))
+  var cash = pendingCashPaise - creditToCash
+  var remaining = credit - creditToCash
+  var creditToBank = Math.min(remaining, Math.max(0, pendingBankPaise))
+  var bank = pendingBankPaise - creditToBank
+  var leftover = remaining - creditToBank
+  if (leftover > 0) cash -= leftover
+  return { cash: cash, bank: bank }
+}
+
+// One place this app decides what a contract still owes once a Function
+// Add-on's own net (a surcharge with no collection channel of its own, or a
+// discount against the real amount owed) is folded in. Used to be three
+// near-duplicate copies of this same math -- the list's own Balance column,
+// the detail view's Settled badge, the detail view's own Balance box
+// breakdown, and the print statement's isSettled each grew their own
+// slightly-diverging version, and they could genuinely disagree (confirmed
+// live more than once: contract #00713 and contract #00540 each showed the
+// list and the detail view reading different Settled/Due states for the
+// same contract, for two different reasons -- a Function Add-on the list
+// didn't know about, and a linked contract's own money the list didn't pool
+// in). All four now call this instead.
+//
+// lb: a reconciled balance (pending_cash_paise/pending_bank_paise/
+// pending_tax_paise -- the shape every balance function in this file
+// returns). functionAddonsTotalPaise: true-scale, optional, default 0 -- a
+// surcharge (positive) has no collection channel of its own and only a
+// genuine CASH surplus can pay it down (never a bank surplus, same
+// restriction this app has always applied); a discount (negative) is
+// netted as a credit against pendingCash then pendingBank instead (see
+// netFunctionAddonCredit above).
+//
+// Returns:
+//   pendingCashPaise / pendingBankPaise: true scale, NOT clamped at 0 (a
+//     real surplus is a genuine negative number here, same convention
+//     settleAcrossChannels/sumBalances already use)
+//   addonDuePaise: what's left of a surcharge after any cash surplus paid
+//     it down (always 0 for a discount, or when there's no Function
+//     Add-on at all)
+//   totalPendingPaise: the three figures above, EACH clamped to 0 first,
+//     then summed -- a surplus on one channel never cancels a real due on
+//     another here, same rule every caller's own on-screen lines already
+//     follow
+//   settled: true only when nothing is left owing anywhere
+//   surplusPaise: whatever cash surplus remains once the add-on (if any)
+//     has had first claim on it -- only meaningful once bank itself is
+//     also not due (see the list's own "surplus" label for how this is
+//     used)
+export function reconcileFunctionAddons(lb, functionAddonsTotalPaise) {
+  if (!lb) return null
+  var addonNet = Number(functionAddonsTotalPaise || 0)
+  var net = netFunctionAddonCredit(Number(lb.pending_cash_paise || 0) * 10,
+    Number(lb.pending_bank_paise || 0) + Number(lb.pending_tax_paise || 0), addonNet)
+  var surplusAvailable = Math.max(0, -net.cash)
+  var addonOffset = addonNet > 0 ? Math.min(addonNet, surplusAvailable) : 0
+  var addonDue = addonNet > 0 ? addonNet - addonOffset : 0
+  var totalPending = Math.max(0, net.cash) + Math.max(0, net.bank) + addonDue
+  return {
+    pendingCashPaise: net.cash, pendingBankPaise: net.bank,
+    addonDuePaise: addonDue, totalPendingPaise: totalPending,
+    settled: totalPending <= 0,
+    surplusPaise: surplusAvailable - addonOffset,
+  }
+}
+
 // What LMS itself has collected on one contract (payments made outside
 // Ambria Ops' wallet). Cash comes back on the hidden ÷10 scale already (the
 // edge function converts it), bank in full. null when LMS can't be reached.
@@ -379,13 +460,17 @@ export async function fetchContractBalanceSummary(eventId) {
 // figure never hides where it came from. primaries: the anchor `events` row
 // for each contract (any row in that contract's own pool works — it's
 // re-pooled here the same way fetchContractBalanceSummary does for one).
-// Returns { total, byContract: [{ department, contract_no, balance }] }, or
-// null if none of the contracts had a readable balance.
+// Returns { total, byContract: [{ id, department, contract_no, balance }] },
+// or null if none of the contracts had a readable balance. `id` is each
+// primary's own `events.id` -- unlike department+contract_no (which a
+// tentative/unlinked row can share as null with an unrelated one), it's
+// always present and unique, so a caller can match a specific primary back
+// to its own entry without relying on that pair.
 export async function fetchConsolidatedContractBalance(primaries) {
   var loadedList = await Promise.all((primaries || []).filter(Boolean).map(loadContractPool))
   var reconciled = loadedList.map(reconcileOneContract)
   var byContract = primaries.map(function (p, i) {
-    return { department: p.department, contract_no: p.contract_no, balance: reconciled[i] }
+    return { id: p.id, department: p.department, contract_no: p.contract_no, balance: reconciled[i] }
   }).filter(function (c) { return c.balance })
   if (byContract.length === 0) return null
   return { total: sumBalances(reconciled), byContract: byContract }
