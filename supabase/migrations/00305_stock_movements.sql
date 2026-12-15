@@ -1802,7 +1802,11 @@ BEGIN
     SELECT
       f.*, ir.r_rate_paise AS c_rate_paise,
       COUNT(*) OVER() AS c_total_count,
-      SUM(f.b_closing * COALESCE(ir.r_rate_paise, 0)) OVER() AS c_grand_total_paise
+      -- closing is numeric (fractional qty) and rate_paise is bigint, so
+      -- their product and its SUM are numeric -- cast to match the
+      -- declared bigint OUT column, or this raises 42804 at call time
+      -- (CREATE FUNCTION itself does not type-check a RETURN QUERY body).
+      ROUND(SUM(f.b_closing * COALESCE(ir.r_rate_paise, 0)) OVER())::bigint AS c_grand_total_paise
     FROM filtered f
     LEFT JOIN item_rates ir ON ir.r_item_source = f.b_item_source AND ir.r_item_id = f.b_item_id
   ),
