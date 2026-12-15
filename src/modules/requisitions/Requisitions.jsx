@@ -16,7 +16,7 @@ import EventDatePicker from '../../components/ui/EventDatePicker'
 import VoiceInput from '../../components/ui/VoiceInput'
 import AllocationRows from '../../components/ui/AllocationRows'
 import { prepUpload } from '../../lib/uploadHelper'
-import { filterUserCategories } from '../../lib/categories'
+import { filterUserCategories, scopeItemSearchQuery } from '../../lib/categories'
 import { pushBack, goBack as navBack } from '../../lib/backNav'
 import { hasPerm } from '../../lib/permissions'
 import { useReferenceData } from '../../lib/referenceData.jsx'
@@ -798,14 +798,14 @@ function RequisitionForm({ profile, editReq, editItems, onCancel, onSaved }) {
       supabase.from('sub_departments').select('id, name, department_id, departments!inner(hide_from_lists)').eq('active', true).eq('departments.hide_from_lists', false).order('name'),
       supabase.from('categories').select('id, name, sub_department_id').order('name'),
       supabase.from('sub_categories').select('id, name, category_id').order('name'),
-      supabase.from('inventory_items')
+      scopeItemSearchQuery(supabase.from('inventory_items')
         .select('id, name, unit, qty, category_id, status, categories(name)')
-        .in('status', ['approved', 'pending', 'pending_dept'])
+        .in('status', ['approved', 'pending', 'pending_dept']), profile)
         .order('name')
         .limit(2000),
-      supabase.from('catering_store_items')
+      scopeItemSearchQuery(supabase.from('catering_store_items')
         .select('id, name, unit, qty, category_id, status, categories(name)')
-        .in('status', ['approved', 'pending', 'pending_dept'])
+        .in('status', ['approved', 'pending', 'pending_dept']), profile)
         .order('name')
         .limit(2000),
     ])
