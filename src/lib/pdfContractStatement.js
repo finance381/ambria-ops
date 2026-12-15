@@ -326,12 +326,12 @@ function drawAddonsPage(doc, FONT, d) {
     // Estimate this card's height before drawing it, so a long list of
     // add-on contracts breaks cleanly between cards instead of slicing one
     // card's border across a page cut.
-    // 6 row() calls are common to both branches below (contract #, Linked
-    // Venue contract, Salesperson, package, Tax, Total) -- this previously
-    // budgeted only 3, undercounting every card by 2+ rows' worth (15mm+)
-    // and letting a card's Tax/Total/border print past PAGE_BOTTOM into
-    // the footer.
-    var cardNeeded = 14 + 7.5 * 6 + 3 + 10
+    // 7 row() calls are common to both branches below (contract #, Linked
+    // Venue contract, Salesperson, Contract date, package, Tax, Total) --
+    // this previously budgeted only 3, undercounting every card by several
+    // rows' worth and letting a card's Tax/Total/border print past
+    // PAGE_BOTTOM into the footer.
+    var cardNeeded = 14 + 7.5 * 7 + 3 + 10
       + (a.functions && a.functions.length > 1 ? 4.5 + 4.5 * a.functions.length + 2 : 7.5 * 2)
     y = ensureSpace(doc, FONT, y, cardNeeded, d)
     doc.setDrawColor(238, 240, 243); doc.setLineWidth(0.3)
@@ -353,6 +353,7 @@ function drawAddonsPage(doc, FONT, d) {
     // keeps the two lines from reading as the same fact twice.
     y = row(doc, FONT, y, a.chipLabel === 'Linked Venue' ? 'Primary ' + d.department + ' contract' : 'Linked ' + d.department + ' contract', '#' + d.contractNo)
     y = row(doc, FONT, y, 'Salesperson', a.salesperson || '—')
+    y = row(doc, FONT, y, 'Contract date', a.contractDate || '—')
     // A multi-function add-on (its own Wedding+Haldi+Sangeet, say) has no
     // single Function date/Session to show -- functionDate/session are only
     // ever its first row's, so every sibling function gets its own line
