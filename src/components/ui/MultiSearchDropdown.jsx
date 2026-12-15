@@ -1,14 +1,43 @@
 import { useState, useRef, useEffect } from 'react'
 import Icon from './Icon'
 
-function MultiSearchDropdown({ items, values, onChange, placeholder }) {
+// summary (optional): a plural noun such as "venues". With it the box stays
+// one line high however many are picked -- one pick shows as its chip, more
+// show as a single "4 venues" chip -- for a box in a tight row, where a pile
+// of chips would grow it and shove its neighbours about. The ticked rows in
+// the list still say which ones.
+// scrollChips (optional): every pick keeps its whole chip, all on one line
+// that runs on sideways -- no wrap, no scrollbar; a mouse wheel scrolls it.
+function MultiSearchDropdown({ items, values, onChange, placeholder, summary, scrollChips }) {
   var [query, setQuery] = useState('')
   var [open, setOpen] = useState(false)
   var [hlIdx, setHlIdx] = useState(-1)
   var containerRef = useRef(null)
   var inputRef = useRef(null)
+  var chipRowRef = useRef(null)
 
   var selected = values || []
+
+  // The chip line hides its scrollbar (on Windows it drew a fat grey bar
+  // under the chips), so a mouse wheel scrolls it sideways instead. The
+  // listener is non-passive so the page stays put meanwhile.
+  useEffect(function () {
+    var el = chipRowRef.current
+    if (!el) return
+    function onWheel(e) {
+      if (el.scrollWidth <= el.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return
+      e.preventDefault()
+      el.scrollLeft += e.deltaY
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return function () { el.removeEventListener('wheel', onWheel) }
+  }, [scrollChips])
+
+  // A new pick lands at the end of the line; bring it into view.
+  useEffect(function () {
+    var el = chipRowRef.current
+    if (el) el.scrollLeft = el.scrollWidth
+  }, [selected.length])
 
   useEffect(function () {
     function handleClick(e) {
@@ -20,8 +49,10 @@ function MultiSearchDropdown({ items, values, onChange, placeholder }) {
     return function () { document.removeEventListener('click', handleClick) }
   }, [])
 
+  // Picked items stay in the list, ticked, instead of vanishing from it: the
+  // tick boxes are what says more than one can be chosen, and a second click
+  // on a row takes it back off.
   var filtered = (items || []).filter(function (i) {
-    if (selected.indexOf(i.value) !== -1) return false
     if (!query) return true
     return i.label.toLowerCase().indexOf(query.toLowerCase()) !== -1
   })
@@ -63,13 +94,21 @@ function MultiSearchDropdown({ items, values, onChange, placeholder }) {
   return (
     <div ref={containerRef} className="relative">
       <div onClick={function () { setOpen(true); if (inputRef.current) inputRef.current.focus() }}
-        className={"flex flex-wrap items-center gap-1 px-2.5 py-1.5 border rounded-xl bg-white cursor-text min-h-[40px] transition-colors " +
+        className={"flex " + (summary || scrollChips ? "flex-nowrap" : "flex-wrap") + " items-center gap-1 px-2.5 py-1.5 border rounded-xl bg-white cursor-text min-h-[40px] transition-colors " +
           (open ? "border-indigo-500 ring-2 ring-indigo-500/20"
             : selected.length > 0 ? "border-indigo-300" : "border-slate-300 hover:border-slate-400")}>
-        {selected.map(function (v) {
+        {summary && selected.length > 1 && (
+          <span className="shrink-0 inline-flex items-center h-6 px-2 rounded-md bg-indigo-50 border border-indigo-200 text-indigo-700 text-[11.5px] font-bold whitespace-nowrap"
+            title={selected.map(labelFor).join(', ')}>
+            {selected.length} {summary}
+          </span>
+        )}
+        <div ref={scrollChips ? chipRowRef : undefined}
+          className={scrollChips ? "flex flex-nowrap items-center gap-1 min-w-0 overflow-x-auto no-scrollbar" + (selected.length > 0 && !query ? " flex-1" : "") : "contents"}>
+        {(summary && selected.length > 1 ? [] : selected).map(function (v) {
           return (
-            <span key={v} className="inline-flex items-center gap-1 h-6 pl-2 pr-1 rounded-md bg-indigo-50 border border-indigo-200 text-indigo-700 text-[11.5px] font-bold">
-              {labelFor(v)}
+            <span key={v} className={"inline-flex items-center gap-1 h-6 pl-2 pr-1 rounded-md bg-indigo-50 border border-indigo-200 text-indigo-700 text-[11.5px] font-bold" + (summary ? " min-w-0" : "") + (scrollChips ? " shrink-0 whitespace-nowrap" : "")}>
+              <span className={summary ? "min-w-0 truncate" : ""} title={summary ? labelFor(v) : undefined}>{labelFor(v)}</span>
               {/* A glyph with a box around it, rather than a × sitting in the
                   text — at this size the character was a two-pixel target. */}
               <button type="button" onClick={function (e) { removeChip(v, e) }}
@@ -80,13 +119,14 @@ function MultiSearchDropdown({ items, values, onChange, placeholder }) {
             </span>
           )
         })}
+        </div>
         <input ref={inputRef} type="text" value={query}
           onChange={function (e) { setQuery(e.target.value); setOpen(true); setHlIdx(-1) }}
           onFocus={function () { setOpen(true) }}
           onKeyDown={handleKeyDown}
           placeholder={selected.length === 0 ? (placeholder || 'Search...') : ''}
           style={{ fontSize: '16px' }}
-          className="flex-1 min-w-[80px] border-none outline-none text-[13px] bg-transparent placeholder:text-slate-400" />
+          className={"flex-1 " + (summary ? "min-w-[40px] w-0" : scrollChips ? (selected.length > 0 && !query ? "flex-none w-1.5 min-w-0" : "min-w-[90px] w-0") : "min-w-[80px]") + " border-none outline-none text-[13px] bg-transparent placeholder:text-slate-400"} />
         {selected.length > 0 && (
           <button type="button" onClick={clearAll} aria-label="Clear this filter"
             className="shrink-0 ml-auto w-5 h-5 inline-flex items-center justify-center rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors">
@@ -98,13 +138,18 @@ function MultiSearchDropdown({ items, values, onChange, placeholder }) {
         <div className="absolute z-[10000] left-0 right-0 mt-1.5 max-h-60 overflow-y-auto bg-white border border-slate-200 rounded-xl shadow-[0_8px_24px_rgba(15,23,42,0.12)] py-1">
           {filtered.slice(0, 100).map(function (i, idx) {
             var isHl = idx === hlIdx
+            var isOn = selected.indexOf(i.value) !== -1
             return (
-              <div key={i.value}
+              <div key={i.value} role="option" aria-selected={isOn}
                 onClick={function () { toggle(i.value) }}
                 onMouseEnter={function () { setHlIdx(idx) }}
-                className={"mx-1 px-2.5 py-2 text-[13px] rounded-lg cursor-pointer transition-colors " +
-                  (isHl ? "bg-indigo-50 font-semibold text-indigo-700" : "text-slate-700 hover:bg-slate-50")}>
-                {i.label}
+                className={"mx-1 px-2.5 py-2 flex items-center gap-2.5 text-[13px] rounded-lg cursor-pointer transition-colors " +
+                  (isHl ? "bg-indigo-50 text-indigo-700" : "text-slate-700 hover:bg-slate-50") + (isOn ? " font-semibold" : "")}>
+                <span aria-hidden="true" className={"shrink-0 w-4 h-4 rounded border inline-flex items-center justify-center transition-colors " +
+                  (isOn ? "bg-indigo-600 border-indigo-600 text-white" : "bg-white border-slate-300")}>
+                  {isOn && <Icon name="check" size={11} strokeWidth={3.2} />}
+                </span>
+                <span className="min-w-0 truncate">{i.label}</span>
               </div>
             )
           })}

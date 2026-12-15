@@ -13,7 +13,124 @@ import SearchField from '../../components/ui/SearchField'
 import Icon from '../../components/ui/Icon'
 import { CARD } from '../../lib/ui'
 import { itemIcon } from '../../lib/itemThumb'
-import InventoryStockSummary from './InventoryStockSummary'
+import InventoryStockSummary, { prefetchStockSummary } from './InventoryStockSummary'
+
+// fetchAll asks for page after page, one round trip each. This asks for
+// several pages at once and stops at the first short one. `makeQuery`
+// returns a fresh query each time, since one builder can't carry two ranges.
+async function fetchAllFast(makeQuery, pageSize, batch) {
+  pageSize = pageSize || 1000
+  batch = batch || 4
+  // The first page alone: most lists end inside it, and a short list
+  // shouldn't cost three extra empty calls to a heavy view.
+  var first = await makeQuery().range(0, pageSize - 1)
+  if (first.error) throw first.error
+  var all = first.data || []
+  if (all.length < pageSize) return all
+  for (var start = pageSize; ; start += pageSize * batch) {
+    var calls = []
+    for (var b = 0; b < batch; b++) {
+      var from = start + b * pageSize
+      calls.push(makeQuery().range(from, from + pageSize - 1))
+    }
+    var pages = await Promise.all(calls)
+    for (var i = 0; i < pages.length; i++) {
+      if (pages[i].error) throw pages[i].error
+      var data = pages[i].data || []
+      all = all.concat(data)
+      if (data.length < pageSize) return all
+    }
+  }
+}
+
+function chunked(list, size) {
+  var out = []
+  for (var i = 0; i < list.length; i += size) out.push(list.slice(i, i + size))
+  return out
+}
+
+// Who entered each purchase and when: expenses.user_id/created_at for an
+// expense, the PO's created_by and the item's purchased_at for a PO line.
+// The expense and PO lookups run side by side, every chunk at once.
+async function withCreators(histRes) {
+  var expIds = []
+  var poItemIds = []
+  var seenExp = {}, seenPo = {}
+  histRes.forEach(function (h) {
+    if (!h.source_id) return
+    if (h.source_type === 'expense') {
+      var n = Number(h.source_id)
+      if (isFinite(n) && !seenExp[n]) { seenExp[n] = true; expIds.push(n) }
+    } else if (h.source_type === 'po') {
+      if (!seenPo[h.source_id]) { seenPo[h.source_id] = true; poItemIds.push(h.source_id) }
+    }
+  })
+  var userIdBySource = {}
+  var loggedAtBySource = {}
+  var uidSeen = {}
+  var allUserIds = []
+  function addUid(u) { if (u && !uidSeen[u]) { uidSeen[u] = true; allUserIds.push(u) } }
+
+  async function expenseSide() {
+    var pages = await Promise.all(chunked(expIds, 500).map(function (ids) {
+      return supabase.from('expenses').select('id, user_id, created_at').in('id', ids)
+    }))
+    pages.forEach(function (res) {
+      ;(res.data || []).forEach(function (r) {
+        userIdBySource['expense:' + r.id] = r.user_id
+        loggedAtBySource['expense:' + r.id] = r.created_at
+        addUid(r.user_id)
+      })
+    })
+  }
+
+  async function poSide() {
+    if (poItemIds.length === 0) return
+    var poIdByItem = {}
+    var poIdSeen = {}
+    var poIds = []
+    var itemPages = await Promise.all(chunked(poItemIds, 500).map(function (ids) {
+      return supabase.from('purchase_order_items').select('id, po_id, purchased_at').in('id', ids)
+    }))
+    itemPages.forEach(function (res) {
+      ;(res.data || []).forEach(function (pi) {
+        poIdByItem[pi.id] = pi.po_id
+        if (pi.purchased_at) loggedAtBySource['po:' + pi.id] = pi.purchased_at
+        if (pi.po_id && !poIdSeen[pi.po_id]) { poIdSeen[pi.po_id] = true; poIds.push(pi.po_id) }
+      })
+    })
+    var poCreatorById = {}
+    var poCreatedAtById = {}
+    var poPages = await Promise.all(chunked(poIds, 500).map(function (ids) {
+      return supabase.from('purchase_orders').select('id, created_by, created_at').in('id', ids)
+    }))
+    poPages.forEach(function (res) {
+      ;(res.data || []).forEach(function (po) { poCreatorById[po.id] = po.created_by; poCreatedAtById[po.id] = po.created_at; addUid(po.created_by) })
+    })
+    poItemIds.forEach(function (piId) {
+      var poId = poIdByItem[piId]
+      if (poId && poCreatorById[poId]) userIdBySource['po:' + piId] = poCreatorById[poId]
+      // Fall back to the PO's own created_at if the item was never marked purchased
+      if (!loggedAtBySource['po:' + piId] && poId && poCreatedAtById[poId]) loggedAtBySource['po:' + piId] = poCreatedAtById[poId]
+    })
+  }
+
+  await Promise.all([expenseSide(), poSide()])
+
+  var nameById = {}
+  if (allUserIds.length > 0) {
+    // fn_profile_names, not a direct select -- RLS on profiles only lets
+    // a user read their own row, and most of this history is someone
+    // else's.
+    var { data: profRows } = await supabase.rpc('fn_profile_names', { p_ids: allUserIds })
+    ;(profRows || []).forEach(function (p) { nameById[p.id] = p.name || null })
+  }
+  return histRes.map(function (h) {
+    var key = h.source_type + ':' + h.source_id
+    var uid = userIdBySource[key]
+    return Object.assign({}, h, { _creatorName: (uid ? nameById[uid] : null) || null, _loggedAt: loggedAtBySource[key] || null })
+  })
+}
 
 // How many rows a page holds, and the sizes offered. The rows carry a
 // photograph now, so fifty of them is a very long page.
@@ -122,6 +239,15 @@ function InventoryLedger({ profile, deepLinkInventoryItem, onDeepLinkInventoryIt
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  // Stock Summary's opening view is slow to build on the server; start it a
+  // moment after this screen has its own data, so the click finds it ready.
+  useEffect(function () {
+    if (!canView) return
+    var t = setTimeout(prefetchStockSummary, 1500)
+    return function () { clearTimeout(t) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   useRealtime(['inventory_items', 'catering_store_items', 'purchase_order_items', 'expenses'], function () {
     if (canView) loadAll()
   })
@@ -149,20 +275,33 @@ function InventoryLedger({ profile, deepLinkInventoryItem, onDeepLinkInventoryIt
 
   useEffect(function () { setPage(0) }, [search, catFilters, subCatFilters, sourceFilters, vendorFilters, trendFilters, sortBy, showNoHistory, pageSize])
 
+  // Only the newest load may write, and only the first one blanks the page:
+  // a realtime refresh redraws in place instead of flashing "Loading...".
+  var loadSeqRef = useRef(0)
+  var loadedOnceRef = useRef(false)
+
   async function loadAll() {
-    setLoading(true)
+    var seq = ++loadSeqRef.current
+    if (!loadedOnceRef.current) setLoading(true)
     try {
       var results = await Promise.all([
-        fetchAll(supabase.from('inventory_items')
-          .select('id, name, inventory_id, qty, rate_paise, image_path, categories(id, name, sub_department_id), sub_categories(id, name)')
-          .order('name', { ascending: true })),
-        fetchAll(supabase.from('catering_store_items')
-          .select('id, name, inventory_id, qty, rate_paise, image_path, categories(id, name, sub_department_id), sub_categories(id, name)')
-          .order('name', { ascending: true })),
-        fetchAll(supabase.from('v_item_purchase_history')
-          .select('item_id, item_source, vendor_name, qty, unit, rate_paise, amount_paise, txn_date, source_type, source_id, source_ref')),
+        fetchAllFast(function () {
+          return supabase.from('inventory_items')
+            .select('id, name, inventory_id, qty, rate_paise, image_path, categories(id, name, sub_department_id), sub_categories(id, name)')
+            .order('name', { ascending: true }).order('id', { ascending: true })
+        }),
+        fetchAllFast(function () {
+          return supabase.from('catering_store_items')
+            .select('id, name, inventory_id, qty, rate_paise, image_path, categories(id, name, sub_department_id), sub_categories(id, name)')
+            .order('name', { ascending: true }).order('id', { ascending: true })
+        }),
+        fetchAllFast(function () {
+          return supabase.from('v_item_purchase_history')
+            .select('item_id, item_source, vendor_name, qty, unit, rate_paise, amount_paise, txn_date, source_type, source_id, source_ref')
+        }),
         fetchAll(supabase.from('sub_departments').select('id, name, code').eq('active', true))
       ])
+      if (seq !== loadSeqRef.current) return
       var invRes = results[0] || []
       var csRes = results[1] || []
       var histRes = results[2] || []
@@ -172,77 +311,6 @@ function InventoryLedger({ profile, deepLinkInventoryItem, onDeepLinkInventoryIt
       // — not which of the two item tables the row lives in.
       var subDeptById = {}
       subDeptRes.forEach(function (sd) { subDeptById[sd.id] = (sd.code ? sd.code + ' — ' : '') + sd.name })
-
-      // Creator name lookup: expenses.user_id (source_type='expense') + purchase_orders.created_by (source_type='po')
-      var expIds = []
-      var poItemIds = []
-      histRes.forEach(function (h) {
-        if (!h.source_id) return
-        if (h.source_type === 'expense') {
-          var n = Number(h.source_id)
-          if (isFinite(n) && expIds.indexOf(n) === -1) expIds.push(n)
-        } else if (h.source_type === 'po') {
-          if (poItemIds.indexOf(h.source_id) === -1) poItemIds.push(h.source_id)
-        }
-      })
-      var userIdBySource = {}  // key: source_type + ':' + source_id → user_id
-      var loggedAtBySource = {}  // key: source_type + ':' + source_id → system timestamp
-      var allUserIds = []
-      function addUid(u) { if (u && allUserIds.indexOf(u) === -1) allUserIds.push(u) }
-      if (expIds.length > 0) {
-        var CHUNK = 500
-        for (var i = 0; i < expIds.length; i += CHUNK) {
-          var eChunk = expIds.slice(i, i + CHUNK)
-          var eRes = await supabase.from('expenses').select('id, user_id, created_at').in('id', eChunk)
-          ;(eRes.data || []).forEach(function (r) {
-            userIdBySource['expense:' + r.id] = r.user_id
-            loggedAtBySource['expense:' + r.id] = r.created_at
-            addUid(r.user_id)
-          })
-        }
-      }
-      if (poItemIds.length > 0) {
-        var poIdSet = []
-        for (var j = 0; j < poItemIds.length; j += 500) {
-          var iChunk = poItemIds.slice(j, j + 500)
-          var iRes = await supabase.from('purchase_order_items').select('id, po_id, purchased_at').in('id', iChunk)
-          ;(iRes.data || []).forEach(function (pi) {
-            userIdBySource['po_item_map:' + pi.id] = pi.po_id  // temp store po_id
-            if (pi.purchased_at) loggedAtBySource['po:' + pi.id] = pi.purchased_at
-            if (pi.po_id && poIdSet.indexOf(pi.po_id) === -1) poIdSet.push(pi.po_id)
-          })
-        }
-        var poCreatorById = {}
-        var poCreatedAtById = {}
-        for (var k = 0; k < poIdSet.length; k += 500) {
-          var pChunk = poIdSet.slice(k, k + 500)
-          var pRes = await supabase.from('purchase_orders').select('id, created_by, created_at').in('id', pChunk)
-          ;(pRes.data || []).forEach(function (po) { poCreatorById[po.id] = po.created_by; poCreatedAtById[po.id] = po.created_at; addUid(po.created_by) })
-        }
-        // Resolve po_item_map → final creator user_id under po:<source_id>
-        poItemIds.forEach(function (piId) {
-          var poId = userIdBySource['po_item_map:' + piId]
-          if (poId && poCreatorById[poId]) userIdBySource['po:' + piId] = poCreatorById[poId]
-          // Fall back to the PO's own created_at if the item was never marked purchased
-          if (!loggedAtBySource['po:' + piId] && poId && poCreatedAtById[poId]) loggedAtBySource['po:' + piId] = poCreatedAtById[poId]
-          delete userIdBySource['po_item_map:' + piId]
-        })
-      }
-      var nameById = {}
-      if (allUserIds.length > 0) {
-        // fn_profile_names, not a direct select -- RLS on profiles only lets
-        // a user read their own row, and most of this history is someone
-        // else's.
-        var { data: profRows } = await supabase.rpc('fn_profile_names', { p_ids: allUserIds })
-        ;(profRows || []).forEach(function (p) { nameById[p.id] = p.name || null })
-      }
-      histRes = histRes.map(function (h) {
-        var key = h.source_type + ':' + h.source_id
-        var uid = userIdBySource[key]
-        var nm = uid ? nameById[uid] : null
-        var loggedAt = loggedAtBySource[key] || null
-        return Object.assign({}, h, { _creatorName: nm || null, _loggedAt: loggedAt })
-      })
 
       var merged = []
       invRes.forEach(function (r) {
@@ -267,11 +335,19 @@ function InventoryLedger({ profile, deepLinkInventoryItem, onDeepLinkInventoryIt
       })
       merged.sort(function (a, b) { return (a.name || '').localeCompare(b.name || '') })
       setItems(merged)
+      // Draw the table now. Who logged each purchase, and when, takes four
+      // more round trips and only shows inside an item -- it follows.
       setHistory(histRes)
+      setLoading(false)
+      loadedOnceRef.current = true
+
+      var enriched = await withCreators(histRes)
+      if (seq !== loadSeqRef.current) return
+      setHistory(enriched)
     } catch (e) {
       console.error('INVENTORY_LEDGER_LOAD_FAIL', e)
     }
-    setLoading(false)
+    if (seq === loadSeqRef.current) setLoading(false)
   }
 
   var historyByItem = useMemo(function () {
@@ -603,7 +679,14 @@ function InventoryLedger({ profile, deepLinkInventoryItem, onDeepLinkInventoryIt
 
   if (!canView) return <div className="text-center py-12 text-sm text-gray-500">You don't have permission to view the Inventory Ledger.</div>
 
-  if (mode === 'stock') return <InventoryStockSummary profile={profile} onBack={function () { setMode('rates') }} />
+  if (mode === 'stock') {
+    return (
+      <>
+        <InventoryStockSummary profile={profile} onOpenExpense={openExpenseDetail} onBack={function () { setMode('rates') }} />
+        {expenseDetailModal}
+      </>
+    )
+  }
 
   if (loading) return <div className="text-center py-12 text-sm text-gray-400">Loading...</div>
 
@@ -815,6 +898,7 @@ function InventoryLedger({ profile, deepLinkInventoryItem, onDeepLinkInventoryIt
               Purchase rates
             </button>
             <button type="button" onClick={function () { setMode('stock') }}
+              onMouseEnter={prefetchStockSummary} onFocus={prefetchStockSummary} onTouchStart={prefetchStockSummary}
               className={'px-3 h-8 rounded-[10px] text-[12.5px] font-bold transition-colors ' +
                 (mode === 'stock' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-500 hover:text-slate-700')}>
               Stock summary

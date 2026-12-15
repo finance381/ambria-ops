@@ -180,10 +180,20 @@ function StoreTransferForm({ profile, onCancel, onDone }) {
       try { var n = el.value.length; el.setSelectionRange(n, n) } catch (_) {}
     }, 0)
   }
+  // Rate is a text box for the same reason as qty. What was typed is kept
+  // as rateText so a half-typed "12." keeps its dot; ratePaise is worked out
+  // from it. A rate filled in by the app (catalog, last purchase) has no
+  // rateText and shows from ratePaise.
   function changeRate(lineId, e) {
-    var raw = e.target.value
-    var paise = raw === '' ? '' : Math.round((Number(raw) || 0) * 100)
-    patchLine(lineId, { ratePaise: paise, rateSource: 'manual', rateEdited: true })
+    var raw = e.target.value.replace(/[^0-9.]/g, '')
+    var dot = raw.indexOf('.')
+    if (dot !== -1) raw = raw.slice(0, dot + 1) + raw.slice(dot + 1).replace(/\./g, '').slice(0, 2)
+    var paise = raw === '' || raw === '.' ? '' : Math.round((Number(raw) || 0) * 100)
+    patchLine(lineId, { ratePaise: paise, rateText: raw, rateSource: 'manual', rateEdited: true })
+  }
+  function rateShown(l) {
+    if (l.rateText != null) return l.rateText
+    return l.ratePaise === '' ? '' : String(l.ratePaise / 100)
   }
   function removeLine(lineId) {
     setLines(function (prev) { return prev.filter(function (l) { return l.id !== lineId }) })
@@ -499,7 +509,7 @@ function StoreTransferForm({ profile, onCancel, onDone }) {
                       <span className="sm:hidden block mb-1 text-[10.5px] font-bold uppercase tracking-[0.06em] text-slate-400">Rate</span>
                       <span className="relative block">
                         <span aria-hidden="true" className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[13px] text-slate-400 pointer-events-none">₹</span>
-                        <input type="number" value={l.ratePaise === '' ? '' : l.ratePaise / 100} onChange={function (e) { changeRate(l.id, e) }} placeholder="0" aria-label="Rate"
+                        <input type="text" inputMode="decimal" autoComplete="off" value={rateShown(l)} onChange={function (e) { changeRate(l.id, e) }} onFocus={caretToEnd} placeholder="0" aria-label="Rate"
                           className={NUM_IN + ' pl-6'} style={{ fontSize: '15px' }} />
                       </span>
                     </span>

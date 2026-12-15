@@ -99,7 +99,7 @@ function Inventory({ profile }) {
   // Without this, useRealtime captures the mount-time loadItems whose closure has empty filters —
   // a save-triggered UPDATE event would refetch unfiltered and blow away the visible list.
   var loadItemsRef = useRef(null)
-  var realtimeHandlerRef = useRef(function () { if (loadItemsRef.current) loadItemsRef.current(false) })
+  var realtimeHandlerRef = useRef(function () { if (loadItemsRef.current) loadItemsRef.current(false, true) })
   useRealtime(['inventory_items', 'catering_store_items', 'venue_allocations', 'cs_venue_allocations'], realtimeHandlerRef.current)
   var [search, setSearch] = useState('')
   var [catFilter, setCatFilter] = useState('')
@@ -120,28 +120,49 @@ function Inventory({ profile }) {
   var [filtersOpen, setFiltersOpen] = useState(false)
   var PAGE_SIZE = 50
 
-  useEffect(function () { loadMeta(); loadHistory() }, [])
+  useEffect(function () { loadMeta() }, [])
 
-  async function loadHistory() {
-    try {
-      var { data } = await supabase.from('v_item_purchase_history')
-        .select('item_id, item_source, vendor_name, rate_paise, txn_date, logged_at')
-      setHistory(data || [])
-    } catch (_) { }
+  // "Last 3 purchases" on each card: fetched for the items on screen, as
+  // each page arrives. It used to pull the whole purchase-history view on
+  // open -- the slowest call on this page -- and that call was cut off at
+  // the API's 1000-row cap besides, so most items showed none.
+  var historyLoadedRef = useRef({}) // 'source:id' -> true
+  function loadHistoryFor(pageItems) {
+    var ids = []
+    pageItems.forEach(function (i) {
+      var k = i._source + ':' + i.id
+      if (historyLoadedRef.current[k]) return
+      historyLoadedRef.current[k] = true
+      if (ids.indexOf(i.id) === -1) ids.push(i.id)
+    })
+    if (ids.length === 0) return
+    supabase.from('v_item_purchase_history')
+      .select('item_id, item_source, vendor_name, rate_paise, txn_date, logged_at')
+      .in('item_id', ids)
+      .then(function (res) {
+        if (res.error) {
+          console.error('INVENTORY_HISTORY_FAIL', res.error)
+          pageItems.forEach(function (i) { delete historyLoadedRef.current[i._source + ':' + i.id] })
+          return
+        }
+        if (!res.data || res.data.length === 0) return
+        setHistory(function (prev) { return prev.concat(res.data) })
+      })
   }
   useEffect(function () {
     var t = setTimeout(function () { setSearchDebounced(search) }, 400)
     return function () { clearTimeout(t) }
   }, [search])
+  // Items don't wait for the filter lists: the query needs none of them.
   useEffect(function () {
-    if (metaReady) loadItems(false)
-  }, [tab, venueFilter, subVenueFilter, catFilter, subCatFilter, statusFilter, searchDebounced, metaReady])
+    loadItems(false)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, venueFilter, subVenueFilter, catFilter, subCatFilter, statusFilter, searchDebounced])
 
   // Sync ref every render so realtime callback always sees the fresh closure.
   loadItemsRef.current = loadItems
 
   async function loadMeta() {
-    setLoading(true)
     var [catRes, scRes, svRes] = await Promise.all([
       supabase.from('categories').select('id, name').order('name'),
       supabase.from('sub_categories').select('id, name, category_id').order('name'),
@@ -153,8 +174,12 @@ function Inventory({ profile }) {
     setMetaReady(true)
   }
 
-  async function loadItems(append) {
-    if (append) { setLoadingMore(true) } else { setLoading(true) }
+  var itemsSeqRef = useRef(0)
+  async function loadItems(append, silent) {
+    // Only the newest load may write: a slow answer to an old filter must
+    // not replace the list for the filter now chosen.
+    var seq = ++itemsSeqRef.current
+    if (append) { setLoadingMore(true) } else if (!silent) { setLoading(true) }
     var cursor = append && items.length > 0 ? items[items.length - 1].created_at : null
     var isAdmin = hasPerm(profile?.permsNew, 'inventory.items')
     var myCatIds = profile.category_ids || []
@@ -223,6 +248,7 @@ function Inventory({ profile }) {
     if (cursor) { invQ = invQ.lt('created_at', cursor); csQ = csQ.lt('created_at', cursor) }
 
     var [invRes, csRes] = await Promise.all([invQ, csQ])
+    if (seq !== itemsSeqRef.current) return
     if (invRes.error) console.error('inv error:', invRes.error)
     if (csRes.error) console.error('cs error:', csRes.error)
     var invItems = (invRes.data || []).map(function (i) { return Object.assign({}, i, { _source: 'inventory' }) })
@@ -233,6 +259,7 @@ function Inventory({ profile }) {
       return new Date(b.created_at || 0) - new Date(a.created_at || 0)
     })
     var page = merged.slice(0, PAGE_SIZE)
+    loadHistoryFor(page)
     // Names for the submitters on this page not looked up yet.
     var missing = page.map(function (i) { return i.submitted_by }).filter(function (id, idx, arr) { return id && arr.indexOf(id) === idx && !submitters[id] })
     if (missing.length > 0) {
@@ -262,7 +289,7 @@ function Inventory({ profile }) {
 
   var showTabs = hasPerm(profile?.permsNew, 'inventory.items') || (profile.category_ids || []).length > 0
 
-  if (loading && !metaReady) {
+  if (loading && items.length === 0 && !metaReady) {
     return (
       <div className="text-center py-8">
         <p className="text-sm text-gray-400">Loading...</p>
@@ -418,7 +445,7 @@ function Inventory({ profile }) {
          <p className="text-[13.5px] font-semibold text-slate-700">{tab === 'mine' ? 'No items submitted by you' : 'No items match filters'}</p>
        </div>
      )}
-     {loading && metaReady && (
+     {loading && (metaReady || items.length > 0) && (
        <div className="text-center py-4">
          <p className="text-sm text-gray-400">Loading items...</p>
        </div>
