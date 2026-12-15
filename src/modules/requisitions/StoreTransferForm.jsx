@@ -201,7 +201,6 @@ function StoreTransferForm({ profile, onCancel, onDone }) {
   function lineError(l) {
     var qty = Number(l.qty)
     if (l.qty === '' || !(qty > 0)) return null // caught by submit gating, no need to shout before they've typed anything
-    if (l.itemSource === 'inventory' && qty !== Math.trunc(qty)) return 'Whole numbers only'
     if (!(Number(l.ratePaise) > 0)) return 'Enter a rate'
     return null
   }
@@ -219,7 +218,6 @@ function StoreTransferForm({ profile, onCancel, onDone }) {
     lines.every(function (l) {
       var qty = Number(l.qty)
       if (!(qty > 0)) return false
-      if (l.itemSource === 'inventory' && qty !== Math.trunc(qty)) return false
       return Number(l.ratePaise) > 0
     })
 

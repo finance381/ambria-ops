@@ -237,12 +237,9 @@ function hydrateEntry(exp) {
       // Whether this specific line has already been pulled into stock (by
       // auto-receive or a manual receive) or cancelled — distinct from the
       // whole-entry itemsStructureLocked below. A received/cancelled line
-      // still allows a qty/rate correction (see fn_edit_expense, 00320);
-      // itemOrigQty is the qty this line carried when the form loaded, used
-      // to detect a qty change in validation (whole-number rule on inventory).
+      // still allows a qty/rate correction (see fn_edit_expense, 00320).
       itemReceived: !!(it.resulting_item_id || it.received_at) && !it.cancel_reason,
-      itemCancelled: !!it.cancel_reason,
-      itemOrigQty: it.qty != null ? Number(it.qty) : null
+      itemCancelled: !!it.cancel_reason
     }
   }) : []
 
@@ -1808,14 +1805,6 @@ function ExpenseForm({ profile, walletBalance, editExp, onDone, inAdmin, onCance
           if (!im.itemQty || Number(im.itemQty) <= 0) return itLabel + ': Qty must be > 0'
           if (!im.itemUnit) return itLabel + ': Unit required'
           if (im.itemRate === '' || im.itemRate === null || im.itemRate === undefined || Number(im.itemRate) < 0) return itLabel + ': Rate required'
-          // A received line's qty can still be corrected (fn_edit_expense/00320
-          // patches stock by the delta), but inventory_items.qty is a true
-          // integer column -- the same whole-number rule Store Requisition
-          // already enforces on inventory lines applies here too.
-          if (im.itemReceived && im.itemMatchedSource === 'inventory' && Number(im.itemQty) !== im.itemOrigQty
-              && Number(im.itemQty) !== Math.trunc(Number(im.itemQty))) {
-            return itLabel + ': Qty must be a whole number for inventory items'
-          }
         }
         if (computeItemsTotal(e) <= 0) return 'Entry ' + (i + 1) + ': Items total must be > 0'
         if (Number(e.amount) < computeItemsTotal(e)) return 'Entry ' + (i + 1) + ': Amount can\'t be less than the items total'

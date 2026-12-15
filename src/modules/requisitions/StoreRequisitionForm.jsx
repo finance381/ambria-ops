@@ -999,16 +999,11 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
 
   var grandTotal = deptRows.reduce(function (s, r) { return s + rowTotal(r) }, 0)
 
-  // inventory_items.qty is an integer column -- a fractional requisition
-  // line on one would silently round on write, and the new stock-movement
-  // row would then disagree with what the catalog actually recorded.
-  function inventoryQtyOk(l) { return l.itemSource !== 'inventory' || Number(l.qty) === Math.trunc(Number(l.qty)) }
-
   var canSubmit = entryDate && !!venueId && deptRows.length > 0 &&
     deptRows.every(function (r) {
       return r.departmentId && r.subDepartmentId &&
         (r.inventoryRows.length > 0 || r.casualRows.length > 0 || (r.addExpenseRows || []).length > 0 || (r.expenseRows || []).length > 0) &&
-        r.inventoryRows.every(function (l) { return Number(l.qty) > 0 && inventoryQtyOk(l) }) &&
+        r.inventoryRows.every(function (l) { return Number(l.qty) > 0 }) &&
         r.casualRows.every(function (l) { return Number(l.qty) > 0 }) &&
         (r.addExpenseRows || []).every(function (l) { return l.expense_type_id && Number(l.qty) > 0 && Number(l.amountPaise) > 0 }) &&
         (r.expenseRows || []).every(function (l) { return l.expense_type_id && Number(l.amountRupees) > 0 })
@@ -1026,7 +1021,6 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
       if (!r.subDepartmentId) return tag + 'pick a sub-department.'
       if (r.inventoryRows.length === 0 && r.casualRows.length === 0 && (r.addExpenseRows || []).length === 0 && (r.expenseRows || []).length === 0) return tag + 'add an item, a casual, an expense or a credit.'
       if (!r.inventoryRows.every(function (l) { return Number(l.qty) > 0 })) return tag + 'every item needs a quantity.'
-      if (!r.inventoryRows.every(inventoryQtyOk)) return tag + 'inventory items must be requisitioned in whole numbers.'
       if (!r.casualRows.every(function (l) { return Number(l.qty) > 0 })) return tag + 'every casual needs a quantity.'
       if (!(r.addExpenseRows || []).every(function (l) { return l.expense_type_id && Number(l.qty) > 0 && Number(l.amountPaise) > 0 })) return tag + 'each added expense needs a type, a quantity and an amount.'
       if (!(r.expenseRows || []).every(function (l) { return l.expense_type_id && Number(l.amountRupees) > 0 })) return tag + 'each credit needs a type and an amount.'
