@@ -155,7 +155,9 @@ export async function generateChallanPdf(challan, items, venueMap) {
     if (shortages.length > 0) {
       doc.setTextColor(200, 0, 0)
       doc.setFontSize(9)
-      doc.text('⚠ Shortages: ' + shortages.length + ' item(s)', 14, y)
+      // '[!]', not '⚠' -- the base helvetica font this doc uses has no
+      // U+26A0 glyph, so it silently drew as a hollow .notdef box.
+      doc.text('[!] Shortages: ' + shortages.length + ' item(s)', 14, y)
       y += 6
     }
   }

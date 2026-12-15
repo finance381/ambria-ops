@@ -1648,10 +1648,12 @@ CREATE OR REPLACE FUNCTION public.rpc_stock_summary(
   p_cat_names text[] DEFAULT NULL,
   p_hide_zero boolean DEFAULT true,
   p_limit integer DEFAULT 25,
-  p_offset integer DEFAULT 0
+  p_offset integer DEFAULT 0,
+  p_subcat_names text[] DEFAULT NULL,
+  p_search text DEFAULT NULL
 )
 RETURNS TABLE(
-  item_source text, item_id bigint, item_name text, unit text, dept text, cat text,
+  item_source text, item_id bigint, item_name text, image_path text, unit text, dept text, cat text, subcat text,
   opening numeric, purchase_in numeric, req_out numeric, transfer_in numeric, transfer_out numeric, other numeric,
   closing numeric, live_qty numeric, rate_paise bigint,
   venues jsonb, total_count bigint, grand_total_paise bigint
@@ -1739,25 +1741,33 @@ BEGIN
   item_meta AS (
     SELECT 'inventory'::text AS im_item_source, i.id AS im_item_id, i.name AS im_name, i.unit AS im_unit,
       CASE WHEN sd.id IS NULL THEN 'Unassigned' ELSE COALESCE(sd.code || ' — ', '') || sd.name END AS im_dept,
-      COALESCE(c.name, 'Uncategorized') AS im_cat
+      COALESCE(c.name, 'Uncategorized') AS im_cat,
+      COALESCE(sc.name, 'Uncategorized') AS im_subcat,
+      i.image_path AS im_image_path
     FROM public.inventory_items i
     LEFT JOIN public.categories c ON c.id = i.category_id
     LEFT JOIN public.sub_departments sd ON sd.id = c.sub_department_id
+    LEFT JOIN public.sub_categories sc ON sc.id = i.sub_category_id
     UNION ALL
     SELECT 'catering_store'::text, cs.id, cs.name, cs.unit,
       CASE WHEN sd2.id IS NULL THEN 'Unassigned' ELSE COALESCE(sd2.code || ' — ', '') || sd2.name END,
-      COALESCE(c2.name, 'Uncategorized')
+      COALESCE(c2.name, 'Uncategorized'),
+      COALESCE(sc2.name, 'Uncategorized'),
+      cs.image_path
     FROM public.catering_store_items cs
     LEFT JOIN public.categories c2 ON c2.id = cs.category_id
     LEFT JOIN public.sub_departments sd2 ON sd2.id = c2.sub_department_id
+    LEFT JOIN public.sub_categories sc2 ON sc2.id = cs.sub_category_id
   ),
   base AS (
     SELECT
       il.il_item_source AS b_item_source, il.il_item_id AS b_item_id,
       COALESCE(im.im_name, '(item #' || il.il_item_id || ')') AS b_name,
+      im.im_image_path AS b_image_path,
       COALESCE(im.im_unit, '') AS b_unit,
       COALESCE(im.im_dept, 'Unassigned') AS b_dept,
       COALESCE(im.im_cat, 'Uncategorized') AS b_cat,
+      COALESCE(im.im_subcat, 'Uncategorized') AS b_subcat,
       il.il_opening AS b_opening, il.il_purchase_in AS b_purchase_in, il.il_req_out AS b_req_out,
       il.il_transfer_in AS b_transfer_in, il.il_transfer_out AS b_transfer_out, il.il_other AS b_other,
       il.il_closing AS b_closing, il.il_live_qty AS b_live_qty
@@ -1768,6 +1778,8 @@ BEGIN
     SELECT b.* FROM base b
     WHERE (p_dept_names IS NULL OR array_length(p_dept_names, 1) IS NULL OR b.b_dept = ANY(p_dept_names))
       AND (p_cat_names IS NULL OR array_length(p_cat_names, 1) IS NULL OR b.b_cat = ANY(p_cat_names))
+      AND (p_subcat_names IS NULL OR array_length(p_subcat_names, 1) IS NULL OR b.b_subcat = ANY(p_subcat_names))
+      AND (p_search IS NULL OR p_search = '' OR b.b_name ILIKE '%' || p_search || '%')
       AND (NOT p_hide_zero OR (
         b.b_opening <> 0 OR b.b_purchase_in <> 0 OR b.b_req_out <> 0 OR b.b_transfer_in <> 0
         OR b.b_transfer_out <> 0 OR b.b_other <> 0 OR b.b_closing <> 0 OR b.b_live_qty <> 0
@@ -1802,7 +1814,11 @@ BEGIN
     SELECT
       f.*, ir.r_rate_paise AS c_rate_paise,
       COUNT(*) OVER() AS c_total_count,
-      SUM(f.b_closing * COALESCE(ir.r_rate_paise, 0)) OVER() AS c_grand_total_paise
+      -- closing is numeric (fractional qty) and rate_paise is bigint, so
+      -- their product and its SUM are numeric -- cast to match the
+      -- declared bigint OUT column, or this raises 42804 at call time
+      -- (CREATE FUNCTION itself does not type-check a RETURN QUERY body).
+      ROUND(SUM(f.b_closing * COALESCE(ir.r_rate_paise, 0)) OVER())::bigint AS c_grand_total_paise
     FROM filtered f
     LEFT JOIN item_rates ir ON ir.r_item_source = f.b_item_source AND ir.r_item_id = f.b_item_id
   ),
@@ -1819,7 +1835,7 @@ BEGIN
     GROUP BY vr.vr_item_source, vr.vr_item_id
   )
   SELECT
-    p.b_item_source, p.b_item_id, p.b_name, p.b_unit, p.b_dept, p.b_cat,
+    p.b_item_source, p.b_item_id, p.b_name, p.b_image_path, p.b_unit, p.b_dept, p.b_cat, p.b_subcat,
     p.b_opening, p.b_purchase_in, p.b_req_out, p.b_transfer_in, p.b_transfer_out, p.b_other, p.b_closing, p.b_live_qty,
     p.c_rate_paise,
     COALESCE(pv.pv_venues, '[]'::jsonb),
