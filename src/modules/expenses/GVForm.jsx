@@ -5,6 +5,7 @@ import { fetchPickableDepartments } from '../../lib/departments'
 import { logActivity } from '../../lib/logger'
 import { formatPoints } from '../../lib/format'
 import { isPrivilegedRole } from '../../lib/permissions'
+import { scopeItemSearchQuery } from '../../lib/categories'
 import { useReferenceData } from '../../lib/referenceData.jsx'
 import EventDatePicker from '../../components/ui/EventDatePicker'
 import Icon from '../../components/ui/Icon'
@@ -163,8 +164,8 @@ function GVForm({ exp, profile, onCancel, onSaved }) {
       var q = term.trim().replace(/%/g, '\\%').replace(/_/g, '\\_')
       var termLower = term.trim().toLowerCase()
       Promise.all([
-        supabase.from('inventory_items').select('id, name, unit, category_id').ilike('name', '%' + q + '%').eq('status', 'approved').order('name').limit(20),
-        supabase.from('catering_store_items').select('id, name, unit, category_id').ilike('name', '%' + q + '%').eq('status', 'approved').order('name').limit(20),
+        scopeItemSearchQuery(supabase.from('inventory_items').select('id, name, unit, category_id').ilike('name', '%' + q + '%').eq('status', 'approved'), profile).order('name').limit(20),
+        scopeItemSearchQuery(supabase.from('catering_store_items').select('id, name, unit, category_id').ilike('name', '%' + q + '%').eq('status', 'approved'), profile).order('name').limit(20),
       ]).then(function (results) {
         var inv = (results[0].data || []).map(function (i) { return Object.assign({}, i, { _source: 'inventory' }) })
         var cs = (results[1].data || []).map(function (i) { return Object.assign({}, i, { _source: 'catering_store' }) })

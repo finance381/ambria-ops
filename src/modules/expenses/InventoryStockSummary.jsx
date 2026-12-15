@@ -159,10 +159,6 @@ function InventoryStockSummary({ profile, onBack, onOpenExpense }) {
   var [grandTotalPaise, setGrandTotalPaise] = useState(0)
   var [loading, setLoading] = useState(true)
   var [loadedOnce, setLoadedOnce] = useState(false)
-  // Photos for the items on this page, by "source:id". The summary RPC does
-  // not carry image_path, so they are read from the two item tables (the
-  // same 'images' bucket Inventory and the Inventory Ledger use) once a page
-  // of rows is in. An item with no photo gets the ledger's glyph tile.
   // Prev/Next replace every row under the reader, so the page goes back to
   // the top of the summary instead of staying at the foot of the old list.
   var topRef = useRef(null)

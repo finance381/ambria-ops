@@ -10,6 +10,7 @@ import Modal from '../../components/ui/Modal'
 import Icon from '../../components/ui/Icon'
 import SearchDropdown from '../../components/ui/SearchDropdown'
 import InventoryForm from '../inventory/InventoryForm'
+import { scopeItemSearchQuery } from '../../lib/categories'
 
 var PAGE_SIZE = 20
 
@@ -407,8 +408,8 @@ function ReceiveModal({ receipt, profile, onClose, onDone, onOpenExpense, matchI
       var q = term.trim().replace(/%/g, '\\%').replace(/_/g, '\\_')
       var termLower = term.trim().toLowerCase()
       Promise.all([
-        supabase.from('inventory_items').select('id, name, unit, image_path').ilike('name', '%' + q + '%').eq('status', 'approved').order('name').limit(20),
-        supabase.from('catering_store_items').select('id, name, unit, image_path').ilike('name', '%' + q + '%').eq('status', 'approved').order('name').limit(20),
+        scopeItemSearchQuery(supabase.from('inventory_items').select('id, name, unit, image_path').ilike('name', '%' + q + '%').eq('status', 'approved'), profile).order('name').limit(20),
+        scopeItemSearchQuery(supabase.from('catering_store_items').select('id, name, unit, image_path').ilike('name', '%' + q + '%').eq('status', 'approved'), profile).order('name').limit(20),
       ]).then(function (results) {
         var inv = (results[0].data || []).map(function (i) { return Object.assign({}, i, { _source: 'inventory', img: itemImgUrl(i.image_path) }) })
         var cs = (results[1].data || []).map(function (i) { return Object.assign({}, i, { _source: 'catering_store', img: itemImgUrl(i.image_path) }) })

@@ -10,9 +10,10 @@ import { useReferenceData } from '../../lib/referenceData.jsx'
 import ExpenseTypeFields from '../expenses/ExpenseTypeFields'
 import SearchDropdown from '../../components/ui/SearchDropdown'
 import VoiceInput from '../../components/ui/VoiceInput'
+import { scopeItemSearchQuery } from '../../lib/categories'
 
 var KITCHEN_SECTIONS = ['Indian', 'Chinese', 'Chaat', 'Tandoor', 'Conti', 'Halwai', 'Staff Food', 'KST', 'Bakery']
-var VENUE_LOCATIONS = ['Pantry', 'Kitchen']
+var VENUE_LOCATIONS = ['Pantry', 'Kitchen', 'Housekeeping']
 
 function emptyDeptRow(id) {
   return {
@@ -489,6 +490,36 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
     setDeptRows(function (prev) { return prev.map(function (r) { return r.id === rowId ? Object.assign({}, r, patch) : r }) })
   }
 
+  // The "Add Inventory" search results list is position:absolute, so it
+  // doesn't push the rest of the row/page down — with no close-on-outside-
+  // click (only Escape, a pick, or retyping under 2 chars closed it before),
+  // it stayed open and floating over whatever followed (the next collapsed
+  // row, the "+ Add Department Row" button) the moment you clicked anywhere
+  // else, which read as the page being broken. Only one dept row is ever
+  // expanded at a time (see expandedRowId above), so one ref/listener here
+  // covers whichever row's wrapper is currently mounted — same
+  // click-outside pattern SearchDropdown.jsx already uses. Clears every
+  // row's invResults, not just the currently-expanded one: clicking a
+  // different row's header collapses the open row and expands that one in
+  // the same click (React runs the state update before this listener sees
+  // it), so by the time the listener runs it's already looking at the new
+  // row and would otherwise leave the old row's stale results to pop back
+  // up, floating, next time it's re-expanded.
+  var invSearchWrapRef = useRef(null)
+  useEffect(function () {
+    function handleDocClick(e) {
+      if (invSearchWrapRef.current && !invSearchWrapRef.current.contains(e.target)) {
+        setDeptRows(function (prev) {
+          return prev.map(function (r) {
+            return (r.invResults && r.invResults.length > 0) ? Object.assign({}, r, { invResults: [], invHlIdx: -1 }) : r
+          })
+        })
+      }
+    }
+    document.addEventListener('click', handleDocClick)
+    return function () { document.removeEventListener('click', handleDocClick) }
+  }, [])
+
   function addDeptRow() {
     var newId = nextRowId
     setDeptRows(function (prev) { return prev.concat([emptyDeptRow(newId)]) })
@@ -621,8 +652,8 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
     var termLower = term.trim().toLowerCase()
     patchRow(rowId, { invSearching: true })
     Promise.all([
-      supabase.from('inventory_items').select('id, name, unit, rate_paise, qty').ilike('name', '%' + term.trim() + '%').eq('status', 'approved').limit(20),
-      supabase.from('catering_store_items').select('id, name, unit, rate_paise, qty').ilike('name', '%' + term.trim() + '%').eq('status', 'approved').limit(20),
+      scopeItemSearchQuery(supabase.from('inventory_items').select('id, name, unit, rate_paise, qty').ilike('name', '%' + term.trim() + '%').eq('status', 'approved'), profile).limit(20),
+      scopeItemSearchQuery(supabase.from('catering_store_items').select('id, name, unit, rate_paise, qty').ilike('name', '%' + term.trim() + '%').eq('status', 'approved'), profile).limit(20),
     ]).then(function (res) {
       var inv = (res[0].data || []).map(function (it) { return { itemSource: 'inventory', itemId: it.id, name: it.name, unit: it.unit, ratePaise: it.rate_paise != null ? it.rate_paise : null, stockQty: Number(it.qty) || 0 } })
       var cs = (res[1].data || []).map(function (it) { return { itemSource: 'catering_store', itemId: it.id, name: it.name, unit: it.unit, ratePaise: it.rate_paise != null ? it.rate_paise : null, stockQty: Number(it.qty) || 0 } })
@@ -968,16 +999,11 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
 
   var grandTotal = deptRows.reduce(function (s, r) { return s + rowTotal(r) }, 0)
 
-  // inventory_items.qty is an integer column -- a fractional requisition
-  // line on one would silently round on write, and the new stock-movement
-  // row would then disagree with what the catalog actually recorded.
-  function inventoryQtyOk(l) { return l.itemSource !== 'inventory' || Number(l.qty) === Math.trunc(Number(l.qty)) }
-
   var canSubmit = entryDate && !!venueId && deptRows.length > 0 &&
     deptRows.every(function (r) {
       return r.departmentId && r.subDepartmentId &&
         (r.inventoryRows.length > 0 || r.casualRows.length > 0 || (r.addExpenseRows || []).length > 0 || (r.expenseRows || []).length > 0) &&
-        r.inventoryRows.every(function (l) { return Number(l.qty) > 0 && inventoryQtyOk(l) }) &&
+        r.inventoryRows.every(function (l) { return Number(l.qty) > 0 }) &&
         r.casualRows.every(function (l) { return Number(l.qty) > 0 }) &&
         (r.addExpenseRows || []).every(function (l) { return l.expense_type_id && Number(l.qty) > 0 && Number(l.amountPaise) > 0 }) &&
         (r.expenseRows || []).every(function (l) { return l.expense_type_id && Number(l.amountRupees) > 0 })
@@ -995,7 +1021,6 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
       if (!r.subDepartmentId) return tag + 'pick a sub-department.'
       if (r.inventoryRows.length === 0 && r.casualRows.length === 0 && (r.addExpenseRows || []).length === 0 && (r.expenseRows || []).length === 0) return tag + 'add an item, a casual, an expense or a credit.'
       if (!r.inventoryRows.every(function (l) { return Number(l.qty) > 0 })) return tag + 'every item needs a quantity.'
-      if (!r.inventoryRows.every(inventoryQtyOk)) return tag + 'inventory items must be requisitioned in whole numbers.'
       if (!r.casualRows.every(function (l) { return Number(l.qty) > 0 })) return tag + 'every casual needs a quantity.'
       if (!(r.addExpenseRows || []).every(function (l) { return l.expense_type_id && Number(l.qty) > 0 && Number(l.amountPaise) > 0 })) return tag + 'each added expense needs a type, a quantity and an amount.'
       if (!(r.expenseRows || []).every(function (l) { return l.expense_type_id && Number(l.amountRupees) > 0 })) return tag + 'each credit needs a type and an amount.'
@@ -1423,7 +1448,7 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
                   </>
                 )}
                 {/* the next line of the slip: type to find an item */}
-                <div className={'relative px-4 py-2.5 ' + (row.inventoryRows.length ? 'border-t border-slate-100' : '')}>
+                <div ref={invSearchWrapRef} className={'relative px-4 py-2.5 ' + (row.inventoryRows.length ? 'border-t border-slate-100' : '')}>
                   <span aria-hidden="true" className="absolute left-7 top-1/2 -translate-y-1/2 text-violet-500 pointer-events-none"><Icon name="search" size={15} /></span>
                   <input type="text" value={row.invSearch} onChange={function (e) { onInvSearchChange(row.id, e) }}
                     onKeyDown={function (e) {
