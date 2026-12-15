@@ -17,6 +17,7 @@ import Icon from '../../components/ui/Icon'
 import CameraCapture from '../../components/ui/CameraCapture'
 import ImageCropper from '../../components/ui/ImageCropper'
 import { hasPerm, isPrivilegedRole } from '../../lib/permissions'
+import { scopeItemSearchQuery } from '../../lib/categories'
 import { useReferenceData } from '../../lib/referenceData.jsx'
 import { deptInk } from '../../lib/ui'
 import { buildContractBuckets, loadFunctionPickerPool, loadFunctionPickerPoolRange } from '../../lib/functionPicker'
@@ -1212,8 +1213,8 @@ function ExpenseForm({ profile, walletBalance, editExp, onDone, inAdmin, onCance
       var q = term.trim().replace(/%/g, '\\%').replace(/_/g, '\\_')
       var termLower = term.trim().toLowerCase()
       Promise.all([
-        supabase.from('inventory_items').select('id, name, unit, category_id, rate_paise').ilike('name', '%' + q + '%').eq('status', 'approved').order('name').limit(20),
-        supabase.from('catering_store_items').select('id, name, unit, category_id, rate_paise').ilike('name', '%' + q + '%').eq('status', 'approved').order('name').limit(20),
+        scopeItemSearchQuery(supabase.from('inventory_items').select('id, name, unit, category_id, rate_paise').ilike('name', '%' + q + '%').eq('status', 'approved'), profile).order('name').limit(20),
+        scopeItemSearchQuery(supabase.from('catering_store_items').select('id, name, unit, category_id, rate_paise').ilike('name', '%' + q + '%').eq('status', 'approved'), profile).order('name').limit(20),
       ]).then(function (results) {
         var inv = (results[0].data || []).map(function (i) { return Object.assign({}, i, { _source: 'inventory' }) })
         var cs = (results[1].data || []).map(function (i) { return Object.assign({}, i, { _source: 'catering_store' }) })

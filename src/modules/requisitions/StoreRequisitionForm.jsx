@@ -10,6 +10,7 @@ import { useReferenceData } from '../../lib/referenceData.jsx'
 import ExpenseTypeFields from '../expenses/ExpenseTypeFields'
 import SearchDropdown from '../../components/ui/SearchDropdown'
 import VoiceInput from '../../components/ui/VoiceInput'
+import { scopeItemSearchQuery } from '../../lib/categories'
 
 var KITCHEN_SECTIONS = ['Indian', 'Chinese', 'Chaat', 'Tandoor', 'Conti', 'Halwai', 'Staff Food', 'KST', 'Bakery']
 var VENUE_LOCATIONS = ['Pantry', 'Kitchen', 'Housekeeping']
@@ -489,6 +490,36 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
     setDeptRows(function (prev) { return prev.map(function (r) { return r.id === rowId ? Object.assign({}, r, patch) : r }) })
   }
 
+  // The "Add Inventory" search results list is position:absolute, so it
+  // doesn't push the rest of the row/page down — with no close-on-outside-
+  // click (only Escape, a pick, or retyping under 2 chars closed it before),
+  // it stayed open and floating over whatever followed (the next collapsed
+  // row, the "+ Add Department Row" button) the moment you clicked anywhere
+  // else, which read as the page being broken. Only one dept row is ever
+  // expanded at a time (see expandedRowId above), so one ref/listener here
+  // covers whichever row's wrapper is currently mounted — same
+  // click-outside pattern SearchDropdown.jsx already uses. Clears every
+  // row's invResults, not just the currently-expanded one: clicking a
+  // different row's header collapses the open row and expands that one in
+  // the same click (React runs the state update before this listener sees
+  // it), so by the time the listener runs it's already looking at the new
+  // row and would otherwise leave the old row's stale results to pop back
+  // up, floating, next time it's re-expanded.
+  var invSearchWrapRef = useRef(null)
+  useEffect(function () {
+    function handleDocClick(e) {
+      if (invSearchWrapRef.current && !invSearchWrapRef.current.contains(e.target)) {
+        setDeptRows(function (prev) {
+          return prev.map(function (r) {
+            return (r.invResults && r.invResults.length > 0) ? Object.assign({}, r, { invResults: [], invHlIdx: -1 }) : r
+          })
+        })
+      }
+    }
+    document.addEventListener('click', handleDocClick)
+    return function () { document.removeEventListener('click', handleDocClick) }
+  }, [])
+
   function addDeptRow() {
     var newId = nextRowId
     setDeptRows(function (prev) { return prev.concat([emptyDeptRow(newId)]) })
@@ -621,8 +652,8 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
     var termLower = term.trim().toLowerCase()
     patchRow(rowId, { invSearching: true })
     Promise.all([
-      supabase.from('inventory_items').select('id, name, unit, rate_paise, qty').ilike('name', '%' + term.trim() + '%').eq('status', 'approved').limit(20),
-      supabase.from('catering_store_items').select('id, name, unit, rate_paise, qty').ilike('name', '%' + term.trim() + '%').eq('status', 'approved').limit(20),
+      scopeItemSearchQuery(supabase.from('inventory_items').select('id, name, unit, rate_paise, qty').ilike('name', '%' + term.trim() + '%').eq('status', 'approved'), profile).limit(20),
+      scopeItemSearchQuery(supabase.from('catering_store_items').select('id, name, unit, rate_paise, qty').ilike('name', '%' + term.trim() + '%').eq('status', 'approved'), profile).limit(20),
     ]).then(function (res) {
       var inv = (res[0].data || []).map(function (it) { return { itemSource: 'inventory', itemId: it.id, name: it.name, unit: it.unit, ratePaise: it.rate_paise != null ? it.rate_paise : null, stockQty: Number(it.qty) || 0 } })
       var cs = (res[1].data || []).map(function (it) { return { itemSource: 'catering_store', itemId: it.id, name: it.name, unit: it.unit, ratePaise: it.rate_paise != null ? it.rate_paise : null, stockQty: Number(it.qty) || 0 } })
@@ -1423,7 +1454,7 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
                   </>
                 )}
                 {/* the next line of the slip: type to find an item */}
-                <div className={'relative px-4 py-2.5 ' + (row.inventoryRows.length ? 'border-t border-slate-100' : '')}>
+                <div ref={invSearchWrapRef} className={'relative px-4 py-2.5 ' + (row.inventoryRows.length ? 'border-t border-slate-100' : '')}>
                   <span aria-hidden="true" className="absolute left-7 top-1/2 -translate-y-1/2 text-violet-500 pointer-events-none"><Icon name="search" size={15} /></span>
                   <input type="text" value={row.invSearch} onChange={function (e) { onInvSearchChange(row.id, e) }}
                     onKeyDown={function (e) {

@@ -7,6 +7,7 @@ import SmartSelect from '../../components/ui/SmartSelect'
 import EventDatePicker from '../../components/ui/EventDatePicker'
 import VoiceInput from '../../components/ui/VoiceInput'
 import { prepUpload, uploadWithRetry } from '../../lib/uploadHelper'
+import { scopeItemSearchQuery } from '../../lib/categories'
 
 // Ranks a name match by how early/exact the hit is — same precedent as
 // StoreRequisitionForm's own item search, so "Water Glass" beats "Golgappa
@@ -107,8 +108,8 @@ function StoreTransferForm({ profile, onCancel, onDone }) {
     var termLower = termTrim.toLowerCase()
     setInvSearching(true)
     Promise.all([
-      supabase.from('inventory_items').select('id, name, unit, rate_paise, category_id').ilike('name', '%' + termTrim + '%').eq('status', 'approved').limit(20),
-      supabase.from('catering_store_items').select('id, name, unit, rate_paise, category_id').ilike('name', '%' + termTrim + '%').eq('status', 'approved').limit(20),
+      scopeItemSearchQuery(supabase.from('inventory_items').select('id, name, unit, rate_paise, category_id').ilike('name', '%' + termTrim + '%').eq('status', 'approved'), profile).limit(20),
+      scopeItemSearchQuery(supabase.from('catering_store_items').select('id, name, unit, rate_paise, category_id').ilike('name', '%' + termTrim + '%').eq('status', 'approved'), profile).limit(20),
     ]).then(function (res) {
       var inv = (res[0].data || []).map(function (it) { return { itemSource: 'inventory', itemId: it.id, name: it.name, unit: it.unit, catalogRatePaise: it.rate_paise != null ? it.rate_paise : null } })
       var cs = (res[1].data || []).map(function (it) { return { itemSource: 'catering_store', itemId: it.id, name: it.name, unit: it.unit, catalogRatePaise: it.rate_paise != null ? it.rate_paise : null } })
