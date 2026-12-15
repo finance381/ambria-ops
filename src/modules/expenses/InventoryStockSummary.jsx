@@ -4,6 +4,7 @@ import { formatDate, formatPaise } from '../../lib/format'
 import { useReferenceData } from '../../lib/referenceData.jsx'
 import MultiSearchDropdown from '../../components/ui/MultiSearchDropdown'
 import Icon from '../../components/ui/Icon'
+import HoverZoomThumb from '../../components/ui/HoverZoomThumb'
 import { CARD, ON, OFF } from '../../lib/ui'
 import InventoryStockMovements from './InventoryStockMovements'
 
@@ -30,13 +31,22 @@ function qtyCell(n, cls) {
   return <span className={cls} data-notranslate>{fmtQty(num)}</span>
 }
 
+function imgUrl(path) {
+  if (!path) return ''
+  try { return supabase.storage.from('images').getPublicUrl(path).data?.publicUrl || '' } catch (e) { return '' }
+}
+
 // 12 tracks -- name, unit, dept, and 9 figure columns (Opening/In/Out/
 // Transfers in/Transfers out/Closing/Value/Live/Unreconciled). Shared by
 // the header row and every item row so a column and the figures under it
-// can't drift.
-var GRID_COLS = '@lg:grid-cols-[1fr_3.5rem_6rem_4.5rem_4.5rem_4.5rem_4.5rem_4.5rem_5.5rem_6rem_5rem_5.5rem]'
+// can't drift. Widened past the header labels' own rendered width (at
+// 10px bold uppercase + letter-spacing, "OPENING" and "UNRECONCILED" both
+// overflowed their old, narrower tracks and visually drifted over their
+// neighbors) -- this is what the original report was seeing.
+var GRID_COLS = '@lg:grid-cols-[1fr_3.5rem_6rem_5.5rem_4.5rem_4.5rem_4.5rem_4.5rem_5.5rem_6rem_5rem_7.5rem]'
 var PAGE_SIZE = 25
 var COL_HEAD = 'text-[10px] font-bold uppercase tracking-[0.08em] text-slate-500 text-right whitespace-nowrap'
+var SEARCH_DEBOUNCE_MS = 300
 
 function InventoryStockSummary({ profile, onBack }) {
   var refData = useReferenceData()
@@ -58,25 +68,36 @@ function InventoryStockSummary({ profile, onBack }) {
   var [filtersOpen, setFiltersOpen] = useState(false)
   var [subDeptFilters, setSubDeptFilters] = useState([])
   var [catFilters, setCatFilters] = useState([])
+  var [subCatFilters, setSubCatFilters] = useState([])
+  var [searchInput, setSearchInput] = useState('')
+  var [searchText, setSearchText] = useState('')
   var [page, setPage] = useState(0)
   var [expanded, setExpanded] = useState({}) // itemKey -> true
   var [drill, setDrill] = useState(null) // { source, id, name, unit, venueId, venueLabel }
 
   var [subDeptOptions, setSubDeptOptions] = useState([])
   var [catOptions, setCatOptions] = useState([])
+  var [subCatOptions, setSubCatOptions] = useState([])
   var [rows, setRows] = useState([]) // one already-aggregated row per item, this page only
   var [totalCount, setTotalCount] = useState(0)
   var [grandTotalPaise, setGrandTotalPaise] = useState(0)
   var [loading, setLoading] = useState(true)
 
-  // Filter dropdown option lists -- every department/category that could
-  // appear, independent of what's in view on the current page. Labels
-  // match the RPC's own formatting exactly so a selected filter matches.
+  // Debounce what's typed before it drives a server round-trip.
+  useEffect(function () {
+    var t = setTimeout(function () { setSearchText(searchInput.trim()) }, SEARCH_DEBOUNCE_MS)
+    return function () { clearTimeout(t) }
+  }, [searchInput])
+
+  // Filter dropdown option lists -- every department/category/sub-category
+  // that could appear, independent of what's in view on the current page.
+  // Labels match the RPC's own formatting exactly so a selected filter matches.
   useEffect(function () {
     async function loadFilterOptions() {
       var results = await Promise.all([
         fetchAll(supabase.from('sub_departments').select('id, name, code')),
         fetchAll(supabase.from('categories').select('name')),
+        fetchAll(supabase.from('sub_categories').select('name')),
       ])
       var dSeen = { Unassigned: true }
       ;(results[0] || []).forEach(function (sd) { dSeen[(sd.code ? sd.code + ' — ' : '') + sd.name] = true })
@@ -85,6 +106,10 @@ function InventoryStockSummary({ profile, onBack }) {
       var cSeen = { Uncategorized: true }
       ;(results[1] || []).forEach(function (c) { if (c.name) cSeen[c.name] = true })
       setCatOptions(Object.keys(cSeen).sort().map(function (c) { return { value: c, label: c } }))
+
+      var scSeen = { Uncategorized: true }
+      ;(results[2] || []).forEach(function (sc) { if (sc.name) scSeen[sc.name] = true })
+      setSubCatOptions(Object.keys(scSeen).sort().map(function (sc) { return { value: sc, label: sc } }))
     }
     loadFilterOptions().catch(function (e) { console.error('STOCK_SUMMARY_FILTER_OPTIONS_FAIL', e) })
   }, [])
@@ -114,6 +139,8 @@ function InventoryStockSummary({ profile, onBack }) {
         p_hide_zero: hideZero,
         p_limit: PAGE_SIZE,
         p_offset: pageArg * PAGE_SIZE,
+        p_subcat_names: subCatFilters.length > 0 ? subCatFilters : null,
+        p_search: searchText || null,
       })
       if (error) throw error
       setRows(data || [])
@@ -137,12 +164,12 @@ function InventoryStockSummary({ profile, onBack }) {
   useEffect(function () {
     setPage(0)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [periodMode, dateFrom, dateTo, venueFilters, hideZero, subDeptFilters, catFilters])
+  }, [periodMode, dateFrom, dateTo, venueFilters, hideZero, subDeptFilters, catFilters, subCatFilters, searchText])
 
   useEffect(function () {
     loadRows(page)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [periodMode, dateFrom, dateTo, venueFilters, hideZero, subDeptFilters, catFilters, page])
+  }, [periodMode, dateFrom, dateTo, venueFilters, hideZero, subDeptFilters, catFilters, subCatFilters, searchText, page])
 
   var includesToday = periodMode === 'today' || dateTo >= today
 
@@ -152,12 +179,13 @@ function InventoryStockSummary({ profile, onBack }) {
   }, [venues])
 
   // Each row is already aggregated and filtered server-side -- just attach
-  // a stable key and the unreconciled figure for display.
+  // a stable key, the display image URL and the unreconciled figure.
   var displayRows = useMemo(function () {
     return rows.map(function (r) {
       return {
         key: r.item_source + ':' + r.item_id,
         source: r.item_source, id: r.item_id, name: r.item_name, unit: r.unit, dept: r.dept, cat: r.cat,
+        image: imgUrl(r.image_path),
         opening: Number(r.opening || 0), purchase_in: Number(r.purchase_in || 0), req_out: Number(r.req_out || 0),
         transfer_in: Number(r.transfer_in || 0), transfer_out: Number(r.transfer_out || 0), other: Number(r.other || 0),
         closing: Number(r.closing || 0), live_qty: Number(r.live_qty || 0), rate_paise: r.rate_paise || 0,
@@ -168,7 +196,7 @@ function InventoryStockSummary({ profile, onBack }) {
   }, [rows])
 
   var totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE))
-  var activeFilterCount = subDeptFilters.length + catFilters.length
+  var activeFilterCount = venueFilters.length + subDeptFilters.length + catFilters.length + subCatFilters.length
   var anyOther = displayRows.some(function (a) { return !!a.other })
 
   function toggleExpand(key) {
@@ -230,8 +258,11 @@ function InventoryStockSummary({ profile, onBack }) {
         )}
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="min-w-[220px] flex-1">
-            <MultiSearchDropdown items={venueOptions} values={venueFilters} onChange={setVenueFilters} placeholder="All venues" />
+          <div className="min-w-[220px] flex-1 relative">
+            <Icon name="search" size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+            <input type="text" value={searchInput} onChange={function (e) { setSearchInput(e.target.value) }}
+              placeholder="Search by item name"
+              className="w-full h-9 pl-8 pr-3 border border-slate-300 rounded-xl bg-white text-slate-800 text-[12.5px] focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20" />
           </div>
           <button type="button" onClick={function () { setHideZero(!hideZero) }} aria-pressed={hideZero}
             className={'h-9 px-3 rounded-xl text-[12.5px] font-bold border whitespace-nowrap ' + (hideZero ? ON : OFF)}>
@@ -247,10 +278,16 @@ function InventoryStockSummary({ profile, onBack }) {
         {filtersOpen && (
           <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
             <div className="min-w-[200px] flex-1">
+              <MultiSearchDropdown items={venueOptions} values={venueFilters} onChange={setVenueFilters} placeholder="All venues" />
+            </div>
+            <div className="min-w-[200px] flex-1">
               <MultiSearchDropdown items={subDeptOptions} values={subDeptFilters} onChange={setSubDeptFilters} placeholder="All departments" />
             </div>
             <div className="min-w-[200px] flex-1">
               <MultiSearchDropdown items={catOptions} values={catFilters} onChange={setCatFilters} placeholder="All categories" />
+            </div>
+            <div className="min-w-[200px] flex-1">
+              <MultiSearchDropdown items={subCatOptions} values={subCatFilters} onChange={setSubCatFilters} placeholder="All sub-categories" />
             </div>
           </div>
         )}
@@ -297,6 +334,11 @@ function InventoryStockSummary({ profile, onBack }) {
                             <Icon name={isOpen ? 'chevronUp' : 'chevronDown'} size={14} />
                           </button>
                         )}
+                        <span className="shrink-0 w-9 h-9 rounded-lg border border-slate-200 bg-slate-50 overflow-hidden inline-flex items-center justify-center">
+                          {a.image
+                            ? <HoverZoomThumb url={a.image} alt={a.name} className="w-full h-full object-cover cursor-zoom-in" />
+                            : <Icon name="box" size={15} className="text-slate-400" />}
+                        </span>
                         <button type="button" onClick={function () {
                           setDrill({ source: a.source, id: a.id, name: a.name, unit: a.unit, venueId: null, venueLabel: 'All venues' })
                         }} className="min-w-0 text-left text-[13px] font-semibold text-slate-900 hover:text-indigo-700 truncate">
