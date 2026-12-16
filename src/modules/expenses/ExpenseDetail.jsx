@@ -15,6 +15,7 @@ import EnteredMark from '../../components/ui/EnteredMark'
 import ReverseDialog from '../../components/ui/ReverseDialog'
 import { appConfirm } from '../../components/ui/AppDialog'
 import { useBackButtonClose } from '../../lib/useBackButtonClose'
+import { useBodyScrollLock } from '../../lib/useBodyScrollLock'
 
 // Label left, value right, hairline between. A py-2 row plus a divider costs
 // ~34px where the old space-y-3 pair cost ~44px, and the rule makes a long
@@ -56,6 +57,10 @@ function ExpenseDetail({ exp, profile, isAdmin, isDeptApprover, inAdmin, onBack,
   var [deleteReason, setDeleteReason] = useState('')
   var [allocations, setAllocations] = useState([])
   var [allocVenues, setAllocVenues] = useState({})
+  var [allocEvents, setAllocEvents] = useState({})
+  var [allocView, setAllocView] = useState(null)
+  useBackButtonClose(!!allocView, function () { setAllocView(null) })
+  useBodyScrollLock(!!allocView)
   var [imgFullscreen, setImgFullscreen] = useState('')
   useBackButtonClose(!!imgFullscreen, function () { setImgFullscreen(''); setFullscreenIdx(-1) })
   var [fullscreenIdx, setFullscreenIdx] = useState(-1)
@@ -255,9 +260,12 @@ function ExpenseDetail({ exp, profile, isAdmin, isDeptApprover, inAdmin, onBack,
           Promise.all([
             svIds.length > 0 ? supabase.from('sub_venues').select('id, name').in('id', svIds) : { data: [] },
             dIds.length > 0 ? supabase.from('departments').select('id, name').in('id', dIds) : { data: [] },
-            evIds.length > 0 ? supabase.from('events').select('id, event_name, client_name, venue_name, location, session, function_date').in('id', evIds) : { data: [] },
+            evIds.length > 0 ? supabase.from('events').select('id, event_name, client_name, venue_name, location, session, function_date, department, contract_no').in('id', evIds) : { data: [] },
           ]).then(function (results) {
             var map = {}
+            var evById = {}
+            ;(results[2].data || []).forEach(function (ev) { evById[ev.id] = ev })
+            setAllocEvents(evById)
             refData.venues.forEach(function (v) { map['v_' + v.id] = v.code + ' — ' + v.name })
             refData.expenseTypes.forEach(function (et) { map['et_' + et.id] = et.name })
             refData.expenseSubTypes.forEach(function (est) { map['est_' + est.id] = est.name })
@@ -880,7 +888,10 @@ function ExpenseDetail({ exp, profile, isAdmin, isDeptApprover, inAdmin, onBack,
               // the account path carries a tag, the venue a pin, and the note
               // sits behind a rule instead of in faint italics.
               return (
-                <div key={a.id} className="px-4 py-3">
+                <div key={a.id} role="button" tabIndex={0}
+                  onClick={function () { setAllocView(a) }}
+                  onKeyDown={function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setAllocView(a) } }}
+                  className="px-4 py-3 cursor-pointer hover:bg-indigo-50/50 active:bg-indigo-50 transition-colors">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0 flex-1 space-y-1">
                       <p className="font-display text-[15px] font-bold text-slate-900 leading-snug">{deptLabel}</p>
@@ -906,11 +917,14 @@ function ExpenseDetail({ exp, profile, isAdmin, isDeptApprover, inAdmin, onBack,
                         </p>
                       )}
                     </div>
-                    {a.amount_paise > 0 && (
-                      <span className="shrink-0 text-[15px] font-bold text-slate-900 tabular-nums leading-snug" data-notranslate>
-                        {formatPoints(a.amount_paise)}
-                      </span>
-                    )}
+                    <div className="shrink-0 flex items-center gap-1">
+                      {a.amount_paise > 0 && (
+                        <span className="text-[15px] font-bold text-slate-900 tabular-nums leading-snug" data-notranslate>
+                          {formatPoints(a.amount_paise)}
+                        </span>
+                      )}
+                      <Icon name="chevronRight" size={16} className="text-slate-300" />
+                    </div>
                   </div>
                   <DescriptionNote text={a.remarks} label="Remarks" truncate={false} className="mt-2" />
                 </div>
@@ -920,6 +934,54 @@ function ExpenseDetail({ exp, profile, isAdmin, isDeptApprover, inAdmin, onBack,
         </div>
         )
       })()}
+
+      {allocView && createPortal((function () {
+        var a = allocView
+        var ev = a.event_id ? allocEvents[a.event_id] : null
+        var deptLabel = a.department_id && allocVenues['d_' + a.department_id] ? allocVenues['d_' + a.department_id] : a.department || '—'
+        var venueText = a.venue_id && allocVenues['v_' + a.venue_id] ? allocVenues['v_' + a.venue_id] : null
+        var subVenueText = a.sub_venue_id && allocVenues['sv_' + a.sub_venue_id] ? allocVenues['sv_' + a.sub_venue_id] : null
+        var fnVenue = ev ? [venueLabel(ev.venue_name, refData.venues), (ev.location && ev.location !== ev.venue_name) ? ev.location : null].filter(Boolean).join(' · ') : null
+        return (
+          <div className="fixed inset-0 z-[9999] bg-slate-900/50 flex items-end sm:items-center justify-center sm:p-4 overscroll-contain touch-none"
+            onClick={function () { setAllocView(null) }}>
+            <div className="w-full sm:max-w-md max-h-[85vh] overflow-y-auto overscroll-contain touch-pan-y bg-white rounded-t-2xl sm:rounded-2xl shadow-xl"
+              onClick={function (e) { e.stopPropagation() }}>
+              <div className="sticky top-0 bg-white px-4 py-3 border-b border-slate-200 flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-[10px] font-bold text-slate-500 uppercase tracking-[0.1em]">Allocation</p>
+                  <p className="font-display text-[17px] font-bold text-slate-900 leading-snug">{deptLabel}</p>
+                </div>
+                <div className="shrink-0 flex items-center gap-2">
+                  <span className="text-[17px] font-extrabold text-slate-900 tabular-nums" data-notranslate>{formatPoints(a.amount_paise || 0)}</span>
+                  <button type="button" onClick={function () { setAllocView(null) }} aria-label="Close"
+                    className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100">
+                    <Icon name="close" size={16} />
+                  </button>
+                </div>
+              </div>
+              <div className="px-4 py-2 divide-y divide-slate-100">
+                <Row label="Department" value={deptLabel} />
+                <Row label="Expense type" value={a.expense_type_id ? allocVenues['et_' + a.expense_type_id] : null} />
+                <Row label="Sub-type" value={a.expense_sub_type_id ? allocVenues['est_' + a.expense_sub_type_id] : null} />
+                <Row label="Venue" value={venueText ? venueText + (subVenueText ? ' › ' + subVenueText : '') : null} />
+                {ev && <Row label="Function" value={ev.event_name || null} />}
+                {ev && <Row label="Client" value={ev.client_name || null} />}
+                {ev && <Row label="Function date" value={ev.function_date ? formatDate(ev.function_date) : null} />}
+                {ev && <Row label="Session" value={ev.session || null} />}
+                {ev && <Row label="Function venue" value={fnVenue || null} />}
+                {ev && <Row label="Contract" value={ev.contract_no ? '#' + ev.contract_no + (ev.department ? ' · ' + ev.department : '') : null} />}
+                <Row label="Amount" value={formatPoints(a.amount_paise || 0)} money />
+              </div>
+              {a.remarks && (
+                <div className="px-4 pb-4">
+                  <DescriptionNote text={a.remarks} label="Remarks" truncate={false} />
+                </div>
+              )}
+            </div>
+          </div>
+        )
+      })(), document.body)}
 
       {gvs.length > 0 && (
         <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,0.05)]">
