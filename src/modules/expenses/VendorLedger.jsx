@@ -2248,9 +2248,9 @@ function VendorLedger({ profile, onNavigateToExpenses, inAdmin }) {
                             {head}
                           </p>
                           {e.ref_id && (
-                            <span data-notranslate
-                              className="shrink-0 h-6 inline-flex items-center px-2 rounded-lg bg-slate-100 text-[11.5px] font-bold text-slate-600">
-                              #{e.ref_id}
+                            <span data-notranslate title={'#' + e.ref_id}
+                              className="shrink-0 max-w-[45%] h-6 inline-flex items-center px-2 rounded-lg bg-slate-100 text-[11.5px] font-bold text-slate-600 tabular-nums">
+                              <span className="truncate">#{/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(String(e.ref_id)) ? String(e.ref_id).slice(0, 8) : e.ref_id}</span>
                             </span>
                           )}
                         </div>
