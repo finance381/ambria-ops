@@ -134,6 +134,12 @@ function CostTransfers({ profile, inAdmin }) {
   var [eventId, setEventId] = useState('')
   var [formEvents, setFormEvents] = useState([])
   var [eventsLoading, setEventsLoading] = useState(false)
+  // Period mode: some expenses (a month-long AMC, a multi-day labour bill)
+  // need moving against a function whose exact date isn't known offhand --
+  // widening the net to a date range, same as the Expense form's own
+  // Single date/Period toggle, lets it be found by browsing instead.
+  var [periodMode, setPeriodMode] = useState(false)
+  var [eventDateTo, setEventDateTo] = useState('')
 
   // Functions by date, remembered. Pressing a date used to be a round trip
   // every time, and the list sat empty until it came back. Turning "For a
@@ -143,6 +149,12 @@ function CostTransfers({ profile, inAdmin }) {
   var EVENT_COLS = 'id, event_name, function_date, contract_type, venue_name, location, session, client_name, department, contract_no, created_user_name'
   var eventsByDateRef = useRef({})
   var prefetchedRef = useRef(false)
+  // A fast date change (or a mode flip) while a slower request for an older
+  // date/range is still in flight must not let that stale reply land on top
+  // -- it can otherwise silently re-tag the transfer against a function the
+  // user never picked. Every loader and every reset bumps this ticket; a
+  // loader checks it's still current right before touching state.
+  var eventsReqRef = useRef(0)
 
   function isoDay(d) {
     return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0')
@@ -190,7 +202,8 @@ function CostTransfers({ profile, inAdmin }) {
   }
 
   async function loadEventsByDate(dateStr) {
-    if (!dateStr) { setFormEvents([]); setEventId(''); return }
+    var ticket = ++eventsReqRef.current
+    if (!dateStr) { setFormEvents([]); setEventId(''); setEventsLoading(false); return }
     var cached = eventsByDateRef.current[dateStr]
     if (cached) { setEventsLoading(false); showEventsFor(cached); return }
     setEventsLoading(true)
@@ -199,8 +212,29 @@ function CostTransfers({ profile, inAdmin }) {
       .eq('function_date', dateStr)
       .is('lms_cancelled_at', null)
       .order('event_name')
+    if (ticket !== eventsReqRef.current) return
     var rows = data || []
     eventsByDateRef.current[dateStr] = rows
+    setEventsLoading(false)
+    showEventsFor(rows)
+  }
+
+  // Period mode's loader -- same shape as loadEventsByDate, but over a
+  // whole range instead of the prefetch-cached single day, since a range
+  // query isn't worth caching per-day here.
+  async function loadEventsByRange(fromStr, toStr) {
+    var ticket = ++eventsReqRef.current
+    if (!fromStr || !toStr) { setFormEvents([]); setEventId(''); setEventsLoading(false); return }
+    setEventsLoading(true)
+    var { data } = await supabase.from('events')
+      .select(EVENT_COLS)
+      .gte('function_date', fromStr)
+      .lte('function_date', toStr)
+      .is('lms_cancelled_at', null)
+      .order('function_date')
+      .order('event_name')
+    if (ticket !== eventsReqRef.current) return
+    var rows = data || []
     setEventsLoading(false)
     showEventsFor(rows)
   }
@@ -211,11 +245,21 @@ function CostTransfers({ profile, inAdmin }) {
   var [fnPickerOpen, setFnPickerOpen] = useState(true)
   var [fnQuery, setFnQuery] = useState('')
   function toggleFunction(val) {
+    eventsReqRef.current++ // orphan any in-flight loader -- its reply must not land after this
     setIsFunction(val)
     setFnPickerOpen(true)
     setFnQuery('')
+    setEventsLoading(false)
     if (val) prefetchEvents()
-    if (!val) { setEventId(''); setEventDate(''); setFormEvents([]) }
+    if (!val) { setEventId(''); setEventDate(''); setEventDateTo(''); setFormEvents([]); setPeriodMode(false) }
+  }
+
+  function togglePeriodMode(val) {
+    if (val === periodMode) return // re-clicking the active segment must not wipe an existing pick
+    eventsReqRef.current++ // orphan any in-flight loader -- its reply must not land after this
+    setPeriodMode(val)
+    setEventId(''); setEventDate(''); setEventDateTo(''); setFormEvents([])
+    setFnPickerOpen(true); setFnQuery(''); setEventsLoading(false)
   }
 
   // Filters
@@ -501,6 +545,12 @@ function CostTransfers({ profile, inAdmin }) {
       if (!validExpense(row)) { setError('Row ' + (i + 1) + ': select an expense type'); return }
       if (!Number(row.amount_pts) || Number(row.amount_pts) <= 0) { setError('Row ' + (i + 1) + ': amount must be positive'); return }
       if (sameExpense(form.from, row)) { setError('Row ' + (i + 1) + ': To cannot be the same as From'); return }
+    }
+    // "For a function?" on with nothing actually picked would otherwise save
+    // silently untagged -- easy to hit in Period mode while still browsing a
+    // wide range.
+    if (isFunction && !(eventId && formEvents.some(function (e) { return String(e.id) === eventId }))) {
+      setError('Pick a function, or turn off "For a function?"'); return
     }
 
     setSaving(true)
@@ -1064,11 +1114,14 @@ function CostTransfers({ profile, inAdmin }) {
             </div>
             {isFunction && (function () {
               var sel = eventId ? formEvents.find(function (ev) { return String(ev.id) === eventId }) : null
-              function metaOf(ev) {
-                return [ev.venue_name, (ev.location && ev.location !== ev.venue_name) ? ev.location : null, ev.department, ev.session, ev.contract_no ? '#' + ev.contract_no : null, ev.created_user_name ? 'by ' + ev.created_user_name : null].filter(Boolean)
+              function metaOf(ev, withDate) {
+                var base = [ev.venue_name, (ev.location && ev.location !== ev.venue_name) ? ev.location : null, ev.department, ev.session, ev.contract_no ? '#' + ev.contract_no : null, ev.created_user_name ? 'by ' + ev.created_user_name : null].filter(Boolean)
+                return withDate ? [formatDate(ev.function_date)].concat(base) : base
               }
 
-              // Picked: one line naming it, and Change.
+              // Picked: one line naming it, and Change. sel.function_date, not
+              // eventDate, since in Period mode eventDate is just the range's
+              // "From" and may not be the picked function's own date.
               if (sel && !fnPickerOpen) {
                 return (
                   <div className="flex items-center gap-3 px-3.5 py-3 rounded-xl border border-indigo-200 bg-indigo-50/60">
@@ -1080,7 +1133,7 @@ function CostTransfers({ profile, inAdmin }) {
                         {sel.event_name || 'Event'}{sel.client_name ? ' — ' + sel.client_name : ''}
                       </span>
                       <span className="block text-[12.5px] text-slate-600 truncate">
-                        {[formatDate(eventDate)].concat(metaOf(sel)).join(' · ')}
+                        {[formatDate(sel.function_date || eventDate)].concat(metaOf(sel)).join(' · ')}
                       </span>
                     </span>
                     <button type="button" onClick={function () { setFnPickerOpen(true) }}
@@ -1093,84 +1146,128 @@ function CostTransfers({ profile, inAdmin }) {
 
               var q = fnQuery.trim().toLowerCase()
               var list = !q ? formEvents : formEvents.filter(function (ev) {
-                return [ev.event_name, ev.client_name].concat(metaOf(ev)).join(' ').toLowerCase().indexOf(q) !== -1
+                return [ev.event_name, ev.client_name].concat(metaOf(ev, true)).join(' ').toLowerCase().indexOf(q) !== -1
               })
+              var rangeReady = periodMode ? !!(eventDate && eventDateTo) : !!eventDate
               return (
-                <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] sm:items-start">
-                  <div>
-                    <label className="block text-[13px] font-semibold text-slate-800 mb-1.5">Function date</label>
-                    <EventDatePicker value={eventDate}
-                      onChange={function (dateStr) { setEventDate(dateStr); setFnQuery(''); loadEventsByDate(dateStr) }} />
+                <div className="space-y-3">
+                  {/* Single date narrows to one day's functions, same as
+                      always. Period widens the net to a date range -- some
+                      expenses (a month-long AMC, a multi-day labour bill)
+                      need moving against a function whose exact date isn't
+                      known offhand, so browsing a whole period finds it. */}
+                  <div className="flex rounded-lg border border-slate-200 p-0.5 bg-slate-50 w-fit">
+                    {[['Single date', false], ['Period', true]].map(function (opt) {
+                      return (
+                        <button key={String(opt[1])} type="button" onClick={function () { togglePeriodMode(opt[1]) }}
+                          className={"px-3 py-1.5 text-[11px] font-semibold rounded-md transition-colors " +
+                            (periodMode === opt[1] ? "bg-white text-indigo-700 shadow-sm" : "text-slate-500 hover:text-slate-700")}>
+                          {opt[0]}
+                        </button>
+                      )
+                    })}
                   </div>
-                  <div>
-                    <div className="flex items-center justify-between mb-1.5">
-                      <label className="block text-[13px] font-semibold text-slate-800">Function</label>
-                      {eventDate && !eventsLoading && formEvents.length > 0 && (
-                        <span className="text-[12px] text-slate-500">{formEvents.length} on {formatDate(eventDate)}</span>
+                  <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] sm:items-start">
+                    <div>
+                      {!periodMode ? (
+                        <>
+                          <label className="block text-[13px] font-semibold text-slate-800 mb-1.5">Function date</label>
+                          <EventDatePicker value={eventDate}
+                            onChange={function (dateStr) { setEventDate(dateStr); setFnQuery(''); loadEventsByDate(dateStr) }} />
+                        </>
+                      ) : (
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className="block text-[13px] font-semibold text-slate-800 mb-1.5">From</label>
+                            <EventDatePicker value={eventDate}
+                              onChange={function (dateStr) { setEventDate(dateStr); setFnQuery(''); loadEventsByRange(dateStr, eventDateTo) }} />
+                          </div>
+                          <div>
+                            <label className="block text-[13px] font-semibold text-slate-800 mb-1.5">To</label>
+                            <EventDatePicker value={eventDateTo}
+                              onChange={function (dateStr) { setEventDateTo(dateStr); setFnQuery(''); loadEventsByRange(eventDate, dateStr) }} />
+                          </div>
+                        </div>
                       )}
                     </div>
-
-                    {!eventDate && (
-                      <div className="flex flex-col items-center justify-center text-center gap-2 px-4 py-10 rounded-xl border border-dashed border-slate-300">
-                        <Icon name="calendar" size={22} className="text-slate-400" />
-                        <p className="text-[13px] text-slate-600">Pick a date on the calendar to see its functions</p>
+                    <div>
+                      <div className="flex items-center justify-between mb-1.5">
+                        <label className="block text-[13px] font-semibold text-slate-800">Function</label>
+                        {rangeReady && !eventsLoading && formEvents.length > 0 && (
+                          <span className="text-[12px] text-slate-500">
+                            {formEvents.length} {periodMode ? 'in period' : ('on ' + formatDate(eventDate))}
+                          </span>
+                        )}
                       </div>
-                    )}
 
-                    {eventsLoading && (
-                      <div className="space-y-2" aria-busy="true">
-                        {[0, 1, 2].map(function (i) { return <div key={i} className="ambria-skeleton h-[62px] rounded-xl" /> })}
-                      </div>
-                    )}
+                      {!rangeReady && (
+                        <div className="flex flex-col items-center justify-center text-center gap-2 px-4 py-10 rounded-xl border border-dashed border-slate-300">
+                          <Icon name="calendar" size={22} className="text-slate-400" />
+                          <p className="text-[13px] text-slate-600">
+                            {periodMode ? 'Pick a From and To date to see its functions' : 'Pick a date on the calendar to see its functions'}
+                          </p>
+                        </div>
+                      )}
 
-                    {eventDate && !eventsLoading && formEvents.length === 0 && (
-                      <div className="flex flex-col items-center justify-center text-center gap-2 px-4 py-10 rounded-xl border border-dashed border-slate-300">
-                        <Icon name="calendar" size={22} className="text-slate-400" />
-                        <p className="text-[13px] text-slate-600">No functions on {formatDate(eventDate)}</p>
-                      </div>
-                    )}
+                      {eventsLoading && (
+                        <div className="space-y-2" aria-busy="true">
+                          {[0, 1, 2].map(function (i) { return <div key={i} className="ambria-skeleton h-[62px] rounded-xl" /> })}
+                        </div>
+                      )}
 
-                    {!eventsLoading && formEvents.length > 4 && (
-                      <div className="relative mb-2">
-                        <Icon name="search" size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
-                        <input type="text" value={fnQuery} onChange={function (e) { setFnQuery(e.target.value) }}
-                          placeholder="Search name, client, venue or contract"
-                          style={{ fontSize: '16px' }}
-                          className="w-full py-2 pl-9 pr-3 bg-white border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20" />
-                      </div>
-                    )}
+                      {rangeReady && !eventsLoading && formEvents.length === 0 && (
+                        <div className="flex flex-col items-center justify-center text-center gap-2 px-4 py-10 rounded-xl border border-dashed border-slate-300">
+                          <Icon name="calendar" size={22} className="text-slate-400" />
+                          <p className="text-[13px] text-slate-600">
+                            {periodMode ? ('No functions between ' + formatDate(eventDate) + ' and ' + formatDate(eventDateTo)) : ('No functions on ' + formatDate(eventDate))}
+                          </p>
+                        </div>
+                      )}
 
-                    {/* What it is and for whom on the first line; where, which
-                        department, the contract and who booked it under it.
-                        Picking one folds the picker to a line naming it. */}
-                    {!eventsLoading && formEvents.length > 0 && (
-                      <div role="radiogroup" aria-label="Function" className="space-y-2 max-h-[300px] overflow-y-auto ambria-thin-scroll pr-0.5">
-                        {list.length === 0 && <p className="text-[13px] text-slate-500 py-3 text-center">No function matches “{fnQuery}”</p>}
-                        {list.map(function (ev) {
-                          var on = String(ev.id) === eventId
-                          var meta = metaOf(ev)
-                          return (
-                            <button key={ev.id} type="button" role="radio" aria-checked={on}
-                              onClick={function () { setEventId(String(ev.id)); setFnPickerOpen(false) }}
-                              className={"w-full flex items-start gap-3 px-3.5 py-3 rounded-xl border text-left transition-colors " +
-                                (on ? "border-indigo-500 bg-indigo-50 ring-1 ring-indigo-500" : "border-slate-200 bg-white hover:border-indigo-300 hover:bg-slate-50")}>
-                              <span className={"shrink-0 mt-0.5 w-[18px] h-[18px] rounded-full border-2 inline-flex items-center justify-center " +
-                                (on ? "border-indigo-600 bg-indigo-600" : "border-slate-300 bg-white")}>
-                                {on && <span className="w-1.5 h-1.5 rounded-full bg-white" />}
-                              </span>
-                              <span className="min-w-0 flex-1">
-                                <span className="block text-[14px] font-semibold text-slate-900 leading-snug">
-                                  {ev.event_name || 'Event'}{ev.client_name ? ' — ' + ev.client_name : ''}
+                      {!eventsLoading && formEvents.length > 4 && (
+                        <div className="relative mb-2">
+                          <Icon name="search" size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                          <input type="text" value={fnQuery} onChange={function (e) { setFnQuery(e.target.value) }}
+                            placeholder="Search name, client, venue or contract"
+                            style={{ fontSize: '16px' }}
+                            className="w-full py-2 pl-9 pr-3 bg-white border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20" />
+                        </div>
+                      )}
+
+                      {/* What it is and for whom on the first line; where, which
+                          department, the contract and who booked it under it --
+                          plus, in Period mode, the function's own date, since
+                          a range's results aren't all on the same day. Picking
+                          one folds the picker to a line naming it. */}
+                      {!eventsLoading && formEvents.length > 0 && (
+                        <div role="radiogroup" aria-label="Function" className="space-y-2 max-h-[300px] overflow-y-auto ambria-thin-scroll pr-0.5">
+                          {list.length === 0 && <p className="text-[13px] text-slate-500 py-3 text-center">No function matches “{fnQuery}”</p>}
+                          {list.map(function (ev) {
+                            var on = String(ev.id) === eventId
+                            var meta = metaOf(ev, periodMode)
+                            return (
+                              <button key={ev.id} type="button" role="radio" aria-checked={on}
+                                onClick={function () { setEventId(String(ev.id)); setFnPickerOpen(false) }}
+                                className={"w-full flex items-start gap-3 px-3.5 py-3 rounded-xl border text-left transition-colors " +
+                                  (on ? "border-indigo-500 bg-indigo-50 ring-1 ring-indigo-500" : "border-slate-200 bg-white hover:border-indigo-300 hover:bg-slate-50")}>
+                                <span className={"shrink-0 mt-0.5 w-[18px] h-[18px] rounded-full border-2 inline-flex items-center justify-center " +
+                                  (on ? "border-indigo-600 bg-indigo-600" : "border-slate-300 bg-white")}>
+                                  {on && <span className="w-1.5 h-1.5 rounded-full bg-white" />}
                                 </span>
-                                {meta.length > 0 && (
-                                  <span className="mt-0.5 block text-[12.5px] text-slate-600 leading-snug">{meta.join(' · ')}</span>
-                                )}
-                              </span>
-                            </button>
-                          )
-                        })}
-                      </div>
-                    )}
+                                <span className="min-w-0 flex-1">
+                                  <span className="block text-[14px] font-semibold text-slate-900 leading-snug">
+                                    {ev.event_name || 'Event'}{ev.client_name ? ' — ' + ev.client_name : ''}
+                                  </span>
+                                  {meta.length > 0 && (
+                                    <span className="mt-0.5 block text-[12.5px] text-slate-600 leading-snug">{meta.join(' · ')}</span>
+                                  )}
+                                </span>
+                              </button>
+                            )
+                          })}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
               )
