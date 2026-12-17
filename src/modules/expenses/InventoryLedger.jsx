@@ -177,7 +177,7 @@ function FilterField({ label, note, noteTone, children }) {
 // "Anar" left a dead gap before Recent vendor while Last 3 rates, the
 // column this ledger is actually read for, stayed pinned at 13rem and
 // wrapped onto a second line. The leftover space belongs there instead.
-var GRID = 'grid items-center gap-x-3 grid-cols-[2.5rem_minmax(11rem,22rem)_10rem_4.5rem_5.5rem_6.5rem_minmax(17rem,1fr)]'
+var GRID = 'grid items-center gap-x-3 grid-cols-[2.5rem_minmax(11rem,22rem)_10rem_5.5rem_5.5rem_6.5rem_minmax(17rem,1fr)]'
 
 var COL_HEAD = 'text-[10px] font-bold uppercase tracking-[0.08em] text-slate-500'
 
@@ -229,6 +229,10 @@ function InventoryLedger({ profile, deepLinkInventoryItem, onDeepLinkInventoryIt
     // Round to 2 decimals, then strip trailing zeros. Handles float artifacts like 404.400000000000801.
     var rounded = Math.round(num * 100) / 100
     return String(rounded)
+  }
+
+  function fmtQtyUnit(n, unit) {
+    return fmtQty(n) + (unit ? ' ' + unit : '')
   }
 
   var { openExpenseDetail, expenseDetailModal } = useExpenseDetailModal(profile, isAdmin, function () { loadAll() }, onNavigateToExpenses)
@@ -287,12 +291,12 @@ function InventoryLedger({ profile, deepLinkInventoryItem, onDeepLinkInventoryIt
       var results = await Promise.all([
         fetchAllFast(function () {
           return supabase.from('inventory_items')
-            .select('id, name, inventory_id, qty, rate_paise, image_path, categories(id, name, sub_department_id), sub_categories(id, name)')
+            .select('id, name, inventory_id, qty, unit, rate_paise, image_path, categories(id, name, sub_department_id), sub_categories(id, name)')
             .order('name', { ascending: true }).order('id', { ascending: true })
         }),
         fetchAllFast(function () {
           return supabase.from('catering_store_items')
-            .select('id, name, inventory_id, qty, rate_paise, image_path, categories(id, name, sub_department_id), sub_categories(id, name)')
+            .select('id, name, inventory_id, qty, unit, rate_paise, image_path, categories(id, name, sub_department_id), sub_categories(id, name)')
             .order('name', { ascending: true }).order('id', { ascending: true })
         }),
         fetchAllFast(function () {
@@ -319,7 +323,7 @@ function InventoryLedger({ profile, deepLinkInventoryItem, onDeepLinkInventoryIt
           name: r.name || '', code: r.inventory_id || '',
           cat: r.categories && r.categories.name || '', subcat: r.sub_categories && r.sub_categories.name || '',
           subDept: (r.categories && subDeptById[r.categories.sub_department_id]) || '',
-          rate_paise: r.rate_paise || 0, live_qty: Number(r.qty || 0),
+          rate_paise: r.rate_paise || 0, live_qty: Number(r.qty || 0), unit: (r.unit || '').trim(),
           img: r.image_path ? (supabase.storage.from('images').getPublicUrl(r.image_path).data?.publicUrl || '') : ''
         })
       })
@@ -329,7 +333,7 @@ function InventoryLedger({ profile, deepLinkInventoryItem, onDeepLinkInventoryIt
           name: r.name || '', code: r.inventory_id || '',
           cat: r.categories && r.categories.name || '', subcat: r.sub_categories && r.sub_categories.name || '',
           subDept: (r.categories && subDeptById[r.categories.sub_department_id]) || '',
-          rate_paise: r.rate_paise || 0, live_qty: Number(r.qty || 0),
+          rate_paise: r.rate_paise || 0, live_qty: Number(r.qty || 0), unit: (r.unit || '').trim(),
           img: r.image_path ? (supabase.storage.from('images').getPublicUrl(r.image_path).data?.publicUrl || '') : ''
         })
       })
@@ -1107,7 +1111,7 @@ function InventoryLedger({ profile, deepLinkInventoryItem, onDeepLinkInventoryIt
                 </span>
               </div>
               <span className="mt-2.5 grid grid-cols-3 gap-px rounded-lg overflow-hidden bg-slate-200 text-center">
-                {[['Qty', fmtQty(item.live_qty)], ['Rate', item.rate_paise > 0 ? formatPaise(item.rate_paise) : '—'], ['Value', value > 0 ? formatPaise(value) : '—']].map(function (f) {
+                {[['Qty', fmtQtyUnit(item.live_qty, item.unit)], ['Rate', item.rate_paise > 0 ? formatPaise(item.rate_paise) : '—'], ['Value', value > 0 ? formatPaise(value) : '—']].map(function (f) {
                   return (
                     <span key={f[0]} className="bg-slate-50 px-1.5 py-1.5 min-w-0">
                       <span className="block text-[9.5px] font-bold uppercase tracking-[0.06em] text-slate-400">{f[0]}</span>
@@ -1202,8 +1206,8 @@ function InventoryLedger({ profile, deepLinkInventoryItem, onDeepLinkInventoryIt
                         )}
                     </span>
 
-                    <span data-notranslate className="text-center text-[13px] font-bold text-slate-900 tabular-nums">
-                      {fmtQty(item.live_qty)}
+                    <span data-notranslate className="text-center text-[13px] font-bold text-slate-900 tabular-nums whitespace-nowrap">
+                      {fmtQtyUnit(item.live_qty, item.unit)}
                     </span>
                     <span data-notranslate className="text-center text-[13px] font-bold text-slate-900 tabular-nums">
                       {item.rate_paise > 0 ? formatPaise(item.rate_paise) : '—'}
