@@ -221,6 +221,12 @@ function TabbedSection({ config, profile, onNavigate, activeSubTab, deepLinkExpe
     ? activeSubTab
     : (visibleConfig.length > 0 ? visibleConfig[0].key : null)
   var [sub, setSub] = useState(_initial)
+  // Store Transfer -> Store Requisition conversion: both are sub-tabs of this
+  // very TabbedSection instance (procurement), so switching between them is
+  // purely local state -- no need to lift this to AdminShell's own root the
+  // way deepLinkExpense/deepLinkTransferId/etc. have to (those cross
+  // TabbedSection instances entirely).
+  var [storeReqPrefill, setStoreReqPrefill] = useState(null)
 
   // The breadcrumb lives in the shell, one component up, which has no way to
   // know which pill within this row is lit — so this pushes it up on every
@@ -267,7 +273,12 @@ function TabbedSection({ config, profile, onNavigate, activeSubTab, deepLinkExpe
           deepLinkTransferId={deepLinkTransferId}
           deepLinkContractId={deepLinkContractId}
           deepLinkInventoryItem={deepLinkInventoryItem} onDeepLinkInventoryItemHandled={onDeepLinkInventoryItemHandled}
-          invSubDept={invSubDept} navNonce={navNonce} onInvSubDeptChange={onInvSubDeptChange} />}
+          invSubDept={invSubDept} navNonce={navNonce} onInvSubDeptChange={onInvSubDeptChange}
+          onConvertToRequisition={visibleConfig.some(function (c) { return c.key === 'storereq' })
+            ? function (prefill) { setStoreReqPrefill(prefill); setSub('storereq') }
+            : undefined}
+          storeReqPrefill={storeReqPrefill}
+          onStoreReqPrefillConsumed={function () { setStoreReqPrefill(null) }} />}
       </Suspense>
     </div>
   )
