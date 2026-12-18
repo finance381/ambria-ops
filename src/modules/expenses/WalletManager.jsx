@@ -3385,6 +3385,14 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
           ? expenseRefs[t.reference_id] : null
         var tn = (e && e.expense_types?.name) || ''
         var stn = (e && e.expense_sub_types?.name) || ''
+        // Same event lookup the on-screen card's title uses (renderTxnRow's
+        // collRowForTitle/collTitleBits) -- a collection's own reference_id
+        // IS the event id (see collEvMap above), not a separate collections
+        // table row.
+        var collRow = t.reference_type === 'collection' && t.reference_id ? collectionEventRefs[t.reference_id] : null
+        var collTitleBits = collRow
+          ? [collRow.function_date ? fmtD(collRow.function_date) : null, collRow.client_name, venueLabelWithCode(collRow.venue_name), collRow.location, collRow.session].filter(Boolean)
+          : []
 
         // Transfer header: "A -> B" with BOTH names, same as the on-screen
         // card's title (renderTxnRow's transferFromName/transferToName) --
@@ -3402,6 +3410,13 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
           var transferCpId = t.type === 'debit' ? transferTr.to_user_id : transferTr.from_user_id
           var transferCpName = walletProfiles[transferCpId]?.name || '—'
           headerText = (t.type === 'debit' ? userName + '  ->  ' + transferCpName : transferCpName + '  ->  ' + userName)
+        } else if (collTitleBits.length > 0) {
+          // refLabel ("Collection") still leads -- on screen it's a separate
+          // chip next to the title; the PDF header is the only place this
+          // row's type reads at all, so dropping it would leave a bare
+          // "12-Dec-2026 · Sharma · Venue · Lunch" with no indication of
+          // what kind of row this even is.
+          headerText = refLabel + ':  ' + collTitleBits.join('  ·  ')
         } else {
           headerText = tn ? (tn + (stn ? ' > ' + stn : '')) : (refLabel + (refNo ? ' #' + refNo : ''))
         }
@@ -3454,7 +3469,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
           lines.push({ kind: 'chip', text: 'Ref #' + String(t.reference_id).slice(0, 10) })
         } else if (t.reference_type === 'collection' || t.reference_type === 'other_income') {
           var bits = []
-          if (t.payment_mode) bits.push(t.payment_mode)
+          if (t.payment_mode) bits.push(t.payment_mode + (t.bank_payment_type ? ' · ' + t.bank_payment_type : ''))
           if (t.receipt_no) bits.push('Receipt #' + t.receipt_no)
           if (bits.length) lines.push({ kind: 'chip', text: bits.join('   ·   ') })
         } else if (t.reference_type === 'issued') {

@@ -181,9 +181,14 @@ function renderDeptGroups(groups) {
   )
 }
 
-function StoreRequisitions({ profile }) {
-  var [view, setView] = useState('list')
+function StoreRequisitions({ profile, storeReqPrefill, onStoreReqPrefillConsumed }) {
+  var [view, setView] = useState(storeReqPrefill ? 'form' : 'list')
   var [editId, setEditId] = useState(null)
+  // A Store Transfer converted into this screen's own "new requisition" form
+  // -- set from storeReqPrefill (below) or by the effect that catches one
+  // arriving while already mounted. Cleared on every exit from the form (and
+  // on every fresh "+ New"/"Edit") so it never leaks into an unrelated form.
+  var [formPrefill, setFormPrefill] = useState(storeReqPrefill || null)
   var [detailId, setDetailId] = useState(null)
   // Opening a row's detail (or its edit form) fully replaces the list's own
   // returned JSX with a separate tree, so the list unmounts rather than just
@@ -346,6 +351,7 @@ function StoreRequisitions({ profile }) {
   function openForm(id) {
     scrollMemory.current = window.scrollY
     setEditId(id)
+    setFormPrefill(null)
     setView('form')
   }
   function openDetail(id) {
@@ -354,13 +360,24 @@ function StoreRequisitions({ profile }) {
     setView('detail')
   }
 
+  useEffect(function () {
+    if (!storeReqPrefill) return
+    setFormPrefill(storeReqPrefill)
+    setEditId(null)
+    setDetailId(null)
+    setView('form')
+    if (onStoreReqPrefillConsumed) onStoreReqPrefillConsumed()
+  }, [storeReqPrefill])
+
   if (view === 'form') {
     return (
       <StoreRequisitionForm
+        key={formPrefill ? ('prefill-' + formPrefill.nonce) : ('form-' + (editId || 'new'))}
         profile={profile}
         editId={editId}
-        onCancel={function () { setView('list'); setEditId(null) }}
-        onDone={function () { setView('list'); setEditId(null); loadRef.current(); setReportRefreshKey(function (k) { return k + 1 }) }}
+        prefill={formPrefill}
+        onCancel={function () { setView('list'); setEditId(null); setFormPrefill(null) }}
+        onDone={function () { setView('list'); setEditId(null); setFormPrefill(null); loadRef.current(); setReportRefreshKey(function (k) { return k + 1 }) }}
       />
     )
   }

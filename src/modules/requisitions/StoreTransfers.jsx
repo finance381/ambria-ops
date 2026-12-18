@@ -16,7 +16,7 @@ var STATUS_BADGE = {
   reversed: { label: 'Reversed', cls: 'bg-rose-50 text-rose-700', dot: 'bg-rose-500' },
 }
 
-function StoreTransfers({ profile }) {
+function StoreTransfers({ profile, onConvertToRequisition }) {
   var canFulfil = hasPerm(profile?.permsNew, 'procurement.store_transfers.fulfil')
   var [view, setView] = useState('list')
   var [detailId, setDetailId] = useState(null)
@@ -92,7 +92,8 @@ function StoreTransfers({ profile }) {
   if (view === 'detail') {
     return (
       <StoreTransferDetail id={detailId} profile={profile}
-        onBack={function () { setView('list'); loadRef.current() }} />
+        onBack={function () { setView('list'); loadRef.current() }}
+        onConvertToRequisition={onConvertToRequisition} />
     )
   }
 

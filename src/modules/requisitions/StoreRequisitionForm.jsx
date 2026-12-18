@@ -44,6 +44,39 @@ function emptyDeptRow(id) {
   }
 }
 
+// Groups a Store Transfer's items into one dept row per distinct
+// department_id (first-appearance order; items with no department go
+// last, in their own row) -- same inventoryRows/dept-row shape the
+// [editId] hydration effect below already produces, so a prefilled row
+// renders and submits identically to a loaded/edited one.
+function buildPrefillSeed(prefill) {
+  if (!prefill || !prefill.items || prefill.items.length === 0) return null
+  var rowId = 1, lineId = 1
+  var order = [], byDept = {}
+  prefill.items.forEach(function (it) {
+    var key = it.departmentId != null ? String(it.departmentId) : '__none__'
+    if (!byDept[key]) { byDept[key] = []; order.push(key) }
+    byDept[key].push(it)
+  })
+  if (byDept.__none__) { order = order.filter(function (k) { return k !== '__none__' }).concat(['__none__']) }
+  var deptRows = order.map(function (key) {
+    var items = byDept[key]
+    return Object.assign({}, emptyDeptRow(rowId++), {
+      departmentId: key === '__none__' ? '' : key,
+      subDepartmentId: '',
+      remarks: 'From Store Transfer #' + prefill.transferId + (prefill.transferNo ? ' (Slip ' + prefill.transferNo + ')' : ''),
+      showInventory: true,
+      inventoryRows: items.map(function (it) {
+        return { id: lineId++, itemSource: it.itemSource, itemId: it.itemId, name: it.name, unit: it.unit, qty: Number(it.qty), ratePaise: it.ratePaise }
+      }),
+    })
+  })
+  return {
+    venueId: prefill.venueId != null ? String(prefill.venueId) : '',
+    deptRows: deptRows, nextRowId: rowId, nextLineId: lineId, expandedRowId: deptRows[0].id,
+  }
+}
+
 // Ranks a name match by how early/exact the hit is, so "Water Glass" beats
 // "Golgappa Water Dispenser Glass" for a search of "water" instead of
 // whichever order the database happened to return rows in.
@@ -124,7 +157,7 @@ function formatDraftAge(ts) {
   return Math.floor(h / 24) + 'd ago'
 }
 
-function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
+function StoreRequisitionForm({ profile, onDone, onCancel, editId, prefill }) {
   // venues/expenseTypes/expenseSubTypes/employees are the shared app-wide
   // cache (see lib/referenceData.jsx) -- every other screen that needs the
   // same ExpenseTypeFields renderer already reads them from here rather than
@@ -144,13 +177,19 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
     supabase.rpc('fn_profile_names').then(function (res) { setStaff(res.data || []) })
   }, [])
 
+  // A Store Transfer's items, carried over -- editing an existing requisition
+  // never seeds from this (it has its own saved rows to hydrate from below).
+  var [prefillSeed] = useState(function () { return editId ? null : buildPrefillSeed(prefill) })
+
   var [entryDate, setEntryDate] = useState('')
   // Which venue's store this requisition draws stock from -- new, feeds the
   // Stock Movement ledger (migration 00305). Required so "In/Out" per venue
   // means something; prefilled from the user's own venue(s) the same way
   // StoreTransferForm.jsx does (profile.venue_ids[0] -- profiles has no
-  // default_venue_id column, despite the scope-note in permissions.js).
+  // default_venue_id column, despite the scope-note in permissions.js), or
+  // from a converted Store Transfer's own receiving venue when present.
   var [venueId, setVenueId] = useState(function () {
+    if (prefillSeed) return prefillSeed.venueId
     return profile && profile.venue_ids && profile.venue_ids.length ? String(profile.venue_ids[0]) : ''
   })
   // When the function this requisition's consumption was actually for ran —
@@ -181,15 +220,15 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
   // landed first — see refreshExpenseRef.
   var expenseRefSeqRef = useRef({})
 
-  var [deptRows, setDeptRows] = useState([emptyDeptRow(1)])
+  var [deptRows, setDeptRows] = useState(function () { return prefillSeed ? prefillSeed.deptRows : [emptyDeptRow(1)] })
   // Accordion, not independent toggles — one dept row open at a time, every
   // other one collapsed to a one-line summary bar. A requisition with four
   // or five dept rows used to mean four or five full field sets stacked on
   // screen at once; this keeps the one you're actually editing in view and
   // everything else out of the way until you tap it.
-  var [expandedRowId, setExpandedRowId] = useState(1)
-  var [nextRowId, setNextRowId] = useState(2)
-  var [nextLineId, setNextLineId] = useState(1)
+  var [expandedRowId, setExpandedRowId] = useState(function () { return prefillSeed ? prefillSeed.expandedRowId : 1 })
+  var [nextRowId, setNextRowId] = useState(function () { return prefillSeed ? prefillSeed.nextRowId : 2 })
+  var [nextLineId, setNextLineId] = useState(function () { return prefillSeed ? prefillSeed.nextLineId : 1 })
   var [loadingExisting, setLoadingExisting] = useState(!!editId)
 
   // Casual labour attendance slips — photos for the whole requisition
@@ -250,6 +289,7 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
   // ─── Draft: safety-save on tab close / navigate away ───
   useEffect(function () {
     if (editId || !draftKey) return
+    if (draftRestorable) return  // don't overwrite a pending (not-yet-decided) old draft with the current state
     function handler() {
       try {
         var state = { entryDate: entryDate, functionDate: functionDate, requisitionNo: requisitionNo, selectedEventIds: selectedEventIds, deptRows: deptRows, nextRowId: nextRowId, nextLineId: nextLineId, casualSlips: casualSlips, nextCasualSlipId: nextCasualSlipId, nextReqImageId: nextReqImageId }
@@ -260,7 +300,7 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
     }
     window.addEventListener('beforeunload', handler)
     return function () { window.removeEventListener('beforeunload', handler) }
-  }, [entryDate, functionDate, requisitionNo, selectedEventIds, deptRows, nextRowId, nextLineId, casualSlips, nextCasualSlipId, nextReqImageId, editId])
+  }, [entryDate, functionDate, requisitionNo, selectedEventIds, deptRows, nextRowId, nextLineId, casualSlips, nextCasualSlipId, nextReqImageId, editId, draftRestorable])
 
   // ─── Draft: tick "Xs ago" indicator every 15s ───
   useEffect(function () {
@@ -298,6 +338,10 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
       setExpandedRowId(rows.length > 0 ? rows[0].id : null)
       setDraftSavedAt(draftRestorable.savedAt)
     } catch (_) {}
+    // The restored rows replace whatever the prefill seeded -- don't let the
+    // reconcile effect below subsequently touch these as if they were still
+    // the prefill's own rows.
+    prefillReconciled.current = true
     setDraftRestorable(null)
   }
 
@@ -316,6 +360,10 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
   }
 
   function clearDraftAfterSubmit() {
+    // A prefilled (converted-from-transfer) submit that never touched the
+    // restore banner leaves an unrelated old draft exactly as it was, rather
+    // than silently destroying it on the prefill's own submit.
+    if (prefillSeed && draftRestorable) return
     try { if (draftKey) localStorage.removeItem(draftKey) } catch (_) {}
     setDraftSavedAt(null)
   }
@@ -328,6 +376,33 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
     supabase.from('casual_roster').select('id, department_id, sub_department_id, casual_type, rate_type, rate_paise').eq('is_active', true).order('casual_type')
       .then(function (res) { setCasualRoster(res.data || []) })
   }, [])
+
+  // A transfer line's department_id is a snapshot -- it may since have gone
+  // inactive/hidden (not in fetchPickableDepartments()'s list) or had its own
+  // sub-departments change. Reconciles the prefilled rows once the live
+  // department/sub-department lists have actually loaded: blanks a department
+  // the picker can no longer show, and auto-picks a sub-department when the
+  // (still-valid) department has exactly one. Runs once -- restoreDraft()
+  // marks it done too, so restoring an old draft afterward is never
+  // subsequently mutated by this effect.
+  var prefillReconciled = useRef(false)
+  useEffect(function () {
+    if (!prefillSeed || prefillReconciled.current) return
+    if (departments.length === 0 || subDepartments.length === 0) return
+    prefillReconciled.current = true
+    setDeptRows(function (prev) {
+      return prev.map(function (row) {
+        if (!row.departmentId) return row
+        var deptOk = departments.some(function (d) { return String(d.id) === row.departmentId })
+        if (!deptOk) return Object.assign({}, row, { departmentId: '', subDepartmentId: '' })
+        if (!row.subDepartmentId) {
+          var subs = subDeptsFor(row.departmentId)
+          if (subs.length === 1) return Object.assign({}, row, { subDepartmentId: String(subs[0].id) })
+        }
+        return row
+      })
+    })
+  }, [departments, subDepartments])
 
   // Editing loads the saved dept rows/items/casuals back into the exact same
   // shape handleSubmit already knows how to build a payload from, so edit
@@ -1201,19 +1276,23 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId }) {
       {!editId && draftRestorable && (
         <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-200 flex items-center justify-between gap-3 flex-wrap">
           <div className="min-w-0">
-            <p className="text-[13px] font-bold text-indigo-900 leading-snug">Restore your previous data?</p>
+            <p className="text-[13px] font-bold text-indigo-900 leading-snug">
+              {prefillSeed ? 'You also have an unsaved draft' : 'Restore your previous data?'}
+            </p>
             <p className="text-[11px] font-medium text-indigo-500/90 tabular-nums">
-              Last saved {formatDraftAge(draftRestorable.savedAt)} · {(draftRestorable.deptRows || []).length} row{(draftRestorable.deptRows || []).length === 1 ? '' : 's'}
+              {prefillSeed
+                ? 'Restoring it replaces the items brought in from the transfer'
+                : <>Last saved {formatDraftAge(draftRestorable.savedAt)} · {(draftRestorable.deptRows || []).length} row{(draftRestorable.deptRows || []).length === 1 ? '' : 's'}</>}
             </p>
           </div>
           <div className="flex gap-2 shrink-0">
             <button type="button" onClick={restoreDraft}
               className="inline-flex items-center gap-1.5 h-9 px-4 rounded-lg text-[13px] font-bold text-white bg-indigo-600 hover:bg-indigo-700 transition-colors">
-              <Icon name="undo" size={14} /> Restore
+              <Icon name="undo" size={14} /> {prefillSeed ? 'Open draft instead' : 'Restore'}
             </button>
             <button type="button" onClick={discardDraft}
               className="inline-flex items-center justify-center h-9 px-4 rounded-lg text-[13px] font-bold text-slate-600 bg-white border border-slate-200 hover:bg-slate-50 transition-colors">
-              Start fresh
+              {prefillSeed ? 'Discard draft' : 'Start fresh'}
             </button>
           </div>
         </div>

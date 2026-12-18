@@ -53,7 +53,7 @@ function ReasonModal({ open, onClose, onConfirm, busy, title, confirmLabel }) {
   )
 }
 
-function StoreTransferDetail({ id, profile, onBack }) {
+function StoreTransferDetail({ id, profile, onBack, onConvertToRequisition }) {
   var [row, setRow] = useState(null)
   var [lines, setLines] = useState([])
   var [venueMap, setVenueMap] = useState({})
@@ -139,6 +139,23 @@ function StoreTransferDetail({ id, profile, onBack }) {
     logActivity('STORE_TRANSFER_REVERSE', '#' + id + ' ' + reason)
     load()
   }
+  // Nothing is written here -- this just hands the receiving screen enough
+  // to pre-fill a brand-new Store Requisition form with; nothing is saved
+  // until that form itself is submitted.
+  function convertToRequisition() {
+    onConvertToRequisition({
+      nonce: Date.now(), // fresh identity per click, so the form remounts cleanly even converting twice in a row
+      transferId: row.id,
+      transferNo: row.transfer_no || null,
+      venueId: row.to_venue_id, // fulfilment moved the allocation here -- this is the store that now holds the stock
+      items: lines.map(function (l) {
+        return {
+          itemSource: l.item_source, itemId: l.item_id, name: l.item_name, unit: l.unit,
+          qty: Number(l.qty), ratePaise: l.rate_paise, departmentId: l.department_id || null,
+        }
+      }),
+    })
+  }
 
   if (loading) return (
     <div className="space-y-3">
@@ -158,6 +175,13 @@ function StoreTransferDetail({ id, profile, onBack }) {
   var canReject = hasPerm(profile?.permsNew, 'procurement.store_transfers.fulfil') && row.status === 'requested'
   var canCancel = row.status === 'requested' && (row.requested_by === profile?.id || profile?.role === 'admin')
   var canReverse = hasPerm(profile?.permsNew, 'procurement.store_transfers.reverse') && row.status === 'fulfilled'
+  // Gated on procurement.requisitions (what rpc_submit_store_requisition itself
+  // checks), not this screen's own procurement.store_transfers -- converting
+  // leads to creating a Store Requisition, a different permission. Not shown
+  // on a reversed transfer: the stock has gone back, so there's nothing here
+  // to requisition out anymore.
+  var canConvert = !!onConvertToRequisition && row.status === 'fulfilled' && lines.length > 0 &&
+    hasPerm(profile?.permsNew, 'procurement.requisitions')
   var badge = STATUS_BADGE[row.status] || STATUS_BADGE.requested
   var total = lines.reduce(function (sum, l) { return sum + l.amount_paise }, 0)
 
@@ -305,7 +329,7 @@ function StoreTransferDetail({ id, profile, onBack }) {
         </div>
       </div>
 
-      {(canFulfil || canReject || canCancel || canReverse) && (
+      {(canFulfil || canReject || canCancel || canReverse || canConvert) && (
         <div className="flex items-center gap-2 sm:justify-end">
           {canCancel && (
             <button onClick={doCancel} disabled={busy}
@@ -329,6 +353,12 @@ function StoreTransferDetail({ id, profile, onBack }) {
             <button onClick={function () { setReverseOpen(true) }} disabled={busy}
               className="flex-1 sm:flex-none h-11 sm:h-10 px-4 rounded-xl text-[13px] font-bold text-white bg-rose-600 hover:bg-rose-700 active:scale-[0.98] disabled:opacity-40 transition-all">
               Reverse
+            </button>
+          )}
+          {canConvert && (
+            <button onClick={convertToRequisition} disabled={busy}
+              className="flex-1 sm:flex-none h-11 sm:h-10 px-4 rounded-xl text-[13px] font-bold text-white bg-indigo-600 hover:bg-indigo-700 active:scale-[0.98] disabled:opacity-40 transition-all inline-flex items-center justify-center gap-1.5">
+              <Icon name="box" size={15} />Convert to Store Requisition
             </button>
           )}
         </div>
