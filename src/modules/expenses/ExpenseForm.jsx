@@ -3238,7 +3238,12 @@ function ExpenseForm({ profile, walletBalance, editExp, onDone, inAdmin, onCance
                                 value: String(primary.id),
                                 label: (primary.event_name ? primary.event_name + ' — ' : '') +
                                   (b.clientName || 'Unnamed') +
-                                  (subline ? ' · ' + subline : '') + ' · ' + formatDate(primary.function_date)
+                                  (subline ? ' · ' + subline : '') + ' · ' + formatDate(primary.function_date),
+                                // Two-line option in the dropdown: name + date up top, the rest below.
+                                tag: primary.event_name || '',
+                                title: b.clientName || 'Unnamed',
+                                meta: formatDate(primary.function_date),
+                                sub: subline
                               }
                             })
                             var periodBucketByAnchorId = {}
@@ -3332,7 +3337,20 @@ function ExpenseForm({ profile, walletBalance, editExp, onDone, inAdmin, onCance
                                   var isFallback = !!alloc.expenseTypeId && !!allocDeptId && scopedTypes.findIndex(function (t) { return String(t.id) === String(alloc.expenseTypeId) }) === -1
                                   return (
                                     <div className="space-y-1.5">
-                                      <div className="grid grid-cols-2 gap-2">
+                                      {/* The function search gets a line of its own. Squeezed
+                                          into half the row beside Dept, a phone left it ~130px,
+                                          and every option (guest · venue · session · date)
+                                          wrapped into a five-line block you couldn't scan. */}
+                                      {periodMode && isFunction && (
+                                        <SearchDropdown items={periodFuncItems} value={alloc.eventId} noVoice
+                                          placeholder="Search guest or venue (optional)..."
+                                          onChange={function (id) {
+                                            if (!id) { clearAllocationFunction(idx, aIdx); return }
+                                            var bucket = periodBucketByAnchorId[id]
+                                            if (bucket) pickAllocationFunction(idx, aIdx, bucket)
+                                          }} />
+                                      )}
+                                      <div className={"grid gap-2 " + (periodMode && isFunction && alloc.eventId ? "grid-cols-1" : "grid-cols-2")}>
                                         <SmartSelect value={alloc.departmentId}
                                           onChange={function (e) {
                                             var newDept = e.target.value
@@ -3344,28 +3362,19 @@ function ExpenseForm({ profile, walletBalance, editExp, onDone, inAdmin, onCance
                                           {departments.map(function (d) { return <option key={d.id} value={String(d.id)}>{d.name}</option> })}
                                         </SmartSelect>
                                         {periodMode && isFunction ? (
-                                          <div className="space-y-1">
-                                            <SearchDropdown items={periodFuncItems} value={alloc.eventId} noVoice
-                                              placeholder="Search guest or venue (optional)..."
-                                              onChange={function (id) {
-                                                if (!id) { clearAllocationFunction(idx, aIdx); return }
-                                                var bucket = periodBucketByAnchorId[id]
-                                                if (bucket) pickAllocationFunction(idx, aIdx, bucket)
-                                              }} />
-                                            {/* A row doesn't have to hit a function at all -- a plain
-                                                department cost in the same period-mode bill is just as
-                                                valid, it just never shows up in any event_ledger. Picking
-                                                a function above fills this in automatically; this is only
-                                                a manual fallback for a row that won't get one. */}
-                                            {!alloc.eventId && (
-                                              <SmartSelect value={alloc.venueId}
-                                                onChange={function (e) { updateAllocation(idx, aIdx, 'venueId', e.target.value) }}
-                                                className="w-full min-w-0 px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-[11px] text-slate-500 placeholder:text-slate-400 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 hover:border-slate-300 transition-[border-color,box-shadow] duration-150" style={{ fontSize: '16px' }}>
-                                                <option value="">No function — venue only</option>
-                                                {venues.map(function (v) { return <option key={v.id} value={String(v.id)}>{v.code}</option> })}
-                                              </SmartSelect>
-                                            )}
-                                          </div>
+                                          /* A row doesn't have to hit a function at all -- a plain
+                                             department cost in the same period-mode bill is just as
+                                             valid, it just never shows up in any event_ledger. Picking
+                                             a function above fills this in automatically; this is only
+                                             a manual fallback for a row that won't get one. */
+                                          !alloc.eventId ? (
+                                            <SmartSelect value={alloc.venueId}
+                                              onChange={function (e) { updateAllocation(idx, aIdx, 'venueId', e.target.value) }}
+                                              className="w-full min-w-0 px-2.5 py-2 bg-white border border-slate-200 rounded-lg text-[12px] text-slate-500 placeholder:text-slate-400 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 hover:border-slate-300 transition-[border-color,box-shadow] duration-150" style={{ fontSize: '16px' }}>
+                                              <option value="">Venue only</option>
+                                              {venues.map(function (v) { return <option key={v.id} value={String(v.id)}>{v.code}</option> })}
+                                            </SmartSelect>
+                                          ) : null
                                         ) : (
                                           <SmartSelect value={alloc.venueId}
                                             onChange={function (e) { updateAllocation(idx, aIdx, 'venueId', e.target.value) }}
