@@ -256,10 +256,25 @@ function SearchDropdown({ items, value, onChange, onAdd, onInputChange, placehol
                   onClick={function () { handleSelect(item) }}
                   className={
                     "px-3 py-2 text-[13px] cursor-pointer transition-colors " +
+                    (item.title ? "border-b border-slate-100 last:border-b-0 " : "") +
                     (idx === hlIdx ? "bg-indigo-50 text-indigo-700 font-medium" : "text-slate-700 hover:bg-slate-50")
                   }
                 >
-                  {item.label}
+                  {/* Optional two-line layout. A long one-line label (guest ·
+                      venue · lawn · session · date) made every option the same
+                      grey block; a bold name with the rest beneath it gives the
+                      eye something to land on. label is still what is searched
+                      and what fills the input. */}
+                  {item.title ? (
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        {item.tag && <span className="shrink-0 px-1.5 py-0.5 rounded bg-indigo-50 text-[10px] font-bold uppercase tracking-wide text-indigo-700">{item.tag}</span>}
+                        <span className="min-w-0 truncate font-bold text-slate-900">{item.title}</span>
+                        {item.meta && <span data-notranslate className="ml-auto shrink-0 text-[11px] font-semibold text-slate-500 tabular-nums">{item.meta}</span>}
+                      </div>
+                      {item.sub && <div className="mt-0.5 text-[12px] leading-snug text-slate-500">{item.sub}</div>}
+                    </div>
+                  ) : item.label}
                   {item.pending && (
                     <span className="ml-2 text-xs bg-amber-100 text-amber-700 px-1.5 py-0.5 rounded-full font-medium">
                       PENDING
