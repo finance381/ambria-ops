@@ -214,6 +214,9 @@ function Shell({ profile, onSignOut, initialNotifLink }) {
   var [deepLinkExpense, setDeepLinkExpense] = useState(null)
   var [deepLinkTransferId, setDeepLinkTransferId] = useState(null)
   var [deepLinkContractId, setDeepLinkContractId] = useState(null)
+  // Set by navigateToStoreRequisition when a Store Transfer is converted into
+  // a brand-new Store Requisition -- the payload the new form pre-fills from.
+  var [deepLinkStoreReqPrefill, setDeepLinkStoreReqPrefill] = useState(null)
   var [menuOpen, setMenuOpen] = useState(false)
   var [menuPos, setMenuPos] = useState(null)
   var menuBtnRef = useRef(null)
@@ -334,6 +337,16 @@ function Shell({ profile, onSignOut, initialNotifLink }) {
     pushBack(function () { setActiveGroup(fromGroup); setTab(fromTab); setSubTab(fromSub) })
     setActiveGroup('expenses'); setTab('expenses'); setSubTab(null)
     setDeepLinkExpense(expenseId ? { id: expenseId, mode: mode } : null)
+  }
+
+  // Same pattern as navigateToExpenses above -- a Store Transfer's detail
+  // screen sends the user to a brand-new, pre-filled Store Requisition form
+  // instead of just telling them to go build one by hand.
+  function navigateToStoreRequisition(prefill) {
+    var fromGroup = activeGroup, fromTab = tab, fromSub = subTab
+    pushBack(function () { setActiveGroup(fromGroup); setTab(fromTab); setSubTab(fromSub) })
+    setActiveGroup('procurement'); setTab('storereq'); setSubTab(null)
+    setDeepLinkStoreReqPrefill(prefill || null)
   }
 
   // Resolves a notification's `link` string to wherever it actually points.
@@ -943,10 +956,12 @@ function Shell({ profile, onSignOut, initialNotifLink }) {
           <Requisitions profile={profile} onBack={goBack} onNavigateToExpenses={navigateToExpenses} />
         )}
         {tab === 'storereq' && (
-          <StoreRequisitions profile={profile} />
+          <StoreRequisitions profile={profile}
+            storeReqPrefill={deepLinkStoreReqPrefill}
+            onStoreReqPrefillConsumed={function () { setDeepLinkStoreReqPrefill(null) }} />
         )}
         {tab === 'storetransfer' && (
-          <StoreTransfers profile={profile} />
+          <StoreTransfers profile={profile} onConvertToRequisition={navigateToStoreRequisition} />
         )}
         {tab === 'wallet' && (
           <Wallet profile={profile} onNavigateToExpenses={navigateToExpenses} deepLinkTransferId={deepLinkTransferId} />
