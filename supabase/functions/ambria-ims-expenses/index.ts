@@ -105,17 +105,165 @@ serve(async (req) => {
     Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
   )
 
-  let eventsQuery = supa.from("events").select("id").eq("contract_no", contractNo).is("merged_into_id", null)
+  const EV_COLS = "id, contract_no, department, contact_number, client_name, venue_name, function_date, event_name, session"
+  let eventsQuery = supa.from("events").select(EV_COLS).eq("contract_no", contractNo).is("merged_into_id", null)
   if (lmsDepartment) eventsQuery = eventsQuery.eq("department", lmsDepartment)
   const { data: events, error: eventsErr } = await eventsQuery
   if (eventsErr) return json({ error: eventsErr.message }, 500)
   if (!events || events.length === 0) return json([], 200)
-  const eventIds = events.map((e: any) => e.id)
   // String-keyed for every membership check below -- events.id is bigint,
   // which PostgREST/supabase-js can hand back as either a JS number or a
   // string depending on magnitude, so a strict `.includes()`/Set lookup
   // against the raw values risks a false negative on a type mismatch.
-  const eventIdStrSet = new Set(eventIds.map((id: any) => String(id)))
+  const ownIdStrSet = new Set(events.map((e: any) => String(e.id)))
+
+  // Sibling contracts of the SAME function. LMS gives each department its own
+  // contract, and Ops' cost-entry picker saves a cost against the first
+  // contract on the function tile (Venue, Decor, Catering, Entertainment --
+  // functionPicker.js / ui.js deptOrder). So an in-house Decor cost sits on
+  // the VENUE contract's event, and IMS asking for the Decor contract got []
+  // (live: Pankaj Mittal 12 Dec -- Decor 00509 empty, Venue 00585 has them).
+  // A sibling CONTRACT is another department's contract that shares at least
+  // one function with this one: same date, same client phone, same venue
+  // (same client name instead, for outdoor placeholder venues -- see below).
+  // Phone alone is not enough (placeholder numbers repeat across unrelated
+  // clients), and the venue must match so a guest's function at a different
+  // venue never mixes in. Once a sibling contract is found, ALL of its
+  // functions count, not just the shared date -- one Venue contract can run
+  // a function this Decor contract doesn't list (live: Vinod Mishra, Venue
+  // 00485 has 10 + 11 Dec, Decor 00634 only 11 Dec; the decor spend sat on
+  // the 10 Dec function). Only allocations booked under Decor (or the
+  // requested department) are taken from a sibling, so the Venue/Catering
+  // contract's own costs never leak in. Contracts of the same department as
+  // this one are never siblings -- a guest's second Decor contract is a deal
+  // of its own.
+  const digits10 = (v: unknown) => {
+    const d = String(v ?? "").replace(/\D/g, "")
+    if (d.length === 12 && d.startsWith("91")) return d.slice(2)
+    if (d.length === 11 && d.startsWith("0")) return d.slice(1)
+    return d
+  }
+  const norm = (v: unknown) => String(v ?? "").trim().toLowerCase()
+  const ownByDate: Record<string, any[]> = {}
+  events.forEach((e: any) => {
+    if (!e.function_date || digits10(e.contact_number).length !== 10) return
+    ;(ownByDate[e.function_date] = ownByDate[e.function_date] || []).push(e)
+  })
+  const fnDates = Object.keys(ownByDate)
+  const ownDepts = new Set(events.map((e: any) => e.department))
+  let siblingIds: any[] = []
+  if (fnDates.length > 0) {
+    const { data: sameDay, error: sibErr } = await supa
+      .from("events").select(EV_COLS)
+      .in("function_date", fnDates)
+      .is("merged_into_id", null)
+    if (sibErr) return json({ error: sibErr.message }, 500)
+    // Outdoor work with no real venue gets a per-department placeholder from
+    // sync-events' normalizeVenue ("Outdoor Decor", "Outdoor Entertainment"),
+    // which never equal each other. There the client name must match instead.
+    // Departments type the same guest's name differently ("Manushi Rana" vs
+    // "Manushi", "MR KAMAL" vs "Kamal"), so one shared word is enough.
+    const isPlaceholder = (v: unknown) => /^outdoor /.test(norm(v))
+    const TITLES = new Set(["mr", "mrs", "ms", "miss", "dr", "sir", "ji", "shri", "smt"])
+    const words = (v: unknown) => new Set(norm(v).split(/[^a-z0-9]+/).filter((w) => w.length >= 3 && !TITLES.has(w)))
+    const sameName = (a: unknown, b: unknown) => {
+      const wb = words(b)
+      for (const w of words(a)) if (wb.has(w)) return true
+      return false
+    }
+    const samePlace = (o: any, r: any) => {
+      if (isPlaceholder(o.venue_name) || isPlaceholder(r.venue_name)) return sameName(o.client_name, r.client_name)
+      return !!norm(o.venue_name) && norm(o.venue_name) === norm(r.venue_name)
+    }
+    const sibContracts = new Map<string, { no: string, dept: string }>()
+    ;(sameDay || []).forEach((r: any) => {
+      if (ownIdStrSet.has(String(r.id)) || !r.contract_no || ownDepts.has(r.department)) return
+      const phone = digits10(r.contact_number)
+      if (phone.length !== 10) return
+      const shares = (ownByDate[r.function_date] || []).some((o: any) =>
+        digits10(o.contact_number) === phone && samePlace(o, r))
+      if (shares) sibContracts.set(r.department + "|" + r.contract_no, { no: r.contract_no, dept: r.department })
+    })
+    // One sibling contract can be linked to SEVERAL of this guest's contracts
+    // of our own department (e.g. Venue 00312 with Decor 00534 and 00488).
+    // Each sibling function goes to exactly one of them, so the same cost
+    // never shows in two IMS deals:
+    //   - a peer with a function on that same date owns it (two peers on
+    //     the same date: the one matching function name, then session, then
+    //     lowest key -- deterministic, so both queries agree);
+    //   - no peer on that date (Vinod Mishra's 10 Dec Lunch) -> the peer
+    //     whose nearest function date is closest owns it (tie: lowest key).
+    // Only functions owned by THIS contract are taken.
+    const ownKeys = new Set(events.map((e: any) => e.department + "|" + contractNo))
+    const dayMs = (d: string) => Date.parse(d + "T00:00:00Z")
+    for (const c of sibContracts.values()) {
+      const { data: rows, error: cErr } = await supa
+        .from("events").select(EV_COLS)
+        .eq("contract_no", c.no).eq("department", c.dept)
+        .is("merged_into_id", null)
+      if (cErr) return json({ error: cErr.message }, 500)
+      const sibRows = (rows || []).filter((r: any) => !ownIdStrSet.has(String(r.id)))
+      const phones = [...new Set(sibRows.map((r: any) => digits10(r.contact_number)).filter((p: string) => p.length === 10))]
+      let peerRows: any[] = []
+      for (const p of phones) {
+        // Live rows only: a contract LMS cancelled (lms_cancelled_at) must
+        // not win a function from the live one that replaced it (live:
+        // Decor 00488 cancelled, 00534 live, same guest and functions).
+        const { data: pr, error: pErr } = await supa
+          .from("events").select(EV_COLS)
+          .in("department", [...ownDepts]).ilike("contact_number", "%" + p)
+          .is("merged_into_id", null).is("lms_cancelled_at", null)
+        if (pErr) return json({ error: pErr.message }, 500)
+        peerRows = peerRows.concat(pr || [])
+      }
+      // Peers = our-department contracts sharing at least one function with
+      // this sibling contract (same rule that found the sibling).
+      const peerDates: Record<string, Set<string>> = {}
+      peerRows.forEach((pe: any) => {
+        if (!pe.contract_no || !pe.function_date) return
+        const k = pe.department + "|" + pe.contract_no
+        ;(peerDates[k] = peerDates[k] || new Set()).add(pe.function_date)
+      })
+      const linked = Object.keys(peerDates).filter((k) =>
+        peerRows.some((pe: any) => pe.department + "|" + pe.contract_no === k &&
+          sibRows.some((r: any) => r.function_date === pe.function_date &&
+            digits10(r.contact_number) === digits10(pe.contact_number) && samePlace(pe, r))))
+      for (const ok of ownKeys) if (!linked.includes(ok)) linked.push(ok)
+      linked.sort()
+      const fnScore = (k: string, r: any) => {
+        let best = 0
+        peerRows.forEach((pe: any) => {
+          if (pe.department + "|" + pe.contract_no !== k || pe.function_date !== r.function_date) return
+          const sc = (norm(pe.event_name) && norm(pe.event_name) === norm(r.event_name) ? 2 : 0) +
+            (norm(pe.session) && norm(pe.session) === norm(r.session) ? 1 : 0)
+          if (sc > best) best = sc
+        })
+        return best
+      }
+      const ownerOf = (r: any) => {
+        const date = r.function_date
+        if (!date) return linked[0]
+        const sameDate = linked.filter((k) => peerDates[k] && peerDates[k].has(date))
+        if (sameDate.length) {
+          // Two peers on the same day (Sangeet + Haldi): the one whose
+          // function name, then session, matches this sibling function.
+          return sameDate.slice().sort((a, b) => fnScore(b, r) - fnScore(a, r) || (a < b ? -1 : 1))[0]
+        }
+        let best = linked[0], bestGap = Infinity
+        for (const k of linked) {
+          for (const d of peerDates[k] || []) {
+            const gap = Math.abs(dayMs(d) - dayMs(date))
+            if (gap < bestGap) { bestGap = gap; best = k }
+          }
+        }
+        return best
+      }
+      sibRows.forEach((r: any) => { if (ownKeys.has(ownerOf(r))) siblingIds.push(r.id) })
+    }
+  }
+  const siblingIdStrSet = new Set(siblingIds.map((id: any) => String(id)))
+  const siblingDepts = new Set(["Decor", lmsDepartment || "Decor"])
+  const eventIds = events.map((e: any) => e.id).concat(siblingIds)
 
   const EXPENSE_COLUMNS = [
     "id", "expense_date", "user_id", "description", "vendor_name",
@@ -189,7 +337,10 @@ serve(async (req) => {
   const allocations = allocationsRaw.filter((a: any) => {
     const parent = expenseById[a.expense_id]
     const effectiveEventId = a.event_id != null ? a.event_id : (parent && parent.event_id)
-    return effectiveEventId != null && eventIdStrSet.has(String(effectiveEventId))
+    if (effectiveEventId == null) return false
+    const key = String(effectiveEventId)
+    if (ownIdStrSet.has(key)) return true
+    return siblingIdStrSet.has(key) && siblingDepts.has(a.department)
   })
   if (allocations.length === 0) return json([], 200)
 
