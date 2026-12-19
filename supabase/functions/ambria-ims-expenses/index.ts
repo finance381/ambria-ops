@@ -88,6 +88,10 @@ const DECOR_PREFIX_TO_DEPT: Record<string, string> = {
   LGT: "Lighting",
   FBR: "Fabric",
 }
+// Any other 'Decor' allocation (ADD-Miscellaneous, ADD-Food, ADD-Conveyance,
+// ADD-Commission, ...) goes to IMS's "Others" department instead of staying
+// "Decor", a name no IMS tab ever asks for.
+const DECOR_OTHERS_DEPT = "Others"
 
 serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS })
@@ -367,8 +371,8 @@ serve(async (req) => {
     const dashIdx = subTypeName.indexOf("-")
     const prefix = dashIdx > 0 ? subTypeName.slice(0, dashIdx).trim() : ""
     const suffix = dashIdx > 0 ? subTypeName.slice(dashIdx + 1).trim() : subTypeName
-    const resolvedDept = a.department === "Decor" && DECOR_PREFIX_TO_DEPT[prefix]
-      ? DECOR_PREFIX_TO_DEPT[prefix]
+    const resolvedDept = a.department === "Decor"
+      ? (DECOR_PREFIX_TO_DEPT[prefix] || DECOR_OTHERS_DEPT)
       : a.department
     return {
       // Unchanged from before.
