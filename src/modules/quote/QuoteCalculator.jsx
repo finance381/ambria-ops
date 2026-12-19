@@ -1475,14 +1475,21 @@ function QuoteCalculator({ profile, onExit, onSignOut }) {
   function handleDateChange(val) {
     setEventDate(val)
     setTtdIdx(autoTtdIdx(val, ttdData))
-    var c = classifyDate(val, seasonDates)
-    // A King's Date this close in prices as Perfect Comp instead — there's
-    // no realistic lead time left to book it at a King's Date rate. Perfect
-    // Comp and Filler dates are left exactly as the calendar tags them. The
-    // calendar's own tag still shows separately as "(auto: ...)" next to the
-    // date, it just isn't what's applied.
+    var orig = classifyDate(val, seasonDates)
+    var c = orig
+    // Within 75 days a King's Date prices as Perfect Comp instead — there's
+    // no realistic lead time left to book it at a King's Date rate. Within
+    // 25 days there's no lead time left for Perfect Comp pricing either, so
+    // both King's and Perfect Comp price as Filler. Checked against the
+    // calendar's own (unoverridden) tag, not the Perfect-Comp result above,
+    // so a King's Date inside 25 days drops straight to Filler rather than
+    // stopping at Perfect Comp. The calendar's own tag still shows separately
+    // as "(auto: ...)" next to the date, it just isn't what's applied.
     var days = daysUntil(val)
-    if (c === 0 && days != null && days <= 75) c = 1
+    if (days != null) {
+      if (days <= 25 && (orig === 0 || orig === 1)) c = 2
+      else if (days <= 75 && orig === 0) c = 1
+    }
     if (c >= 0) setCatOverride(c)
   }
 
@@ -1738,7 +1745,7 @@ function QuoteCalculator({ profile, onExit, onSignOut }) {
     setParentId(pidFromVid || '')
     setVenueId(vid || '')
     setFoodPref(q.food_pref || 0); setPax(q.pax || 400); setSlot(q.slot || 0)
-    setCatOverride(q.date_category || 2); setMenuIdx(q.menu_idx != null ? q.menu_idx : 3)
+    setCatOverride(q.date_category != null ? q.date_category : 2); setMenuIdx(q.menu_idx != null ? q.menu_idx : 3)
     setDecorIdx(q.decor_idx != null ? q.decor_idx : 0); setDjIdx(q.dj_idx != null ? q.dj_idx : 1); setTtdIdx(q.ttd_idx != null ? q.ttd_idx : autoTtdIdx(q.event_date, ttdData)); setDealVm(''); setDealDecor(''); setDealEnt(''); setDealDiscount(''); setDealVal(14); setDealTouched(false); setTaxMode(0); setSplit5(50)
     if (q.deal_vm_paise != null) setDealVm(String(fromPaise(q.deal_vm_paise)))
     if (q.deal_decor_paise != null) setDealDecor(String(fromPaise(q.deal_decor_paise)))
