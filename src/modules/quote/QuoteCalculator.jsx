@@ -1788,18 +1788,49 @@ function QuoteCalculator({ profile, onExit, onSignOut }) {
   async function pushToLms() {
     if (pushing || !savedId) return
     setPushing(true); setShowLmsPush(false); setSaveMsg('')
+    var ctrl = new AbortController()
+    var timedOut = false
+    var timer = setTimeout(function () { timedOut = true; ctrl.abort() }, 20000)
     try {
-      var res = await fetch(
-        import.meta.env.VITE_SUPABASE_URL + '/functions/v1/lms-push',
-        { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + (await supabase.auth.getSession()).data.session.access_token }, body: JSON.stringify({ quote_id: savedId }) }
-      )
-      var data = await res.json()
+      // A suspended/throttled network socket (laptop sleep, backgrounded tab) can leave
+      // fetch/getSession pending forever instead of rejecting, so the button never clears
+      // without this race -- the abort timer below guarantees it resolves either way.
+      var data = await Promise.race([
+        (async function () {
+          var res = await fetch(
+            import.meta.env.VITE_SUPABASE_URL + '/functions/v1/lms-push',
+            { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + (await supabase.auth.getSession()).data.session.access_token }, body: JSON.stringify({ quote_id: savedId }), signal: ctrl.signal }
+          )
+          return await res.json()
+        })(),
+        new Promise(function (_, reject) {
+          ctrl.signal.addEventListener('abort', function () { reject(new Error('timeout')) })
+        }),
+      ])
       if (data.error) throw new Error(data.error)
       setLmsRef(data.fis_entryno); setQuoteStatus('sent')
       setSaveMsg('Pushed to LMS — Lead #' + data.fis_entryno)
     } catch (e) {
-      setSaveMsg('Error: ' + (e.message || 'LMS push failed'))
+      // The edge function may finish and write lms_ref after the client gives up
+      // waiting -- re-check before showing "timed out", so a retry can't fire a
+      // second LMS push against a lead that already went through.
+      var already = /Already pushed as lead (\S+)/.exec(e.message || '')
+      if (already) {
+        setLmsRef(already[1]); setQuoteStatus('sent')
+        setSaveMsg('Already pushed — Lead #' + already[1])
+      } else if (timedOut) {
+        var check = await supabase.from('quotes').select('lms_ref').eq('id', savedId).single()
+        if (check.data && check.data.lms_ref) {
+          setLmsRef(check.data.lms_ref); setQuoteStatus('sent')
+          setSaveMsg('Pushed to LMS — Lead #' + check.data.lms_ref)
+        } else {
+          setSaveMsg('Error: LMS push timed out — check your connection before trying again')
+        }
+      } else {
+        setSaveMsg('Error: ' + (e.message || 'LMS push failed'))
+      }
     }
+    clearTimeout(timer)
     setPushing(false); setTimeout(function () { setSaveMsg('') }, 5000)
   }
   async function askAI() {
