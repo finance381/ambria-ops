@@ -390,6 +390,8 @@ function EventLedger(props) {
   var [txnDir, setTxnDir] = useState('')
   var [txnMode, setTxnMode] = useState('')
   var [txnCheck, setTxnCheck] = useState('')
+  var [txnDept, setTxnDept] = useState('')
+  var [txnExpType, setTxnExpType] = useState('')
   var [showTxnFilter, setShowTxnFilter] = useState(false)
   var [txnPage, setTxnPage] = useState(1)
   var txnListRef = useRef(null)
@@ -790,23 +792,31 @@ function EventLedger(props) {
     })
     var expenseDateById = {}
     var expenseCheckById = {}
+    var expenseMetaById = {}
     var nameById = {}
     // fn_profile_names, not a direct select -- RLS on profiles only lets a
     // user read their own row, and most entries here were logged by
     // someone else. Both reads run together.
     var both = await Promise.all([
       expIds.length > 0
-        ? supabase.from('expenses').select('id, expense_date, checked_by, checked_at, tally_entered_by, tally_entered_at').in('id', expIds)
+        ? supabase.from('expenses').select('id, expense_date, checked_by, checked_at, tally_entered_by, tally_entered_at, expense_types(name), expense_allocations(department, event_id, amount_paise, expense_type_id)').in('id', expIds)
         : Promise.resolve({ data: [] }),
       creatorIds.length > 0
         ? supabase.rpc('fn_profile_names', { p_ids: creatorIds })
         : Promise.resolve({ data: [] }),
+      expIds.length > 0
+        ? supabase.from('expense_types').select('id, name')
+        : Promise.resolve({ data: [] }),
     ])
+    var typeNameById = {}
+    ;(both[2].data || []).forEach(function (t) { typeNameById[t.id] = t.name })
     ;(both[0].data || []).forEach(function (e) {
       expenseDateById[e.id] = e.expense_date
       expenseCheckById[e.id] = { checked_by: e.checked_by, checked_at: e.checked_at, tally_entered_by: e.tally_entered_by, tally_entered_at: e.tally_entered_at }
+      expenseMetaById[e.id] = { type: (e.expense_types && e.expense_types.name) || '', allocs: e.expense_allocations || [] }
     })
     ;(both[1].data || []).forEach(function (p) { nameById[p.id] = p.name || null })
+    var usedAllocs = {}
     rows = rows.map(function (r) {
       r._creatorName = nameById[r.created_by] || null
       r._entryDate = r.entry_type === 'expense' ? (expenseDateById[Number(r.reference_id)] || null) : null
@@ -815,6 +825,33 @@ function EventLedger(props) {
       r._checkedAt = chk ? chk.checked_at : null
       r._enteredBy = chk ? chk.tally_entered_by : null
       r._enteredAt = chk ? chk.tally_entered_at : null
+      // The bill's lines behind this ledger row, for the Department and
+      // Expense type filters. A bill's header type is often just the first
+      // line's (e.g. TRN-Transport on a Light line), so the filters match on
+      // the lines. Lines with a function of their own get one ledger row each
+      // (00184), so pick the one this row stands for by amount; otherwise the
+      // row is the whole bill and carries all its lines.
+      var meta = r.entry_type === 'expense' ? expenseMetaById[Number(r.reference_id)] : null
+      r._lines = []
+      if (meta) {
+        var anyEv = meta.allocs.some(function (a) { return a.event_id != null })
+        var cand = anyEv
+          ? meta.allocs.filter(function (a) { return String(a.event_id) === String(r.event_id) })
+          : meta.allocs
+        if (anyEv && cand.length > 1) {
+          var key = r.reference_id + '|' + r.event_id
+          var used = usedAllocs[key] || (usedAllocs[key] = [])
+          for (var i = 0; i < cand.length; i++) {
+            if (used.indexOf(i) === -1 && Number(cand[i].amount_paise) === Number(r.amount_paise)) {
+              used.push(i); cand = [cand[i]]; break
+            }
+          }
+        }
+        r._lines = cand.map(function (a) {
+          return { dept: a.department || '', type: typeNameById[a.expense_type_id] || meta.type, amount: Number(a.amount_paise) || 0 }
+        })
+        if (r._lines.length === 0) r._lines = [{ dept: '', type: meta.type, amount: Number(r.amount_paise) || 0 }]
+      }
       return r
     })
     // event_ledger_select's RLS only shows a 'collection' row -- and an
@@ -1190,7 +1227,7 @@ function EventLedger(props) {
   var tabCounts = { transactions: entries.length, plates: plateEvents.length, documents: documents.length }
 
   function resetTxnView() {
-    setTxnSearch(''); setTxnDir(''); setTxnMode(''); setTxnCheck('')
+    setTxnSearch(''); setTxnDir(''); setTxnMode(''); setTxnCheck(''); setTxnDept(''); setTxnExpType('')
     setTxnSort('desc'); setShowTxnFilter(false)
     setTxnPage(1)
   }
@@ -1225,11 +1262,23 @@ function EventLedger(props) {
   entries.forEach(function (e) {
     if (e.payment_mode && txnModes.indexOf(e.payment_mode) === -1) txnModes.push(e.payment_mode)
   })
+  // Departments and expense types come off the expense rows themselves, so
+  // the panel only offers what this function actually has.
+  var txnDepts = []
+  var txnExpTypes = []
+  entries.forEach(function (e) {
+    ;(e._lines || []).forEach(function (l) {
+      if (l.dept && txnDepts.indexOf(l.dept) === -1) txnDepts.push(l.dept)
+      if (l.type && txnExpTypes.indexOf(l.type) === -1) txnExpTypes.push(l.type)
+    })
+  })
+  txnDepts.sort()
+  txnExpTypes.sort()
   // The entry type counts too, now that it lives in the panel with the rest.
   // A filter you cannot see unless you open a panel has to be announced on the
   // thing that opens it, or the list is narrowed and nothing on the screen says
   // by what.
-  var txnFilterCount = (filter !== 'all' ? 1 : 0) + (txnDir ? 1 : 0) + (txnMode ? 1 : 0) + (txnCheck ? 1 : 0)
+  var txnFilterCount = (filter !== 'all' ? 1 : 0) + (txnDir ? 1 : 0) + (txnMode ? 1 : 0) + (txnCheck ? 1 : 0) + (txnDept ? 1 : 0) + (txnExpType ? 1 : 0)
 
   // The filter panel's four sections, written once.
   //
@@ -1278,6 +1327,21 @@ function EventLedger(props) {
       }
       return true
     })
+    // Department / Expense type: keep a row if any of its lines match, and
+    // show only the matching lines' amount -- a TRN ₹2,000 + LGT ₹1,500 bill
+    // counts ₹1,500 under Light, so the total is the real Light spend.
+    if (txnDept || txnExpType) {
+      out = out.reduce(function (acc, e) {
+        var hit = (e._lines || []).filter(function (l) {
+          return (!txnDept || l.dept === txnDept) && (!txnExpType || l.type === txnExpType)
+        })
+        if (hit.length === 0) return acc
+        if (hit.length === e._lines.length) { acc.push(e); return acc }
+        var sum = hit.reduce(function (s, l) { return s + l.amount }, 0)
+        acc.push(Object.assign({}, e, { amount_paise: sum, _fullAmount: e.amount_paise }))
+        return acc
+      }, [])
+    }
     out.sort(function (a, b) {
       var d = new Date(rowDate(a)) - new Date(rowDate(b))
       return txnSort === 'asc' ? d : -d
@@ -2339,6 +2403,36 @@ function EventLedger(props) {
                   })}
                 </div>
               </div>
+              {txnDepts.length > 0 && (
+                <div>
+                  <p className={TXN_FILTER_LABEL}>Department</p>
+                  <div className={txnFilterRow(txnDepts.length + 1)}>
+                    <button type="button" onClick={function () { setTxnDept(''); setTxnPage(1) }}
+                      className={txnPillCls(txnDept === '', false)}>Any</button>
+                    {txnDepts.map(function (d) {
+                      return (
+                        <button key={d} type="button" onClick={function () { setTxnDept(d); setTxnPage(1) }}
+                          className={txnPillCls(txnDept === d, false)}>{d}</button>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+              {txnExpTypes.length > 0 && (
+                <div className="@3xl:col-span-2">
+                  <p className={TXN_FILTER_LABEL}>Expense type</p>
+                  <div className={txnFilterRow(txnExpTypes.length + 1)}>
+                    <button type="button" onClick={function () { setTxnExpType(''); setTxnPage(1) }}
+                      className={txnPillCls(txnExpType === '', false)}>Any</button>
+                    {txnExpTypes.map(function (t) {
+                      return (
+                        <button key={t} type="button" onClick={function () { setTxnExpType(t); setTxnPage(1) }}
+                          className={txnPillCls(txnExpType === t, false)}>{t}</button>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
 
               {/* Clear sat inside the Finance check row on an ml-auto, which
                   made it the fourth option in a set of three. It undoes all
@@ -2346,7 +2440,7 @@ function EventLedger(props) {
               {txnFilterCount > 0 && (
                 <div className="@3xl:col-span-3">
                   <button type="button"
-                    onClick={function () { setFilter('all'); setTxnDir(''); setTxnMode(''); setTxnCheck(''); setTxnPage(1) }}
+                    onClick={function () { setFilter('all'); setTxnDir(''); setTxnMode(''); setTxnCheck(''); setTxnDept(''); setTxnExpType(''); setTxnPage(1) }}
                     className="w-full sm:w-auto h-9 px-3 inline-flex items-center justify-center rounded-lg text-[12px] font-bold text-rose-600 border border-rose-200 hover:bg-rose-50 transition-colors">
                     Clear <span data-notranslate className="ml-1">{txnFilterCount}</span> filter{txnFilterCount === 1 ? '' : 's'}
                   </button>
