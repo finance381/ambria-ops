@@ -10,11 +10,14 @@
 -- sends section quantities, never the row list itself, so a sheet can't drift
 -- from what was actually purchased.
 --
--- Sanity-check assumptions this migration depends on, flagged for cross-check
--- against a live-DB read once available (see the feature plan's Step 0):
---   1) Exactly one expense_sub_types row name ILIKE 'KIT%' is the KIT-Purchase
+-- Sanity-check assumptions this migration depends on, cross-checked against a
+-- live-DB read (see the feature plan's Step 0):
+--   1) Exactly one expense_sub_types row name = 'KIT-Purchase' is the
 --      sub-type this feature gates on (guarded DO block below -- raises if 0
---      or >1 match, rather than silently tagging the wrong row).
+--      or >1 match, rather than silently tagging the wrong row). NOT an
+--      ILIKE 'KIT%' match -- every sub-type under "KIT Expenses (Kitchen)" is
+--      named KIT-<something> (KIT-Housekeeping, KIT-Laundry, KIT-Salary, 18
+--      rows total on the live DB), so a 'KIT%' wildcard would tag all of them.
 --   2) departments.name = 'Catering' has sub_departments named 'Kitchen' and
 --      'Beverages' -- both already proven live by fn_fnb_store_requisition_sync
 --      (00169), which resolves them by these exact names today.
@@ -27,11 +30,11 @@ DECLARE
   v_count int;
   v_id bigint;
 BEGIN
-  SELECT count(*) INTO v_count FROM public.expense_sub_types WHERE name ILIKE 'KIT%';
+  SELECT count(*) INTO v_count FROM public.expense_sub_types WHERE name = 'KIT-Purchase';
   IF v_count <> 1 THEN
-    RAISE EXCEPTION 'Expected exactly one expense_sub_types row matching ''KIT%%'' (the KIT-Purchase sub-type) to enable Ordering Sheets on, found %. Fix this migration''s match before applying.', v_count;
+    RAISE EXCEPTION 'Expected exactly one expense_sub_types row named ''KIT-Purchase'' to enable Ordering Sheets on, found %. Fix this migration''s match before applying.', v_count;
   END IF;
-  SELECT id INTO v_id FROM public.expense_sub_types WHERE name ILIKE 'KIT%';
+  SELECT id INTO v_id FROM public.expense_sub_types WHERE name = 'KIT-Purchase';
   UPDATE public.expense_sub_types SET ordering_sheet_enabled = true WHERE id = v_id;
 END
 $enable$;
