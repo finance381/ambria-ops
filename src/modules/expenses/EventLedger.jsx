@@ -441,7 +441,6 @@ function EventLedger(props) {
   var [txnDir, setTxnDir] = useState('')
   var [txnMode, setTxnMode] = useState('')
   var [txnCheck, setTxnCheck] = useState('')
-  var [txnDept, setTxnDept] = useState('')
   // The contract's own department (Venue/Decor/Catering/Entertainment) a row
   // belongs to -- for a card that merges several contracts.
   var [txnContractDept, setTxnContractDept] = useState('')
@@ -1381,7 +1380,7 @@ function EventLedger(props) {
   var tabCounts = { transactions: entries.length, plates: plateEvents.length, documents: documents.length }
 
   function resetTxnView() {
-    setTxnSearch(''); setTxnDir(''); setTxnMode(''); setTxnCheck(''); setTxnDept(''); setTxnContractDept(''); setTxnExpType('')
+    setTxnSearch(''); setTxnDir(''); setTxnMode(''); setTxnCheck(''); setTxnContractDept(''); setTxnExpType('')
     setTxnSort('desc'); setShowTxnFilter(false)
     setTxnPage(1)
   }
@@ -1418,15 +1417,12 @@ function EventLedger(props) {
   })
   // Departments and expense types come off the expense rows themselves, so
   // the panel only offers what this function actually has.
-  var txnDepts = []
   var txnExpTypes = []
   entries.forEach(function (e) {
     ;(e._lines || []).forEach(function (l) {
-      if (l.dept && txnDepts.indexOf(l.dept) === -1) txnDepts.push(l.dept)
       if (l.type && txnExpTypes.indexOf(l.type) === -1) txnExpTypes.push(l.type)
     })
   })
-  txnDepts.sort()
   txnExpTypes.sort()
   var txnContractDepts = []
   contracts.forEach(function (c) { if (c.department && txnContractDepts.indexOf(c.department) === -1) txnContractDepts.push(c.department) })
@@ -1436,7 +1432,7 @@ function EventLedger(props) {
   // A filter you cannot see unless you open a panel has to be announced on the
   // thing that opens it, or the list is narrowed and nothing on the screen says
   // by what.
-  var txnFilterCount = (filter !== 'all' ? 1 : 0) + (txnDir ? 1 : 0) + (txnMode ? 1 : 0) + (txnCheck ? 1 : 0) + (txnDept ? 1 : 0) + (txnContractDept ? 1 : 0) + (txnExpType ? 1 : 0)
+  var txnFilterCount = (filter !== 'all' ? 1 : 0) + (txnDir ? 1 : 0) + (txnMode ? 1 : 0) + (txnCheck ? 1 : 0) + (txnContractDept ? 1 : 0) + (txnExpType ? 1 : 0)
 
   // The filter panel's four sections, written once.
   //
@@ -1486,13 +1482,13 @@ function EventLedger(props) {
       }
       return true
     })
-    // Department / Expense type: keep a row if any of its lines match, and
+    // Expense type: keep a row if any of its lines match, and
     // show only the matching lines' amount -- a TRN ₹2,000 + LGT ₹1,500 bill
     // counts ₹1,500 under Light, so the total is the real Light spend.
-    if (txnDept || txnExpType) {
+    if (txnExpType) {
       out = out.reduce(function (acc, e) {
         var hit = (e._lines || []).filter(function (l) {
-          return (!txnDept || l.dept === txnDept) && (!txnExpType || l.type === txnExpType)
+          return l.type === txnExpType
         })
         if (hit.length === 0) return acc
         if (hit.length === e._lines.length) { acc.push(e); return acc }
@@ -2121,8 +2117,11 @@ function EventLedger(props) {
                   for rather than reads, so they get the size a target wants
                   and their own line under the sentence they qualify. */}
               <div className="flex flex-wrap items-center gap-1.5">
-                {contracts.map(function (c) {
-                  if (!c.department) return null
+                {contracts.filter(function (c, i) {
+                  // One chip per department: a merged card lists every
+                  // function of every contract, which repeated the chips.
+                  return c.department && contracts.findIndex(function (x) { return x.department === c.department }) === i
+                }).map(function (c) {
                   return (
                     <span key={c.id}
                       className={'h-7 px-3 inline-flex items-center rounded-full border text-[12px] font-bold ' + deptCls(c.department)}>
@@ -2577,21 +2576,6 @@ function EventLedger(props) {
                   </div>
                 </div>
               )}
-              {txnDepts.length > 0 && (
-                <div>
-                  <p className={TXN_FILTER_LABEL}>Expense department</p>
-                  <div className={txnFilterRow(txnDepts.length + 1)}>
-                    <button type="button" onClick={function () { setTxnDept(''); setTxnPage(1) }}
-                      className={txnPillCls(txnDept === '', false)}>Any</button>
-                    {txnDepts.map(function (d) {
-                      return (
-                        <button key={d} type="button" onClick={function () { setTxnDept(d); setTxnPage(1) }}
-                          className={txnPillCls(txnDept === d, false)}>{d}</button>
-                      )
-                    })}
-                  </div>
-                </div>
-              )}
               {txnExpTypes.length > 0 && (
                 <div className="@3xl:col-span-2">
                   <p className={TXN_FILTER_LABEL}>Expense type</p>
@@ -2614,7 +2598,7 @@ function EventLedger(props) {
               {txnFilterCount > 0 && (
                 <div className="@3xl:col-span-3">
                   <button type="button"
-                    onClick={function () { setFilter('all'); setTxnDir(''); setTxnMode(''); setTxnCheck(''); setTxnDept(''); setTxnContractDept(''); setTxnExpType(''); setTxnPage(1) }}
+                    onClick={function () { setFilter('all'); setTxnDir(''); setTxnMode(''); setTxnCheck(''); setTxnContractDept(''); setTxnExpType(''); setTxnPage(1) }}
                     className="w-full sm:w-auto h-9 px-3 inline-flex items-center justify-center rounded-lg text-[12px] font-bold text-rose-600 border border-rose-200 hover:bg-rose-50 transition-colors">
                     Clear <span data-notranslate className="ml-1">{txnFilterCount}</span> filter{txnFilterCount === 1 ? '' : 's'}
                   </button>
