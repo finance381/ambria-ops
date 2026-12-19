@@ -78,7 +78,7 @@ function StatTile({ label, value, sub, accent, onClick }) {
   )
 }
 
-function Expenses({ profile, masterMode, inAdmin, deepLinkExpense, onDeepLinkHandled }) {
+function Expenses({ profile, masterMode, inAdmin, deepLinkExpense, onDeepLinkHandled, onNavigateToOrderingSheet }) {
   // list | form | detail | approve | all
   //
   // All is where anyone who has the tab lands. That is the same test the tab
@@ -628,6 +628,7 @@ function Expenses({ profile, masterMode, inAdmin, deepLinkExpense, onDeepLinkHan
         onUpdated={function () { loadMyExpenses(false); loadApprovalExpenses(false); setView(detailExp._fromApprove ? 'approve' : detailExp._fromAll ? 'all' : 'list'); setDetailExp(null) }}
         onEdit={function () { setEditExp(detailExp); setView('form') }}
         onRaiseGV={function () { setView('gv') }}
+        onOpenOrderingSheet={onNavigateToOrderingSheet ? function () { onNavigateToOrderingSheet(detailExp.id) } : undefined}
       />
     )
   }

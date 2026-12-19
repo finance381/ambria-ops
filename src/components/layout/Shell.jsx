@@ -22,6 +22,7 @@ var QuoteCalculator = lazy(function () { return import('../../modules/quote/Quot
 var Requisitions = lazy(function () { return import('../../modules/requisitions/Requisitions') })
 var StoreRequisitions = lazy(function () { return import('../../modules/requisitions/StoreRequisitions') })
 var StoreTransfers = lazy(function () { return import('../../modules/requisitions/StoreTransfers') })
+var OrderingSheets = lazy(function () { return import('../../modules/ordering/OrderingSheets') })
 var Purchase = lazy(function () { return import('../../modules/purchase/Purchase') })
 var Expenses = lazy(function () { return import('../../modules/expenses/Expenses') })
 var Ledgers = lazy(function () { return import('../../modules/expenses/Ledgers') })
@@ -115,6 +116,7 @@ var GROUPS = [
       { key: 'procurement.requisitions', label: 'Requisitions', icon: 'inbox', tab: 'requisitions' },
       { key: 'procurement.requisitions', id: 'procurement.storereq', label: 'Store Requisition', icon: 'box', tab: 'storereq', noBadge: true },
       { key: 'procurement.store_transfers', label: 'Store Transfer', icon: 'transfer', tab: 'storetransfer' },
+      { key: 'procurement.ordering_sheets', label: 'Ordering Sheets', icon: 'fileText', tab: 'ordering', noBadge: true },
       { key: 'procurement.purchase_orders', label: 'Purchase Orders', icon: 'cart', tab: 'purchase' },
       { key: 'procurement.vendors', label: 'Vendors', icon: 'building', tab: 'vendors' },
     ]
@@ -217,6 +219,7 @@ function Shell({ profile, onSignOut, initialNotifLink }) {
   // Set by navigateToStoreRequisition when a Store Transfer is converted into
   // a brand-new Store Requisition -- the payload the new form pre-fills from.
   var [deepLinkStoreReqPrefill, setDeepLinkStoreReqPrefill] = useState(null)
+  var [deepLinkOrderingExpenseId, setDeepLinkOrderingExpenseId] = useState(null)
   var [menuOpen, setMenuOpen] = useState(false)
   var [menuPos, setMenuPos] = useState(null)
   var menuBtnRef = useRef(null)
@@ -347,6 +350,17 @@ function Shell({ profile, onSignOut, initialNotifLink }) {
     pushBack(function () { setActiveGroup(fromGroup); setTab(fromTab); setSubTab(fromSub) })
     setActiveGroup('procurement'); setTab('storereq'); setSubTab(null)
     setDeepLinkStoreReqPrefill(prefill || null)
+  }
+
+  // Same pattern -- an expense's "Create/Open Ordering Sheet" button sends
+  // the user to Procurement > Ordering Sheets, straight into the sheet for
+  // that expense (OrderingSheets.jsx creates one on the spot if it doesn't
+  // have one yet).
+  function navigateToOrderingSheet(expenseId) {
+    var fromGroup = activeGroup, fromTab = tab, fromSub = subTab
+    pushBack(function () { setActiveGroup(fromGroup); setTab(fromTab); setSubTab(fromSub) })
+    setActiveGroup('procurement'); setTab('ordering'); setSubTab(null)
+    setDeepLinkOrderingExpenseId(expenseId ? { id: expenseId } : null)
   }
 
   // Resolves a notification's `link` string to wherever it actually points.
@@ -963,11 +977,16 @@ function Shell({ profile, onSignOut, initialNotifLink }) {
         {tab === 'storetransfer' && (
           <StoreTransfers profile={profile} onConvertToRequisition={navigateToStoreRequisition} />
         )}
+        {tab === 'ordering' && (
+          <OrderingSheets profile={profile} onConvertToRequisition={navigateToStoreRequisition}
+            deepLinkExpense={deepLinkOrderingExpenseId} onDeepLinkHandled={function () { setDeepLinkOrderingExpenseId(null) }} />
+        )}
         {tab === 'wallet' && (
           <Wallet profile={profile} onNavigateToExpenses={navigateToExpenses} deepLinkTransferId={deepLinkTransferId} />
         )}
         {tab === 'expenses' && (
-          <Expenses profile={profile} deepLinkExpense={deepLinkExpense} onDeepLinkHandled={function () { setDeepLinkExpense(null) }} />
+          <Expenses profile={profile} deepLinkExpense={deepLinkExpense} onDeepLinkHandled={function () { setDeepLinkExpense(null) }}
+            onNavigateToOrderingSheet={navigateToOrderingSheet} />
         )}
         {tab === 'cost_transfers' && (
           <CostTransfers profile={profile} />

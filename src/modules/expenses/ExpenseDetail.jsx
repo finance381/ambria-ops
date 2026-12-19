@@ -44,8 +44,9 @@ function walletExposure(expRow) {
   return (expRow.payment_credit_paise || 0) > 0 ? (expRow.payment_cash_paise || 0) : (expRow.amount_paise || 0)
 }
 
-function ExpenseDetail({ exp, profile, isAdmin, isDeptApprover, inAdmin, onBack, backLabel, onUpdated, onEdit, onRaiseGV }) {
+function ExpenseDetail({ exp, profile, isAdmin, isDeptApprover, inAdmin, onBack, backLabel, onUpdated, onEdit, onRaiseGV, onOpenOrderingSheet }) {
   var [saving, setSaving] = useState(false)
+  var [orderingSheetExists, setOrderingSheetExists] = useState(null)
   var [rejectMode, setRejectMode] = useState(false)
   var [rejectReason, setRejectReason] = useState('')
   var [deductionAmount, setDeductionAmount] = useState('')
@@ -76,6 +77,31 @@ function ExpenseDetail({ exp, profile, isAdmin, isDeptApprover, inAdmin, onBack,
   var refData = useReferenceData()
 
   // Only once somebody opens the deduct form.
+  // Gated on the sub-type's own ordering_sheet_enabled flag (set once, on
+  // the one KIT-Purchase sub-type, by migration 00324) -- not every expense
+  // is a purchase an Ordering Sheet makes sense for. Read off the shared
+  // refData.expenseSubTypes cache (select('*'), so it always has every
+  // column) rather than an embedded expenses->expense_sub_types relation --
+  // AllExpenses.jsx's own selects don't carry that embed, so a gate reading
+  // the embed never lit up for an expense opened from "All", where approvers
+  // actually land. Button label/behaviour (Create vs Open) depends on
+  // whether one already exists for this expense, checked only once the gate
+  // otherwise passes -- no point asking when the button would never render
+  // anyway.
+  var expSubType = (refData.expenseSubTypes || []).find(function (s) { return s.id === exp.expense_sub_type_id })
+  var canOpenOrderingSheet = !!onOpenOrderingSheet && !exp.deleted_at &&
+    !!(expSubType && expSubType.ordering_sheet_enabled) &&
+    hasPerm(profile?.permsNew, 'procurement.ordering_sheets')
+  var hasItemLines = !!(exp.metadata && Array.isArray(exp.metadata.item_receipts) && exp.metadata.item_receipts.length > 0)
+  useEffect(function () {
+    if (!canOpenOrderingSheet) return
+    var cancelled = false
+    supabase.from('ordering_sheets').select('id').eq('expense_id', exp.id).maybeSingle()
+      .then(function (res) { if (!cancelled) setOrderingSheetExists(!!res.data) })
+    return function () { cancelled = true }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canOpenOrderingSheet, exp.id])
+
   //
   // This reads deduction_type off every expense in the table to build a list
   // of suggestions for one field. It ran on every mount — so opening any
@@ -855,6 +881,17 @@ function ExpenseDetail({ exp, profile, isAdmin, isDeptApprover, inAdmin, onBack,
           </div>
         )
       })()}
+
+      {canOpenOrderingSheet && (
+        <div className="flex flex-col items-start gap-1">
+          <button type="button" onClick={function () { onOpenOrderingSheet() }} disabled={!hasItemLines}
+            className="inline-flex items-center gap-2 h-11 px-4 rounded-xl bg-indigo-600 text-[13.5px] font-bold text-white hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors">
+            <Icon name="fileText" size={15} />
+            {orderingSheetExists ? 'Open Ordering Sheet' : 'Create Ordering Sheet'}
+          </button>
+          {!hasItemLines && <p className="text-[11.5px] text-slate-400 pl-1">Add item lines to this expense first.</p>}
+        </div>
+      )}
 
       {(function () {
         var shownAllocations = allocations.filter(function (a) { return a.source !== 'auto_default' })
