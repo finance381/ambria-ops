@@ -1482,7 +1482,7 @@ function QuoteCalculator({ profile, onExit, onSignOut }) {
     // calendar's own tag still shows separately as "(auto: ...)" next to the
     // date, it just isn't what's applied.
     var days = daysUntil(val)
-    if (c === 0 && days != null && days <= 45) c = 1
+    if (c === 0 && days != null && days <= 75) c = 1
     if (c >= 0) setCatOverride(c)
   }
 
