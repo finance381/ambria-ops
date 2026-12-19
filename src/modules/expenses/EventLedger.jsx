@@ -54,7 +54,7 @@ var TABS = [
   { key: 'documents',    label: 'Documents',    short: 'Docs',     icon: 'paperclip' },
 ]
 
-var EVT_COLS = 'id, event_name, function_date, contract_date, venue_name, location, client_name, billing_name, contact_person, session, catering, department, created_user_name, contract_no, is_tentative, pax, total_plates, complementary_plates, synced_at, pdf_link, ppt_link, agreed_cash_paise, agreed_bank_paise, total_amount_paise, net_amount_paise, lms_full_value'
+var EVT_COLS = 'id, event_name, function_date, contract_date, venue_name, location, client_name, billing_name, contact_person, session, catering, department, created_user_name, contract_no, is_tentative, pax, total_plates, complementary_plates, synced_at, pdf_link, ppt_link, agreed_cash_paise, agreed_bank_paise, total_amount_paise, net_amount_paise, lms_full_value, manual_addon_contract_no, manual_addon_department, manual_venue_link_contract_no'
 
 var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July',
   'August', 'September', 'October', 'November', 'December']
@@ -128,6 +128,53 @@ var _deptOrder = deptOrder
 function _groupKey(f) {
   return (f.client_name || '') + '|' + (f.function_date || '') + '|' + (f.venue_name || '') + '|' + (f.session || '')
 }
+// Contracts merged in the Contracts list (its Merge button) show as ONE
+// card here too, the way that list already shows them as one row:
+//   - a Decor/Entertainment add-on linked to an anchor contract
+//     (fn_link_addon_contract: manual_addon_contract_no/_department, the
+//     department defaulting to Venue for the older Venue-only links);
+//   - a second Venue contract linked to another (fn_link_venue_contracts:
+//     manual_venue_link_contract_no).
+// Only cells of the same date are joined (rows here are one day's), and the
+// join follows the links transitively, so a Decor Engagement linked to
+// Entertainment 00313 pulls in both 00313 cells of that day (Sagan, Lagan).
+// Unlinking in the Contracts list splits the card again.
+function _contractKey(dept, no) { return (dept || '') + '|' + (no || '') }
+function _linkTargets(e) {
+  var out = []
+  if (e.manual_addon_contract_no) out.push(_contractKey(e.manual_addon_department || 'Venue', e.manual_addon_contract_no))
+  if (e.manual_venue_link_contract_no) out.push(_contractKey('Venue', e.manual_venue_link_contract_no))
+  return out
+}
+function _mergeLinkedCells(byKey) {
+  var keys = Object.keys(byKey)
+  var parent = {}
+  keys.forEach(function (k) { parent[k] = k })
+  function find(k) { while (parent[k] !== k) { parent[k] = parent[parent[k]]; k = parent[k] } return k }
+  function union(a, b) { a = find(a); b = find(b); if (a !== b) parent[b] = a }
+  var cellsByContract = {}
+  keys.forEach(function (k) {
+    byKey[k].forEach(function (e) {
+      if (!e.contract_no) return
+      var ck = _contractKey(e.department, e.contract_no)
+      ;(cellsByContract[ck] = cellsByContract[ck] || []).push(k)
+    })
+  })
+  keys.forEach(function (k) {
+    byKey[k].forEach(function (e) {
+      _linkTargets(e).forEach(function (t) {
+        ;(cellsByContract[t] || []).forEach(function (other) { union(k, other) })
+      })
+    })
+  })
+  keys.forEach(function (k) {
+    var root = find(k)
+    if (root === k) return
+    byKey[root] = byKey[root].concat(byKey[k])
+    delete byKey[k]
+  })
+  return byKey
+}
 function _buildGroups(rows) {
   var byKey = {}
   for (var i = 0; i < rows.length; i++) {
@@ -135,6 +182,7 @@ function _buildGroups(rows) {
     if (!byKey[k]) byKey[k] = []
     byKey[k].push(rows[i])
   }
+  _mergeLinkedCells(byKey)
   var out = []
   Object.keys(byKey).forEach(function (k) {
     var pool = byKey[k]
@@ -151,7 +199,10 @@ function _buildGroups(rows) {
     // silently lose real collections, not just dedupe a display artifact.
     var byDept = {}
     pool.forEach(function (e) {
-      var dk = e.department || ''
+      // department + contract_no: resync duplicates share both, so they still
+      // collapse to one chip, but two different contracts merged into this
+      // card (two linked Venue contracts) each keep their own.
+      var dk = (e.department || '') + '|' + (e.contract_no || '')
       var cur = byDept[dk]
       var eLive = !e.lms_cancelled_at
       var curLive = cur && !cur.lms_cancelled_at
@@ -391,6 +442,9 @@ function EventLedger(props) {
   var [txnMode, setTxnMode] = useState('')
   var [txnCheck, setTxnCheck] = useState('')
   var [txnDept, setTxnDept] = useState('')
+  // The contract's own department (Venue/Decor/Catering/Entertainment) a row
+  // belongs to -- for a card that merges several contracts.
+  var [txnContractDept, setTxnContractDept] = useState('')
   var [txnExpType, setTxnExpType] = useState('')
   var [showTxnFilter, setShowTxnFilter] = useState(false)
   var [txnPage, setTxnPage] = useState(1)
@@ -1038,6 +1092,7 @@ function EventLedger(props) {
         _checkedAt: p.checked_at || null,
         _enteredBy: p.tally_entered_by || null,
         _enteredAt: p.tally_entered_at || null,
+        _contractDept: department || null,
       }
     })
     // marks a real answer, so an empty list from a failed call is never
@@ -1202,6 +1257,13 @@ function EventLedger(props) {
   var contractByEventId = {}
   if (selectedGroup) (selectedGroup.all_contracts || selectedGroup.contracts).forEach(function (c) { contractByEventId[c.id] = c })
   var contracts = selectedGroup ? selectedGroup.contracts : (eventDetail ? [eventDetail] : [])
+  // Which contract department a Transactions row belongs to: its event's
+  // contract, or for an LMS row (no event_id) the contract it was fetched for.
+  function rowContractDept(e) {
+    if (e._contractDept) return e._contractDept
+    var c = contractByEventId[e.event_id] || (contracts.length === 1 ? contracts[0] : null)
+    return (c && c.department) || ''
+  }
   var multiContract = contracts.length > 1
 
   // The receipts this event has issued: one for every collection taken
@@ -1319,7 +1381,7 @@ function EventLedger(props) {
   var tabCounts = { transactions: entries.length, plates: plateEvents.length, documents: documents.length }
 
   function resetTxnView() {
-    setTxnSearch(''); setTxnDir(''); setTxnMode(''); setTxnCheck(''); setTxnDept(''); setTxnExpType('')
+    setTxnSearch(''); setTxnDir(''); setTxnMode(''); setTxnCheck(''); setTxnDept(''); setTxnContractDept(''); setTxnExpType('')
     setTxnSort('desc'); setShowTxnFilter(false)
     setTxnPage(1)
   }
@@ -1366,11 +1428,15 @@ function EventLedger(props) {
   })
   txnDepts.sort()
   txnExpTypes.sort()
+  var txnContractDepts = []
+  contracts.forEach(function (c) { if (c.department && txnContractDepts.indexOf(c.department) === -1) txnContractDepts.push(c.department) })
+  entries.forEach(function (e) { var d = rowContractDept(e); if (d && txnContractDepts.indexOf(d) === -1) txnContractDepts.push(d) })
+  txnContractDepts.sort(function (a, b) { return _deptOrder(a) - _deptOrder(b) })
   // The entry type counts too, now that it lives in the panel with the rest.
   // A filter you cannot see unless you open a panel has to be announced on the
   // thing that opens it, or the list is narrowed and nothing on the screen says
   // by what.
-  var txnFilterCount = (filter !== 'all' ? 1 : 0) + (txnDir ? 1 : 0) + (txnMode ? 1 : 0) + (txnCheck ? 1 : 0) + (txnDept ? 1 : 0) + (txnExpType ? 1 : 0)
+  var txnFilterCount = (filter !== 'all' ? 1 : 0) + (txnDir ? 1 : 0) + (txnMode ? 1 : 0) + (txnCheck ? 1 : 0) + (txnDept ? 1 : 0) + (txnContractDept ? 1 : 0) + (txnExpType ? 1 : 0)
 
   // The filter panel's four sections, written once.
   //
@@ -1407,6 +1473,7 @@ function EventLedger(props) {
       if (filter !== 'all' && e.entry_type !== filter) return false
       if (txnDir && e.direction !== txnDir) return false
       if (txnMode && (e.payment_mode || '') !== txnMode) return false
+      if (txnContractDept && rowContractDept(e) !== txnContractDept) return false
       if (txnCheck) {
         var c = rowChecked(e)
         if (txnCheck === 'checked' && c !== true) return false
@@ -2495,9 +2562,24 @@ function EventLedger(props) {
                   })}
                 </div>
               </div>
-              {txnDepts.length > 0 && (
+              {txnContractDepts.length > 0 && (
                 <div>
                   <p className={TXN_FILTER_LABEL}>Department</p>
+                  <div className={txnFilterRow(txnContractDepts.length + 1)}>
+                    <button type="button" onClick={function () { setTxnContractDept(''); setTxnPage(1) }}
+                      className={txnPillCls(txnContractDept === '', false)}>Any</button>
+                    {txnContractDepts.map(function (d) {
+                      return (
+                        <button key={d} type="button" onClick={function () { setTxnContractDept(d); setTxnPage(1) }}
+                          className={txnPillCls(txnContractDept === d, false)}>{d}</button>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+              {txnDepts.length > 0 && (
+                <div>
+                  <p className={TXN_FILTER_LABEL}>Expense department</p>
                   <div className={txnFilterRow(txnDepts.length + 1)}>
                     <button type="button" onClick={function () { setTxnDept(''); setTxnPage(1) }}
                       className={txnPillCls(txnDept === '', false)}>Any</button>
@@ -2532,7 +2614,7 @@ function EventLedger(props) {
               {txnFilterCount > 0 && (
                 <div className="@3xl:col-span-3">
                   <button type="button"
-                    onClick={function () { setFilter('all'); setTxnDir(''); setTxnMode(''); setTxnCheck(''); setTxnDept(''); setTxnExpType(''); setTxnPage(1) }}
+                    onClick={function () { setFilter('all'); setTxnDir(''); setTxnMode(''); setTxnCheck(''); setTxnDept(''); setTxnContractDept(''); setTxnExpType(''); setTxnPage(1) }}
                     className="w-full sm:w-auto h-9 px-3 inline-flex items-center justify-center rounded-lg text-[12px] font-bold text-rose-600 border border-rose-200 hover:bg-rose-50 transition-colors">
                     Clear <span data-notranslate className="ml-1">{txnFilterCount}</span> filter{txnFilterCount === 1 ? '' : 's'}
                   </button>
