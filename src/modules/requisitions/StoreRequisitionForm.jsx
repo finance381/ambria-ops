@@ -11,8 +11,8 @@ import ExpenseTypeFields from '../expenses/ExpenseTypeFields'
 import SearchDropdown from '../../components/ui/SearchDropdown'
 import VoiceInput from '../../components/ui/VoiceInput'
 import { scopeItemSearchQuery } from '../../lib/categories'
+import { KITCHEN_SECTIONS } from '../../lib/kitchenSections'
 
-var KITCHEN_SECTIONS = ['Indian', 'Chinese', 'Chaat', 'Tandoor', 'Conti', 'Halwai', 'Staff Food', 'KST', 'Bakery']
 var VENUE_LOCATIONS = ['Pantry', 'Kitchen', 'Housekeeping']
 
 function emptyDeptRow(id) {
@@ -44,27 +44,51 @@ function emptyDeptRow(id) {
   }
 }
 
-// Groups a Store Transfer's items into one dept row per distinct
-// department_id (first-appearance order; items with no department go
-// last, in their own row) -- same inventoryRows/dept-row shape the
-// [editId] hydration effect below already produces, so a prefilled row
-// renders and submits identically to a loaded/edited one.
+// Groups a prefill's items into one dept row per distinct (department,
+// sub-department, section) combination (first-appearance order; items with
+// no department go last, in their own row) -- same inventoryRows/dept-row
+// shape the [editId] hydration effect below already produces, so a
+// prefilled row renders and submits identically to a loaded/edited one.
+//
+// A Store Transfer's lines only ever carry departmentId (sub-department/
+// section are picked by hand once the row lands here), so they still group
+// by department alone, same as before. An Ordering Sheet's lines carry a
+// resolved subDepartmentId and section too (one of the 7 ORDERING_SECTIONS,
+// already mapped to a real Kitchen/Beverages sub-department id by the
+// caller) -- those split into one row per section instead of one per
+// department, since that's the whole point of converting a sheet: each
+// section becomes its own dept row on the requisition.
 function buildPrefillSeed(prefill) {
   if (!prefill || !prefill.items || prefill.items.length === 0) return null
   var rowId = 1, lineId = 1
-  var order = [], byDept = {}
+  var order = [], byKey = {}
   prefill.items.forEach(function (it) {
-    var key = it.departmentId != null ? String(it.departmentId) : '__none__'
-    if (!byDept[key]) { byDept[key] = []; order.push(key) }
-    byDept[key].push(it)
+    var key = [
+      it.departmentId != null ? String(it.departmentId) : '__none__',
+      it.subDepartmentId != null ? String(it.subDepartmentId) : '',
+      it.section || '',
+    ].join('|')
+    if (!byKey[key]) { byKey[key] = []; order.push(key) }
+    byKey[key].push(it)
   })
-  if (byDept.__none__) { order = order.filter(function (k) { return k !== '__none__' }).concat(['__none__']) }
+  // Stable sort: only moves the no-department rows to the end, otherwise
+  // keeps first-appearance order exactly as before.
+  order.sort(function (a, b) {
+    var aNone = a.indexOf('__none__') === 0 ? 1 : 0
+    var bNone = b.indexOf('__none__') === 0 ? 1 : 0
+    return aNone - bNone
+  })
+  var remarks = prefill.orderingSheetNo
+    ? 'From Ordering Sheet ' + prefill.orderingSheetNo + (prefill.expenseId ? ' · Expense #' + prefill.expenseId : '') + (prefill.functionLabel ? ' · ' + prefill.functionLabel : '')
+    : 'From Store Transfer #' + prefill.transferId + (prefill.transferNo ? ' (Slip ' + prefill.transferNo + ')' : '')
   var deptRows = order.map(function (key) {
-    var items = byDept[key]
+    var items = byKey[key]
+    var parts = key.split('|')
     return Object.assign({}, emptyDeptRow(rowId++), {
-      departmentId: key === '__none__' ? '' : key,
-      subDepartmentId: '',
-      remarks: 'From Store Transfer #' + prefill.transferId + (prefill.transferNo ? ' (Slip ' + prefill.transferNo + ')' : ''),
+      departmentId: parts[0] === '__none__' ? '' : parts[0],
+      subDepartmentId: parts[1] || '',
+      section: parts[2] || '',
+      remarks: remarks,
       showInventory: true,
       inventoryRows: items.map(function (it) {
         return { id: lineId++, itemSource: it.itemSource, itemId: it.itemId, name: it.name, unit: it.unit, qty: Number(it.qty), ratePaise: it.ratePaise }
@@ -73,6 +97,12 @@ function buildPrefillSeed(prefill) {
   })
   return {
     venueId: prefill.venueId != null ? String(prefill.venueId) : '',
+    // An Ordering Sheet conversion carries the function it was actually for
+    // (OrderingSheetDetail.jsx's own sibling-event resolution) -- a Store
+    // Transfer's prefill never sets these, so they fall through to the
+    // form's own blank defaults exactly as before.
+    functionDate: prefill.functionDate || '',
+    selectedEventIds: (prefill.eventIds || []).slice(),
     deptRows: deptRows, nextRowId: rowId, nextLineId: lineId, expandedRowId: deptRows[0].id,
   }
 }
@@ -196,11 +226,16 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId, prefill }) {
   // separate from entryDate (when this form is being filled in, which is
   // often a day or more later). Drives the contract list below; not its own
   // column — the functions actually picked are what gets saved (event_ids).
-  var [functionDate, setFunctionDate] = useState('')
+  var [functionDate, setFunctionDate] = useState(function () { return prefillSeed ? prefillSeed.functionDate : '' })
   var [requisitionNo, setRequisitionNo] = useState('')
   var [contracts, setContracts] = useState([])
   var [contractsLoading, setContractsLoading] = useState(false)
-  var [selectedEventIds, setSelectedEventIds] = useState([])
+  var [selectedEventIds, setSelectedEventIds] = useState(function () { return prefillSeed ? prefillSeed.selectedEventIds : [] })
+  // Whether a submit should still link this requisition back to the
+  // Ordering Sheet it was converted from -- cleared the moment the user
+  // opens an unrelated restored draft instead (restoreDraft() below), so
+  // submitting that draft doesn't lock a sheet it has nothing to do with.
+  var linkOrderingSheetRef = useRef(!!(prefillSeed && prefill && prefill.orderingSheetId))
 
   var [departments, setDepartments] = useState([])
   var [subDepartments, setSubDepartments] = useState([])
@@ -342,6 +377,10 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId, prefill }) {
     // reconcile effect below subsequently touch these as if they were still
     // the prefill's own rows.
     prefillReconciled.current = true
+    // The restored draft has nothing to do with the prefill's own Ordering
+    // Sheet (if any) -- without this, submitting the unrelated draft would
+    // still link and lock a sheet it never actually came from.
+    linkOrderingSheetRef.current = false
     setDraftRestorable(null)
   }
 
@@ -394,11 +433,23 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId, prefill }) {
       return prev.map(function (row) {
         if (!row.departmentId) return row
         var deptOk = departments.some(function (d) { return String(d.id) === row.departmentId })
-        if (!deptOk) return Object.assign({}, row, { departmentId: '', subDepartmentId: '' })
-        if (!row.subDepartmentId) {
-          var subs = subDeptsFor(row.departmentId)
-          if (subs.length === 1) return Object.assign({}, row, { subDepartmentId: String(subs[0].id) })
+        if (!deptOk) return Object.assign({}, row, { departmentId: '', subDepartmentId: '', section: '' })
+        if (row.subDepartmentId) {
+          var subOk = subDeptsFor(row.departmentId).some(function (sd) { return String(sd.id) === row.subDepartmentId })
+          if (!subOk) return Object.assign({}, row, { subDepartmentId: '', section: '' })
+          // An Ordering Sheet prefill resolves subDepartmentId/section
+          // together, server-independent -- only keep the section if this
+          // (now-validated) department/sub-department combination actually
+          // has a section picklist at all (isKitchenRow/isVenueRow); a stray
+          // value here would never show in the UI and gets dropped at submit
+          // time anyway (sectionOptionsFor's own guard there), so clearing it
+          // up front keeps the collapsed-row summary from showing a section
+          // tag no field on screen still reflects.
+          if (row.section && !sectionOptionsFor(row)) return Object.assign({}, row, { section: '' })
+          return row
         }
+        var subs = subDeptsFor(row.departmentId)
+        if (subs.length === 1) return Object.assign({}, row, { subDepartmentId: String(subs[0].id) })
         return row
       })
     })
@@ -1174,6 +1225,24 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId, prefill }) {
         removedPathsRef.current = []
       }
       try { await logActivity(editId ? 'STORE_REQUISITION_EDIT' : 'STORE_REQUISITION_SUBMIT', entryDate + ' · ' + rupees(grandTotal)) } catch (_) {}
+      // Converting from an Ordering Sheet: tell it it's been converted, so it
+      // locks (can't be edited further) and its own detail screen can link
+      // through to the requisition this just created. Never blocks the
+      // requisition itself from having already saved successfully -- a retry
+      // of just this call is always safe (rpc_link_ordering_sheet_requisition
+      // is idempotent), so a flaky network here is a non-blocking warning,
+      // not a failed submit.
+      if (!editId && prefill && prefill.orderingSheetId && linkOrderingSheetRef.current && res.data) {
+        try {
+          var linkRes = await supabase.rpc('rpc_link_ordering_sheet_requisition', { p_sheet_id: prefill.orderingSheetId, p_store_requisition_id: res.data })
+          if (linkRes.error) {
+            var retryRes = await supabase.rpc('rpc_link_ordering_sheet_requisition', { p_sheet_id: prefill.orderingSheetId, p_store_requisition_id: res.data })
+            if (retryRes.error) console.warn('Could not link the Ordering Sheet to this requisition:', retryRes.error.message)
+          }
+        } catch (linkErr) {
+          console.warn('Could not link the Ordering Sheet to this requisition:', linkErr)
+        }
+      }
       clearDraftAfterSubmit()
       setSaving(false)
       if (onDone) onDone(res.data)
@@ -1281,7 +1350,7 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId, prefill }) {
             </p>
             <p className="text-[11px] font-medium text-indigo-500/90 tabular-nums">
               {prefillSeed
-                ? 'Restoring it replaces the items brought in from the transfer'
+                ? 'Restoring it replaces the items brought in from the ' + (prefill.orderingSheetId ? 'Ordering Sheet' : 'transfer')
                 : <>Last saved {formatDraftAge(draftRestorable.savedAt)} · {(draftRestorable.deptRows || []).length} row{(draftRestorable.deptRows || []).length === 1 ? '' : 's'}</>}
             </p>
           </div>

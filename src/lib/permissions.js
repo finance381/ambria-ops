@@ -113,6 +113,11 @@ export var PERM_GROUPS = [
         { key: 'procurement.store_transfers.fulfil',  label: 'Fulfil / reject requests' },
         { key: 'procurement.store_transfers.reverse', label: 'Reverse fulfilled transfers' },
       ]},
+    { key: 'procurement.ordering_sheets', label: 'Ordering Sheets', scope: 'both',
+      note: 'Splits a KIT-Purchase expense\'s items across the kitchen\'s serving sections for a function, before converting them into a Store Requisition.',
+      optional: [
+        { key: 'procurement.ordering_sheets.manage', label: 'Edit/delete another user\'s sheets' },
+      ]},
     { key: 'procurement.purchase_orders', label: 'Purchase Orders', scope: 'both', dataScope: true },
     { key: 'procurement.vendors',         label: 'Vendors Master',  scope: 'both' },
     { key: 'procurement.vendors.quick_create', label: 'Quick-add Vendor', scope: 'both',

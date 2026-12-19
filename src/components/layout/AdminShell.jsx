@@ -63,6 +63,7 @@ var Vendors = lazyTab(function () { return import('../../modules/vendors/Vendors
 var Requisitions = lazyTab(function () { return import('../../modules/requisitions/Requisitions') })
 var StoreRequisitions = lazyTab(function () { return import('../../modules/requisitions/StoreRequisitions') })
 var StoreTransfers = lazyTab(function () { return import('../../modules/requisitions/StoreTransfers') })
+var OrderingSheets = lazyTab(function () { return import('../../modules/ordering/OrderingSheets') })
 var CasualRoster = lazyTab(function () { return import('../../modules/manpower/CasualRoster') })
 var Analytics = lazyTab(function () { return import('../../modules/analytics/Analytics') })
 var Overview = lazyTab(function () { return import('../../modules/overview/Overview') })
@@ -179,6 +180,7 @@ var SUB_TAB_CONFIG = {
     { key: 'requisitions', label: 'Requisitions',    icon: 'fileText', component: Requisitions, perm: 'procurement.requisitions' },
     { key: 'storereq',     label: 'Store Requisition', icon: 'box',    component: StoreRequisitions, perm: 'procurement.requisitions' },
     { key: 'storetransfer', label: 'Store Transfer',  icon: 'transfer', component: StoreTransfers,    perm: 'procurement.store_transfers' },
+    { key: 'ordering',     label: 'Ordering Sheets', icon: 'fileText', component: OrderingSheets, perm: 'procurement.ordering_sheets' },
     { key: 'purchase',     label: 'Purchase Orders', icon: 'cart',     component: Purchase,     perm: 'procurement.purchase_orders' },
     { key: 'vendors',      label: 'Vendors',         icon: 'truck',    component: Vendors,      perm: 'procurement.vendors' },
   ],
@@ -269,6 +271,7 @@ function TabbedSection({ config, profile, onNavigate, activeSubTab, deepLinkExpe
       <Suspense fallback={<div className="text-center py-8 text-sm text-gray-400">Loading...</div>}>
         {Active && <Active profile={profile} onNavigate={onNavigate} inAdmin
           onNavigateToExpenses={function (expenseId, mode) { onNavigate('expenses', 'expenses', expenseId ? { id: expenseId, mode: mode } : null) }}
+          onNavigateToOrderingSheet={function (expenseId) { onNavigate('procurement', 'ordering', expenseId ? { id: expenseId } : null) }}
           deepLinkExpense={deepLinkExpense} onDeepLinkHandled={onDeepLinkHandled}
           deepLinkTransferId={deepLinkTransferId}
           deepLinkContractId={deepLinkContractId}
@@ -319,7 +322,7 @@ var ADMIN_TABS = [
     anyPerm: ['finance.wallet','finance.expenses','finance.decor_var_cost','finance.payments','finance.salary_payouts','finance.cost_transfers','finance.ledgers.expense','finance.ledgers.event','finance.ledgers.vendor','finance.ledgers.salary','finance.ledgers.inventory','finance.ledgers.cost_transfer','finance.ledgers.gv'] },
   { key: 'procurement', label: 'Procurement', icon: 'cart',
     blurb: 'Requisitions, purchase orders and vendors.',
-    anyPerm: ['procurement.requisitions','procurement.purchase_orders','procurement.vendors','procurement.store_transfers'] },
+    anyPerm: ['procurement.requisitions','procurement.purchase_orders','procurement.vendors','procurement.store_transfers','procurement.ordering_sheets'] },
 ]
 
 // ── sidebar chrome ──────────────────────────────────────────────────────
