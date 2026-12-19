@@ -2070,6 +2070,9 @@ function LunchRatesEditor({ config, onSave, saving }) {
 // ══════════════════════════════════════
 
 var MONTH_NAMES = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']
+// Display/grid order for the FY calendar below (Apr..Mar) -- MONTH_NAMES itself
+// stays calendar-order since it's indexed by real JS month everywhere else.
+var FY_MONTH_ORDER = [3, 4, 5, 6, 7, 8, 9, 10, 11, 0, 1, 2]
 var DAY_HEADERS = ['Su','Mo','Tu','We','Th','Fr','Sa']
 
 function pad2(n) { return n < 10 ? '0' + n : '' + n }
@@ -2100,7 +2103,13 @@ function SeasonCalendar({ config, onSave, saving }) {
   var raw = config.season_dates || {}
   var [draft, setDraft] = useState(clone(raw))
   var [brush, setBrush] = useState(0)
-  var [viewYear, setViewYear] = useState(new Date().getFullYear())
+  // viewYear is the FY's starting calendar year (FY2026 = Apr 2026 - Mar 2027),
+  // not a plain calendar year -- the grid runs Apr..Mar, so Jan/Feb/Mar fall in
+  // viewYear+1 and every date key below goes through fyYear(mm), never viewYear raw.
+  var [viewYear, setViewYear] = useState(function () {
+    var now = new Date()
+    return now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1
+  })
   var pointerRef = useRef(false)
   var lastPainted = useRef(null)
   var draftRef = useRef(draft)
@@ -2128,8 +2137,12 @@ function SeasonCalendar({ config, onSave, saving }) {
   // as the fallback for any year that hasn't been explicitly repainted, so
   // existing data keeps applying everywhere until someone overrides a
   // specific year.
+  // FY runs Apr(viewYear)..Mar(viewYear+1) -- every date key below must go
+  // through this, never viewYear directly, or Jan/Feb/Mar file a year early.
+  function fyYear(mm) { return mm >= 3 ? viewYear : viewYear + 1 }
+
   function effectiveCat(mm, dd) {
-    var full = viewYear + '-' + pad2(mm + 1) + '-' + pad2(dd)
+    var full = fyYear(mm) + '-' + pad2(mm + 1) + '-' + pad2(dd)
     if (draftRef.current[full] != null) return draftRef.current[full]
     var legacy = pad2(mm + 1) + '-' + pad2(dd)
     if (draftRef.current[legacy] != null) return draftRef.current[legacy]
@@ -2137,19 +2150,19 @@ function SeasonCalendar({ config, onSave, saving }) {
   }
 
   function toggleDate(mm, dd) {
-    var full = viewYear + '-' + pad2(mm + 1) + '-' + pad2(dd)
+    var full = fyYear(mm) + '-' + pad2(mm + 1) + '-' + pad2(dd)
     if (effectiveCat(mm, dd) === brush) { delete draftRef.current[full] } else { draftRef.current[full] = brush }
     flushDraft()
   }
 
   function fillRange(fromMonth, fromDay, toMonth, toDay) {
-    var start = new Date(viewYear, fromMonth, fromDay)
-    var end = new Date(viewYear, toMonth, toDay)
+    var start = new Date(fyYear(fromMonth), fromMonth, fromDay)
+    var end = new Date(fyYear(toMonth), toMonth, toDay)
     if (end < start) { var tmp = start; start = end; end = tmp }
     var cur = new Date(start)
     while (cur <= end) {
       var mm = cur.getMonth(), dd = cur.getDate()
-      var full = viewYear + '-' + pad2(mm + 1) + '-' + pad2(dd)
+      var full = fyYear(mm) + '-' + pad2(mm + 1) + '-' + pad2(dd)
       if (paintMode.current === 'erase') { delete draftRef.current[full] } else { draftRef.current[full] = brush }
       cur.setDate(cur.getDate() + 1)
     }
@@ -2177,14 +2190,15 @@ function SeasonCalendar({ config, onSave, saving }) {
         if (!dateStr || !catName) continue
         if (dateStr.toLowerCase() === 'date') continue
         var mmdd = ''
+        var parsedYear = null
         if (/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
-          if (parseInt(dateStr.substring(0, 4)) !== viewYear) continue
+          parsedYear = parseInt(dateStr.substring(0, 4))
           mmdd = dateStr.substring(5)
         } else if (/^\d{2}-\d{2}$/.test(dateStr)) {
           mmdd = dateStr
         } else if (/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(dateStr)) {
           var slashParts = dateStr.split('/')
-          if (parseInt(slashParts[2]) !== viewYear) continue
+          parsedYear = parseInt(slashParts[2])
           mmdd = pad2(parseInt(slashParts[1])) + '-' + pad2(parseInt(slashParts[0]))
         } else if (/^\d{1,2}\/\d{1,2}$/.test(dateStr)) {
           var shortParts = dateStr.split('/')
@@ -2193,9 +2207,13 @@ function SeasonCalendar({ config, onSave, saving }) {
         var mm = parseInt(mmdd.substring(0, 2))
         var dd = parseInt(mmdd.substring(3))
         if (mm < 1 || mm > 12 || dd < 1 || dd > 31) { skipped++; continue }
+        // An explicit year in the row must match this FY's year for that
+        // month (Jan/Feb/Mar fall in viewYear+1); a bare MM-DD/MM-DD-less row
+        // has no year to check and is always filed under this FY's year.
+        if (parsedYear != null && parsedYear !== fyYear(mm - 1)) continue
         var catIdx = catMap[catName.toLowerCase()]
         if (catIdx == null) { skipped++; continue }
-        imported[viewYear + '-' + mmdd] = catIdx
+        imported[fyYear(mm - 1) + '-' + mmdd] = catIdx
         count++
       }
       draftRef.current = imported
@@ -2208,22 +2226,23 @@ function SeasonCalendar({ config, onSave, saving }) {
   }
 
   function handleExport() {
-    // Exports what this year actually shows (explicit overrides merged with
+    // Exports what this FY actually shows (explicit overrides merged with
     // any legacy fallback), as real dates — not just the raw keys on file,
-    // which may be year-less legacy entries or another year's overrides.
+    // which may be year-less legacy entries or another FY's overrides.
     var lines = ['date,category']
-    for (var mi = 0; mi < 12; mi++) {
-      var daysInM = new Date(viewYear, mi + 1, 0).getDate()
+    FY_MONTH_ORDER.forEach(function (mi) {
+      var y = fyYear(mi)
+      var daysInM = new Date(y, mi + 1, 0).getDate()
       for (var di = 1; di <= daysInM; di++) {
         var c = effectiveCat(mi, di)
         var cat = cats[c]
-        if (cat) lines.push(viewYear + '-' + pad2(mi + 1) + '-' + pad2(di) + ',' + cat.label)
+        if (cat) lines.push(y + '-' + pad2(mi + 1) + '-' + pad2(di) + ',' + cat.label)
       }
-    }
+    })
     var blob = new Blob([lines.join('\n')], { type: 'text/csv' })
     var url = URL.createObjectURL(blob)
     var a = document.createElement('a')
-    a.href = url; a.download = 'season_dates_' + viewYear + '.csv'
+    a.href = url; a.download = 'season_dates_FY' + viewYear + '-' + (viewYear + 1) + '.csv'
     document.body.appendChild(a); a.click(); document.body.removeChild(a)
     URL.revokeObjectURL(url)
   }
@@ -2258,8 +2277,9 @@ function SeasonCalendar({ config, onSave, saving }) {
   }
 
   function renderMonth(monthIdx) {
-    var firstDay = new Date(viewYear, monthIdx, 1).getDay()
-    var daysInMonth = new Date(viewYear, monthIdx + 1, 0).getDate()
+    var y = fyYear(monthIdx)
+    var firstDay = new Date(y, monthIdx, 1).getDay()
+    var daysInMonth = new Date(y, monthIdx + 1, 0).getDate()
     var cells = []
     for (var blank = 0; blank < firstDay; blank++) cells.push(<div key={'b' + blank} />)
     for (var day = 1; day <= daysInMonth; day++) cells.push(renderDay(monthIdx, day))
@@ -2272,15 +2292,18 @@ function SeasonCalendar({ config, onSave, saving }) {
   // entries that don't apply to every day of this one.
   var counts = {}
   cats.forEach(function (c, i) { counts[i] = 0 })
-  for (var cmi = 0; cmi < 12; cmi++) {
-    var cDays = new Date(viewYear, cmi + 1, 0).getDate()
+  // Summed per FY month rather than a flat leap-year formula on viewYear --
+  // Feb (the only variable month) falls in viewYear+1 here, not viewYear.
+  var totalDays = 0
+  FY_MONTH_ORDER.forEach(function (cmi) {
+    var cDays = new Date(fyYear(cmi), cmi + 1, 0).getDate()
+    totalDays += cDays
     for (var cdi = 1; cdi <= cDays; cdi++) {
       var cc = effectiveCat(cmi, cdi)
       if (counts[cc] != null) counts[cc]++
     }
-  }
+  })
 
-  var totalDays = (viewYear % 4 === 0 && (viewYear % 100 !== 0 || viewYear % 400 === 0)) ? 366 : 365
   var taggedDays = 0
   cats.forEach(function (c, i) { taggedDays += counts[i] || 0 })
   var untagged = totalDays - taggedDays
@@ -2296,12 +2319,12 @@ function SeasonCalendar({ config, onSave, saving }) {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white overflow-hidden">
-            <button type="button" onClick={function () { setViewYear(viewYear - 1) }} aria-label="Previous year"
+            <button type="button" onClick={function () { setViewYear(viewYear - 1) }} aria-label="Previous FY"
               className="w-9 h-9 flex items-center justify-center text-slate-500 hover:bg-slate-50 hover:text-slate-900">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M15 18l-6-6 6-6" /></svg>
             </button>
-            <span className="px-2 text-[15px] font-extrabold text-slate-900 tabular-nums">{viewYear}</span>
-            <button type="button" onClick={function () { setViewYear(viewYear + 1) }} aria-label="Next year"
+            <span className="px-2 text-[15px] font-extrabold text-slate-900 tabular-nums">FY {viewYear}-{String(viewYear + 1).slice(-2)}</span>
+            <button type="button" onClick={function () { setViewYear(viewYear + 1) }} aria-label="Next FY"
               className="w-9 h-9 flex items-center justify-center text-slate-500 hover:bg-slate-50 hover:text-slate-900">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M9 18l6-6-6-6" /></svg>
             </button>
@@ -2346,10 +2369,11 @@ function SeasonCalendar({ config, onSave, saving }) {
           onPointerUp={function () { pointerRef.current = false; setDraft(Object.assign({}, draftRef.current)) }} onPointerLeave={function () { pointerRef.current = false; setDraft(Object.assign({}, draftRef.current)) }}
           className="select-none"
           style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 12 }}>
-          {MONTH_NAMES.map(function (mName, mIdx) {
+          {FY_MONTH_ORDER.map(function (mIdx) {
+            var y = fyYear(mIdx)
             return (
               <div key={mIdx} className="rounded-xl border border-slate-200 bg-white p-3">
-                <div className="mb-2 text-[13px] font-extrabold text-slate-800">{mName}</div>
+                <div className="mb-2 text-[13px] font-extrabold text-slate-800">{MONTH_NAMES[mIdx]} {y}</div>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 2 }}>
                   {DAY_HEADERS.map(function (dh) {
                     return <div key={dh} className="text-center text-[10px] font-bold text-slate-400 pb-1">{dh}</div>

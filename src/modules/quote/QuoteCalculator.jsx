@@ -1475,14 +1475,21 @@ function QuoteCalculator({ profile, onExit, onSignOut }) {
   function handleDateChange(val) {
     setEventDate(val)
     setTtdIdx(autoTtdIdx(val, ttdData))
-    var c = classifyDate(val, seasonDates)
-    // A King's Date this close in prices as Perfect Comp instead — there's
-    // no realistic lead time left to book it at a King's Date rate. Perfect
-    // Comp and Filler dates are left exactly as the calendar tags them. The
-    // calendar's own tag still shows separately as "(auto: ...)" next to the
-    // date, it just isn't what's applied.
+    var orig = classifyDate(val, seasonDates)
+    var c = orig
+    // Within 75 days a King's Date prices as Perfect Comp instead — there's
+    // no realistic lead time left to book it at a King's Date rate. Within
+    // 25 days there's no lead time left for Perfect Comp pricing either, so
+    // both King's and Perfect Comp price as Filler. Checked against the
+    // calendar's own (unoverridden) tag, not the Perfect-Comp result above,
+    // so a King's Date inside 25 days drops straight to Filler rather than
+    // stopping at Perfect Comp. The calendar's own tag still shows separately
+    // as "(auto: ...)" next to the date, it just isn't what's applied.
     var days = daysUntil(val)
-    if (c === 0 && days != null && days <= 45) c = 1
+    if (days != null) {
+      if (days <= 25 && (orig === 0 || orig === 1)) c = 2
+      else if (days <= 75 && orig === 0) c = 1
+    }
     if (c >= 0) setCatOverride(c)
   }
 
@@ -1738,7 +1745,7 @@ function QuoteCalculator({ profile, onExit, onSignOut }) {
     setParentId(pidFromVid || '')
     setVenueId(vid || '')
     setFoodPref(q.food_pref || 0); setPax(q.pax || 400); setSlot(q.slot || 0)
-    setCatOverride(q.date_category || 2); setMenuIdx(q.menu_idx != null ? q.menu_idx : 3)
+    setCatOverride(q.date_category != null ? q.date_category : 2); setMenuIdx(q.menu_idx != null ? q.menu_idx : 3)
     setDecorIdx(q.decor_idx != null ? q.decor_idx : 0); setDjIdx(q.dj_idx != null ? q.dj_idx : 1); setTtdIdx(q.ttd_idx != null ? q.ttd_idx : autoTtdIdx(q.event_date, ttdData)); setDealVm(''); setDealDecor(''); setDealEnt(''); setDealDiscount(''); setDealVal(14); setDealTouched(false); setTaxMode(0); setSplit5(50)
     if (q.deal_vm_paise != null) setDealVm(String(fromPaise(q.deal_vm_paise)))
     if (q.deal_decor_paise != null) setDealDecor(String(fromPaise(q.deal_decor_paise)))
@@ -1788,18 +1795,49 @@ function QuoteCalculator({ profile, onExit, onSignOut }) {
   async function pushToLms() {
     if (pushing || !savedId) return
     setPushing(true); setShowLmsPush(false); setSaveMsg('')
+    var ctrl = new AbortController()
+    var timedOut = false
+    var timer = setTimeout(function () { timedOut = true; ctrl.abort() }, 20000)
     try {
-      var res = await fetch(
-        import.meta.env.VITE_SUPABASE_URL + '/functions/v1/lms-push',
-        { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + (await supabase.auth.getSession()).data.session.access_token }, body: JSON.stringify({ quote_id: savedId }) }
-      )
-      var data = await res.json()
+      // A suspended/throttled network socket (laptop sleep, backgrounded tab) can leave
+      // fetch/getSession pending forever instead of rejecting, so the button never clears
+      // without this race -- the abort timer below guarantees it resolves either way.
+      var data = await Promise.race([
+        (async function () {
+          var res = await fetch(
+            import.meta.env.VITE_SUPABASE_URL + '/functions/v1/lms-push',
+            { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + (await supabase.auth.getSession()).data.session.access_token }, body: JSON.stringify({ quote_id: savedId }), signal: ctrl.signal }
+          )
+          return await res.json()
+        })(),
+        new Promise(function (_, reject) {
+          ctrl.signal.addEventListener('abort', function () { reject(new Error('timeout')) })
+        }),
+      ])
       if (data.error) throw new Error(data.error)
       setLmsRef(data.fis_entryno); setQuoteStatus('sent')
       setSaveMsg('Pushed to LMS — Lead #' + data.fis_entryno)
     } catch (e) {
-      setSaveMsg('Error: ' + (e.message || 'LMS push failed'))
+      // The edge function may finish and write lms_ref after the client gives up
+      // waiting -- re-check before showing "timed out", so a retry can't fire a
+      // second LMS push against a lead that already went through.
+      var already = /Already pushed as lead (\S+)/.exec(e.message || '')
+      if (already) {
+        setLmsRef(already[1]); setQuoteStatus('sent')
+        setSaveMsg('Already pushed — Lead #' + already[1])
+      } else if (timedOut) {
+        var check = await supabase.from('quotes').select('lms_ref').eq('id', savedId).single()
+        if (check.data && check.data.lms_ref) {
+          setLmsRef(check.data.lms_ref); setQuoteStatus('sent')
+          setSaveMsg('Pushed to LMS — Lead #' + check.data.lms_ref)
+        } else {
+          setSaveMsg('Error: LMS push timed out — check your connection before trying again')
+        }
+      } else {
+        setSaveMsg('Error: ' + (e.message || 'LMS push failed'))
+      }
     }
+    clearTimeout(timer)
     setPushing(false); setTimeout(function () { setSaveMsg('') }, 5000)
   }
   async function askAI() {
