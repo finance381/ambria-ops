@@ -75,7 +75,7 @@ var _savedFilters = {
   dept: '', expType: '', expSubType: '', venue: '', user: '', amountMin: '', amountMax: ''
 }
 
-function AllExpenses({ onBack, onOpenDetail, embedded, scopeDeptIds, glass, profile, isAdmin }) {
+function AllExpenses({ onBack, onOpenDetail, embedded, scopeDeptIds, glass, profile, isAdmin, onOpenOrderingSheet }) {
   var canMarkChecked = hasPerm(profile?.permsNew, 'finance.wallet.mark_checked')
   var canMarkEntered = hasPerm(profile?.permsNew, 'finance.wallet.mark_entered')
   var [checkingExpId, setCheckingExpId] = useState(null)
@@ -116,6 +116,45 @@ function AllExpenses({ onBack, onOpenDetail, embedded, scopeDeptIds, glass, prof
   var [deptOptions, setDeptOptions] = useState([])
   var [userOptions, setUserOptions] = useState([])
   var refData = useReferenceData()
+
+  // Gate mirrors ExpenseDetail.jsx's canOpenOrderingSheet exactly -- this is
+  // the "All" view, the one approvers/store staff actually land on, so it
+  // needs the same gate repeated here rather than only on the detail modal.
+  // Reads the sub-type's own ordering_sheet_enabled flag off refData's full
+  // (select('*')) expenseSubTypes cache -- not the embedded
+  // exp.expense_sub_types relation, which doesn't carry that column.
+  var canSeeOrderingSheetButton = !!onOpenOrderingSheet && hasPerm(profile?.permsNew, 'procurement.ordering_sheets')
+  var orderingSheetEnabledSubTypeIds = useMemo(function () {
+    var ids = {}
+    ;(refData.expenseSubTypes || []).forEach(function (s) { if (s.ordering_sheet_enabled) ids[s.id] = true })
+    return ids
+  }, [refData.expenseSubTypes])
+  // Whether a sheet already exists per expense (Create vs Open label) --
+  // batched per page load rather than once per card, same spirit as the
+  // _enteredByName/_checkedByName maps built in loadAllExps below.
+  var [orderingSheetExistsMap, setOrderingSheetExistsMap] = useState({})
+  useEffect(function () {
+    if (!canSeeOrderingSheetButton) return
+    var eligibleIds = allExps
+      .filter(function (exp) { return !exp.deleted_at && orderingSheetEnabledSubTypeIds[exp.expense_sub_type_id] })
+      .map(function (exp) { return exp.id })
+      .filter(function (id) { return !(id in orderingSheetExistsMap) })
+    if (eligibleIds.length === 0) return
+    var cancelled = false
+    supabase.from('ordering_sheets').select('expense_id').in('expense_id', eligibleIds).then(function (res) {
+      if (cancelled) return
+      var existing = {}
+      ;(res.data || []).forEach(function (r) { existing[r.expense_id] = true })
+      setOrderingSheetExistsMap(function (prev) {
+        var next = Object.assign({}, prev)
+        eligibleIds.forEach(function (id) { next[id] = !!existing[id] })
+        return next
+      })
+    })
+    return function () { cancelled = true }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allExps, canSeeOrderingSheetButton, orderingSheetEnabledSubTypeIds])
+
   var expTypeOptions = useMemo(function () {
     return refData.expenseTypes.filter(function (t) { return t.active }).slice().sort(byName)
   }, [refData.expenseTypes])
@@ -1007,20 +1046,37 @@ function AllExpenses({ onBack, onOpenDetail, embedded, scopeDeptIds, glass, prof
                     {(function () {
                       var hasAllocs = (exp.expense_allocations || []).length > 0
                       var hasSplit = (exp.payment_credit_paise || 0) > 0
-                      if (!hasAllocs && !hasSplit) return null
+                      var showOrderingSheetBtn = canSeeOrderingSheetButton && !exp.deleted_at &&
+                        orderingSheetEnabledSubTypeIds[exp.expense_sub_type_id]
+                      if (!hasAllocs && !hasSplit && !showOrderingSheetBtn) return null
                       var isExpanded = !!expandedIds[exp.id]
+                      var hasItemLines = !!(exp.metadata && Array.isArray(exp.metadata.item_receipts) && exp.metadata.item_receipts.length > 0)
+                      var sheetExists = orderingSheetExistsMap[exp.id]
                       return (
-                        <button type="button" onClick={function (ev) { toggleExpanded(exp.id, ev) }}
-                          aria-expanded={isExpanded}
-                          className="mt-3 inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-slate-200 bg-white text-[12px] font-bold text-slate-600 hover:border-indigo-300 hover:text-indigo-700 hover:bg-indigo-50 transition-colors">
-                          {/* One chevron that turns, rather than swapping a
-                              right-pointing glyph for a down-pointing one: the
-                              turn is the thing that says it is the same control
-                              in two states. */}
-                          <Icon name="chevronRight" size={13}
-                            className={"transition-transform duration-150 " + (isExpanded ? "rotate-90" : "")} />
-                          {isExpanded ? 'Hide details' : 'Allocation & payment details'}
-                        </button>
+                        <div className="mt-3 flex flex-wrap items-center gap-2">
+                          {(hasAllocs || hasSplit) && (
+                            <button type="button" onClick={function (ev) { toggleExpanded(exp.id, ev) }}
+                              aria-expanded={isExpanded}
+                              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-slate-200 bg-white text-[12px] font-bold text-slate-600 hover:border-indigo-300 hover:text-indigo-700 hover:bg-indigo-50 transition-colors">
+                              {/* One chevron that turns, rather than swapping a
+                                  right-pointing glyph for a down-pointing one: the
+                                  turn is the thing that says it is the same control
+                                  in two states. */}
+                              <Icon name="chevronRight" size={13}
+                                className={"transition-transform duration-150 " + (isExpanded ? "rotate-90" : "")} />
+                              {isExpanded ? 'Hide details' : 'Allocation & payment details'}
+                            </button>
+                          )}
+                          {showOrderingSheetBtn && (
+                            <button type="button" disabled={!hasItemLines}
+                              onClick={function (ev) { ev.stopPropagation(); onOpenOrderingSheet(exp.id) }}
+                              title={!hasItemLines ? 'Add item lines to this expense first' : ''}
+                              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-indigo-600 text-[12px] font-bold text-white hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors">
+                              <Icon name="fileText" size={13} />
+                              {sheetExists ? 'Open Ordering Sheet' : 'Create Ordering Sheet'}
+                            </button>
+                          )}
+                        </div>
                       )
                     })()}
                     {!!expandedIds[exp.id] && (function () {

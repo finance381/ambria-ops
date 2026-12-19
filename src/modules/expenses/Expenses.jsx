@@ -796,6 +796,7 @@ function Expenses({ profile, masterMode, inAdmin, deepLinkExpense, onDeepLinkHan
           isAdmin={isAdmin}
           scopeDeptIds={(isAdmin || isAuditor) ? null : (profile?.event_dept_ids || [])}
           onOpenDetail={function (exp) { openDetail(Object.assign({}, exp, { _fromAll: true })) }}
+          onOpenOrderingSheet={onNavigateToOrderingSheet}
         />
       )}
 
