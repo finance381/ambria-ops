@@ -450,6 +450,10 @@ function EventLedger(props) {
   // backDepth counts the steps this screen has put on the stack, so a control
   // that jumps several levels (Change date, Whole month) can unwind exactly
   // those and leave no stale step behind to eat a later back press.
+  // Bumped on every selectGroup call (including a reset to null) so a slow
+  // contract-pool fetch from an earlier click can never land after a newer
+  // click and overwrite its state -- see selectGroup's own guard below.
+  var pickSeq = useRef(0)
   var backDepth = useRef(0)
   function pushLedgerBack(fn) {
     backDepth.current += 1
@@ -470,9 +474,11 @@ function EventLedger(props) {
     selectGroup(g)
   }
 
-  function selectGroup(g) {
+  async function selectGroup(g) {
+    var seq = ++pickSeq.current
     if (!g) {
-      setEventId(''); setEventDetail(null); setBalance(null); setEntries([]); setPlateEvents([]); setCurrentEventIds([])
+      setEventId(''); setEventDetail(null); setBalance(null); setBalanceByContractList(null)
+      setEntries([]); setPlateEvents([]); setCurrentEventIds([]); setContractGroup(null)
       return
     }
     setTab('overview')
@@ -480,14 +486,100 @@ function EventLedger(props) {
     resetTxnView()
     setEventId(String(g.event_ids[0]))  // legacy anchor: any contract in this group
     setEventDetail(g.contracts[0])
-    setCurrentEventIds(g.event_ids)
-    loadBalance(g.event_ids)
-    loadEntries(g.event_ids)
-    loadPlateEvents(g.event_ids)
     // The row you pressed was halfway down the day's list, and the page keeps
     // that scroll when the detail replaces it — so the event opened on its
     // middle. It starts at its own top, on the frame after it has rendered.
     window.requestAnimationFrame(function () { window.scrollTo(0, 0) })
+
+    // _buildGroups only pools this one calendar cell (same client+date+venue+
+    // session) -- right for which department chips show here, but a
+    // multi-function contract (e.g. Kamal's Decor contract 00342: Engagement
+    // 30 Nov, Haldi + Wedding 1 Dec) has its sibling functions sitting in
+    // OTHER cells entirely, since each has its own function_date/session. Left
+    // at g.event_ids alone, Transactions/Financials/Plates here would only
+    // ever see this one date's rows, so money logged against a sibling date
+    // looks missing when you open that other date instead (QA: Haldi showing
+    // "No entries" for a transaction actually lodged against Engagement).
+    var withContract = g.contracts.filter(function (c) { return c.contract_no })
+    if (withContract.length === 0) {
+      setContractGroup(null)
+      setCurrentEventIds(g.event_ids)
+      loadBalance(g.event_ids)
+      loadEntries(g.event_ids)
+      loadPlateEvents(g.event_ids)
+      return
+    }
+
+    // Same contract_no+department pooling as the propEventId effect above --
+    // one pool per distinct department present in this cell (never flattened
+    // together before dedup, or two departments that happen to share this
+    // exact date+venue+session would collide and one would silently vanish --
+    // see _pickCanonical/_groupKey). Reconciled through fetchBalanceRows/
+    // applyBalance exactly like that effect too: loadBalance's plain per-id
+    // SUM would restate the contract-level Agreed/Tax fields once per
+    // function instead of once per contract (see reconcileContractPool's own
+    // note on why) -- across Kamal's 3-function contract that triple-counted
+    // Agreed and Pending.
+    setEntriesLoading(true)
+    setBalanceLoading(true)
+    var pools = await Promise.all(withContract.map(function (c) {
+      return supabase.from('events').select(EVT_COLS)
+        .eq('contract_no', c.contract_no).eq('department', c.department).is('merged_into_id', null)
+        .then(function (res) { return (res.data && res.data.length > 0) ? res.data : [c] })
+    }))
+    if (pickSeq.current !== seq) return  // a newer click already moved on
+
+    // A sibling department present in this cell but with no contract_no yet
+    // (tentative) stays visible too, as its own singleton pool.
+    g.contracts.filter(function (c) { return !c.contract_no }).forEach(function (c) { pools.push([c]) })
+
+    // contractGroup.contracts/all_contracts built the same way
+    // _buildContractGroup does (one canonical row per distinct function,
+    // picked within its own department's pool, never across pools) -- so
+    // sibling transactions still resolve a department chip and a receipt
+    // still prints its own function's date, exactly like the propEventId path.
+    var allCanonical = []
+    var allContracts = []
+    var allEntryIds = []
+    pools.forEach(function (pool) {
+      var canonicalByKey = _pickCanonical(pool)
+      Object.keys(canonicalByKey).forEach(function (k) { allCanonical.push(canonicalByKey[k]) })
+      pool.forEach(function (e) {
+        if (allEntryIds.indexOf(e.id) === -1) { allEntryIds.push(e.id); allContracts.push(e) }
+      })
+    })
+    allCanonical.sort(function (a, b) {
+      var d = new Date(a.function_date || 0) - new Date(b.function_date || 0)
+      return d !== 0 ? d : _deptOrder(a.department) - _deptOrder(b.department)
+    })
+    // Deliberately NOT re-pointing eventId/eventDetail at the contract's
+    // earliest function here (unlike the propEventId path, which always
+    // anchors on contracts[0]) -- on the calendar the user clicked a specific
+    // function, and the Overview header should keep showing that one, not
+    // jump to an earlier sibling once the pool fetch resolves. The pre-await
+    // setEventId/setEventDetail(g.contracts[0]) above already cover it.
+    var primary = allCanonical[0] || g.contracts[0]
+    setCurrentEventIds(allEntryIds)
+    setContractGroup({
+      key: 'contract:' + (primary.contract_no || primary.id),
+      contracts: allCanonical,
+      all_contracts: allContracts,
+      event_ids: allEntryIds,
+      event_name: primary.event_name,
+      client_name: primary.client_name,
+      venue_name: primary.venue_name,
+      location: primary.location,
+      session: primary.session,
+      function_date: primary.function_date,
+    })
+
+    loadEntries(allEntryIds)
+    loadPlateEvents(allEntryIds)
+    var byIdP = fetchBalanceRows(pools)
+    byIdP.then(function (byId) {
+      if (pickSeq.current !== seq) return
+      applyBalance(byId, pools.map(function (p) { return { pool: p, lmsRows: [] } }))
+    })
   }
 
   useEffect(function () {
