@@ -815,6 +815,24 @@ function ExpenseDetail({ exp, profile, isAdmin, isDeptApprover, inAdmin, onBack,
         {exp.events?.event_name && <Row label="Event" value={exp.events.event_name} />}
         {exp.events?.function_date && <Row label="Event Date" value={formatDate(exp.events.function_date)} />}
         {exp.events?.venue_name && <Row label="Venue" value={exp.events.venue_name} />}
+        {/* Item-purchase expenses aren't anchored to an event, so they carry
+            their own venue instead -- same "items go to venue" value
+            OrderingSheetForm.jsx's own auto-fill reads (first item receipt's
+            venue_id, else the one distinct allocation venue). Skipped when
+            an event's own venue is already shown above, so a future expense
+            that somehow has both never shows "Venue" twice. */}
+        {!exp.events?.venue_name && (function () {
+          var receipts = (exp.metadata && Array.isArray(exp.metadata.item_receipts)) ? exp.metadata.item_receipts : []
+          var vId = receipts.length && receipts[0].venue_id != null ? receipts[0].venue_id : null
+          if (vId == null) {
+            var allocVenueIds = Array.from(new Set((allocations || []).map(function (a) { return a.venue_id }).filter(function (v) { return v != null })))
+            if (allocVenueIds.length === 1) vId = allocVenueIds[0]
+          }
+          if (vId == null) return null
+          var v = (refData.venues || []).find(function (x) { return x.id === vId })
+          if (!v) return null
+          return <Row label="Venue" value={(v.code ? v.code + ' — ' : '') + v.name} />
+        })()}
         {exp.events?.pax > 0 && <Row label="Pax" value={exp.events.pax} />}
         {exp.expense_sub_types?.extra_fields && exp.expense_sub_types.extra_fields.map(function (field) {
           var val = (exp.metadata && exp.metadata[field.key]) || exp[field.key] || null

@@ -1947,7 +1947,7 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId, prefill }) {
           </div>
           <div>
             <label className={LABEL}>Function date (optional)</label>
-            <EventDatePicker value={functionDate} placeholder="Select a function's date" collapsible plain includePast
+            <EventDatePicker value={functionDate} placeholder="Select a function's date" collapsible includePast
               onChange={function (v) { setFunctionDate(v) }} />
           </div>
           {!functionDate ? null : contractsLoading ? (

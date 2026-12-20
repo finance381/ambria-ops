@@ -474,7 +474,7 @@ function OrderingSheetForm({ profile, expenseId, sheetId, onCancel, onSaved }) {
         <div>
           <label className={LABEL}>Function (optional)</label>
           <div className={lockedCls}>
-            <EventDatePicker value={functionDate} placeholder="Select a function's date" collapsible plain includePast
+            <EventDatePicker value={functionDate} placeholder="Select a function's date" collapsible includePast
               onChange={function (v) { setFunctionDate(v); setEventId(''); setFunctionLabel(''); loadEventsByDate(v) }} />
           </div>
           {functionDate && (eventsLoading ? (
