@@ -1046,11 +1046,17 @@ function AllExpenses({ onBack, onOpenDetail, embedded, scopeDeptIds, glass, prof
                     {(function () {
                       var hasAllocs = (exp.expense_allocations || []).length > 0
                       var hasSplit = (exp.payment_credit_paise || 0) > 0
-                      var showOrderingSheetBtn = canSeeOrderingSheetButton && !exp.deleted_at &&
+                      var hasItemLines = !!(exp.metadata && Array.isArray(exp.metadata.item_receipts) && exp.metadata.item_receipts.length > 0)
+                      // Hidden rather than shown-disabled when there are no
+                      // item lines -- there's nothing a user could do about
+                      // it from this list card (unlike ExpenseDetail.jsx's
+                      // own button, which stays visible-but-disabled since
+                      // that screen already shows the empty item list right
+                      // above it).
+                      var showOrderingSheetBtn = canSeeOrderingSheetButton && !exp.deleted_at && hasItemLines &&
                         orderingSheetEnabledSubTypeIds[exp.expense_sub_type_id]
                       if (!hasAllocs && !hasSplit && !showOrderingSheetBtn) return null
                       var isExpanded = !!expandedIds[exp.id]
-                      var hasItemLines = !!(exp.metadata && Array.isArray(exp.metadata.item_receipts) && exp.metadata.item_receipts.length > 0)
                       var sheetExists = orderingSheetExistsMap[exp.id]
                       return (
                         <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -1068,10 +1074,9 @@ function AllExpenses({ onBack, onOpenDetail, embedded, scopeDeptIds, glass, prof
                             </button>
                           )}
                           {showOrderingSheetBtn && (
-                            <button type="button" disabled={!hasItemLines}
+                            <button type="button"
                               onClick={function (ev) { ev.stopPropagation(); onOpenOrderingSheet(exp.id) }}
-                              title={!hasItemLines ? 'Add item lines to this expense first' : ''}
-                              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-indigo-600 text-[12px] font-bold text-white hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors">
+                              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-indigo-600 text-[12px] font-bold text-white hover:bg-indigo-700 transition-colors">
                               <Icon name="fileText" size={13} />
                               {sheetExists ? 'Open Ordering Sheet' : 'Create Ordering Sheet'}
                             </button>
