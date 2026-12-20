@@ -875,109 +875,95 @@ function AllExpenses({ onBack, onOpenDetail, embedded, scopeDeptIds, glass, prof
               </div>
             </div>
             {filtersOpen && (
-              <div className={(glass ? "ambria-glass-card" : "bg-white border border-slate-200 shadow-[0_1px_2px_rgba(15,23,42,0.05)]") + " rounded-2xl p-3.5 space-y-3.5"}>
-                <div>
-                  <label className="block text-[10.5px] font-bold uppercase tracking-[0.08em] text-slate-500 mb-1.5">Status</label>
-                  {/* Six statuses as an even three-by-two grid. Wrapping by
-                      width put four on the first row and two stranded on the
-                      second, each chip its own size, which read as a list
-                      that had run out of room rather than a set of choices. */}
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {['', 'recorded', 'acknowledged', 'flagged', 'deducted', 'deleted'].map(function (s) {
-                      // Never trust the map for the visible text: a status with
-                      // no entry used to render a chip with nothing in it.
-                      var label = s ? (APPROVAL_STATUS_LABELS[s] || (s.charAt(0).toUpperCase() + s.slice(1))) : 'All'
-                      return (
-                        <button key={s} onClick={function () { setAllExpStatus(s === allExpStatus ? '' : s) }}
-                          className={"h-8 min-w-0 px-2 truncate text-[11px] font-semibold rounded-full border transition-colors " +
-                            (allExpStatus === s ? "bg-slate-900 border-slate-900 text-white" : "bg-white border-slate-300 text-slate-600 hover:bg-slate-50 hover:text-slate-900")}>
-                          {label}
-                        </button>
-                      )
-                    })}
-                  </div>
+              <div className={(glass ? "ambria-glass-card" : "bg-white border border-slate-200 shadow-[0_1px_2px_rgba(15,23,42,0.05)]") + " rounded-2xl p-3 space-y-2.5"}>
+                {/* Line 1: status, sized to its own label -- a three-by-two
+                    grid stretched to the full panel width turned a word like
+                    "Acknowledged" into a pill wide enough to read as empty
+                    space around it. */}
+                <div className="flex flex-wrap items-center gap-1.5 pb-2.5 border-b border-slate-100">
+                  {['', 'recorded', 'acknowledged', 'flagged', 'deducted', 'deleted'].map(function (s) {
+                    // Never trust the map for the visible text: a status with
+                    // no entry used to render a chip with nothing in it.
+                    var label = s ? (APPROVAL_STATUS_LABELS[s] || (s.charAt(0).toUpperCase() + s.slice(1))) : 'All'
+                    return (
+                      <button key={s} onClick={function () { setAllExpStatus(s === allExpStatus ? '' : s) }}
+                        className={"h-8 px-3 whitespace-nowrap text-[11.5px] font-semibold rounded-full border transition-colors " +
+                          (allExpStatus === s ? "bg-slate-900 border-slate-900 text-white" : "bg-white border-slate-300 text-slate-600 hover:bg-slate-50 hover:text-slate-900")}>
+                        {label}
+                      </button>
+                    )
+                  })}
                   {allExpStatus === 'acknowledged' && (
-                    <div className="mt-2">
-                      <label className="block text-[10.5px] font-bold uppercase tracking-[0.08em] text-slate-500 mb-1.5">Acknowledged on</label>
-                      <EventDatePicker value={ackDateFilter} onChange={setAckDateFilter} collapsible includePast plain />
+                    <div className="w-[160px]">
+                      <EventDatePicker value={ackDateFilter} onChange={setAckDateFilter} collapsible includePast plain placeholder="Acknowledged on" />
                     </div>
                   )}
                 </div>
-                {userOptions.length > 0 && (
-                  <div>
-                    <label className="block text-[10.5px] font-bold uppercase tracking-[0.08em] text-slate-500 mb-1.5">User</label>
-                    <FilterDropdown value={userFilter} placeholder="All users"
-                      options={userOptions.map(function (u) { return { label: u.name || '—', value: String(u.id) } })}
-                      onChange={setUserFilter} />
-                  </div>
-                )}
-                {/* Department narrows Type, which narrows Sub-type, so the one
-                    that drives the other two spans the row and they sit under
-                    it. Sub-type used to take half a row on its own and leave a
-                    hole beside it. */}
-                <div className="space-y-3">
-                  <div>
-                    <label className="block text-[10.5px] font-bold uppercase tracking-[0.08em] text-slate-500 mb-1.5">Department</label>
-                    <FilterDropdown value={deptFilter} placeholder="All departments"
+
+                {/* Line 2: every other filter, one wrapping row -- each field
+                    a fixed, content-sized width (the FilterDropdown/
+                    EventDatePicker trigger underneath is itself w-full, so it
+                    sizes to whatever its own wrapper gives it) instead of the
+                    old flex-1/w-full stretch that filled the whole row. */}
+                <div className="flex flex-wrap items-center gap-2">
+                  {userOptions.length > 0 && (
+                    <div className="w-[150px]">
+                      <FilterDropdown value={userFilter} placeholder="All users" compact
+                        options={userOptions.map(function (u) { return { label: u.name || '—', value: String(u.id) } })}
+                        onChange={setUserFilter} />
+                    </div>
+                  )}
+                  <div className="w-[160px]">
+                    <FilterDropdown value={deptFilter} placeholder="All departments" compact
                       options={deptOptions.map(function (d) { return { label: d.name, value: String(d.id) } })}
                       onChange={function (v) { setDeptFilter(v); setExpTypeFilter(''); setExpSubTypeFilter('') }} />
                   </div>
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <div>
-                      <label className="block text-[10.5px] font-bold uppercase tracking-[0.08em] text-slate-500 mb-1.5">Type</label>
-                      <FilterDropdown value={expTypeFilter} placeholder="All types"
-                        options={typesForDept.map(function (t) { return { label: t.name, value: String(t.id) } })}
-                        onChange={function (v) { setExpTypeFilter(v); setExpSubTypeFilter('') }} />
-                    </div>
-                    <div className={expTypeFilter ? '' : 'opacity-50 pointer-events-none'}>
-                      <label className="block text-[10.5px] font-bold uppercase tracking-[0.08em] text-slate-500 mb-1.5">Sub-type</label>
-                      <FilterDropdown value={expSubTypeFilter} placeholder={expTypeFilter ? 'All sub-types' : 'Pick a type'}
-                        options={subTypesForType.map(function (s) { return { label: s.name, value: String(s.id) } })}
-                        onChange={setExpSubTypeFilter} />
-                    </div>
+                  <div className="w-[190px]">
+                    <FilterDropdown value={expTypeFilter} placeholder="All types" compact
+                      options={typesForDept.map(function (t) { return { label: t.name, value: String(t.id) } })}
+                      onChange={function (v) { setExpTypeFilter(v); setExpSubTypeFilter('') }} />
                   </div>
-                  <div>
-                    <label className="block text-[10.5px] font-bold uppercase tracking-[0.08em] text-slate-500 mb-1.5">Venue</label>
-                    <FilterDropdown value={venueFilter} placeholder="All venues"
+                  <div className={"w-[150px] " + (expTypeFilter ? '' : 'opacity-50 pointer-events-none')}>
+                    <FilterDropdown value={expSubTypeFilter} placeholder={expTypeFilter ? 'All sub-types' : 'Pick a type'} compact
+                      options={subTypesForType.map(function (s) { return { label: s.name, value: String(s.id) } })}
+                      onChange={setExpSubTypeFilter} />
+                  </div>
+                  <div className="w-[170px]">
+                    <FilterDropdown value={venueFilter} placeholder="All venues" compact
                       options={venueOptions.map(function (v) { return { label: v.code + ' — ' + v.name, value: String(v.id) } })}
                       onChange={setVenueFilter} />
                   </div>
-                </div>
 
-                {/* The two ranges, on a rule of their own: everything above
-                    picks one value from a list, these two bracket it. */}
-                <div className="pt-3 border-t border-slate-200 space-y-3">
-                  <div>
-                    <label className="block text-[10.5px] font-bold uppercase tracking-[0.08em] text-slate-500 mb-1.5">Amount (pts)</label>
-                    <div className="flex items-center gap-2">
-                      <input type="number" min="0" step="any" inputMode="decimal" value={amountMin}
-                        onChange={function (e) { setAmountMin(e.target.value) }}
-                        placeholder="Min"
-                        className="w-full px-3 py-2.5 bg-white border border-slate-300 rounded-xl text-[13px] text-slate-900 tabular-nums placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 transition-shadow"
-                        style={{ fontSize: '16px' }} />
-                      <span className="shrink-0 text-slate-400"><Icon name="minus" size={12} /></span>
-                      <input type="number" min="0" step="any" inputMode="decimal" value={amountMax}
-                        onChange={function (e) { setAmountMax(e.target.value) }}
-                        placeholder="Max"
-                        className="w-full px-3 py-2.5 bg-white border border-slate-300 rounded-xl text-[13px] text-slate-900 tabular-nums placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 transition-shadow"
-                        style={{ fontSize: '16px' }} />
-                    </div>
+                  <span aria-hidden="true" className="w-px h-6 bg-slate-200 mx-0.5" />
+
+                  <div className="flex items-center gap-1.5">
+                    <input type="number" min="0" step="any" inputMode="decimal" value={amountMin}
+                      onChange={function (e) { setAmountMin(e.target.value) }}
+                      placeholder="Min pts"
+                      className="w-[92px] px-2.5 py-2 bg-white border border-slate-300 rounded-xl text-[13px] text-slate-900 tabular-nums placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 transition-shadow"
+                      style={{ fontSize: '16px' }} />
+                    <span className="shrink-0 text-slate-400"><Icon name="minus" size={12} /></span>
+                    <input type="number" min="0" step="any" inputMode="decimal" value={amountMax}
+                      onChange={function (e) { setAmountMax(e.target.value) }}
+                      placeholder="Max pts"
+                      className="w-[92px] px-2.5 py-2 bg-white border border-slate-300 rounded-xl text-[13px] text-slate-900 tabular-nums placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 transition-shadow"
+                      style={{ fontSize: '16px' }} />
                   </div>
-                  <div>
-                    <label className="block text-[10.5px] font-bold uppercase tracking-[0.08em] text-slate-500 mb-1.5">Date</label>
-                    {/* The app's own picker rather than <input type="date">:
-                        the native control prints mm/dd/yyyy or dd/mm/yyyy at
-                        the browser's whim, in its own typeface, and no CSS
-                        changes either. `plain` drops the event dots and the
-                        venue legend, which mean nothing to an expense date. */}
-                    <div className="flex items-center gap-2">
-                      <div className="flex-1 min-w-0">
-                        <EventDatePicker value={allExpFrom} onChange={setAllExpFrom} collapsible includePast plain />
-                      </div>
-                      <span className="shrink-0 text-slate-400"><Icon name="minus" size={12} /></span>
-                      <div className="flex-1 min-w-0">
-                        <EventDatePicker value={allExpTo} onChange={setAllExpTo} collapsible includePast plain />
-                      </div>
+
+                  <span aria-hidden="true" className="w-px h-6 bg-slate-200 mx-0.5" />
+
+                  {/* The app's own picker rather than <input type="date">:
+                      the native control prints mm/dd/yyyy or dd/mm/yyyy at
+                      the browser's whim, in its own typeface, and no CSS
+                      changes either. `plain` drops the event dots and the
+                      venue legend, which mean nothing to an expense date. */}
+                  <div className="flex items-center gap-1.5">
+                    <div className="w-[136px]">
+                      <EventDatePicker value={allExpFrom} onChange={setAllExpFrom} collapsible includePast plain placeholder="From date" />
+                    </div>
+                    <span className="shrink-0 text-slate-400"><Icon name="minus" size={12} /></span>
+                    <div className="w-[136px]">
+                      <EventDatePicker value={allExpTo} onChange={setAllExpTo} collapsible includePast plain placeholder="To date" />
                     </div>
                   </div>
                 </div>
