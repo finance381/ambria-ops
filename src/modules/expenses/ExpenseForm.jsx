@@ -1808,6 +1808,13 @@ function ExpenseForm({ profile, walletBalance, editExp, onDone, inAdmin, onCance
         }
         if (computeItemsTotal(e) <= 0) return 'Entry ' + (i + 1) + ': Items total must be > 0'
         if (Number(e.amount) < computeItemsTotal(e)) return 'Entry ' + (i + 1) + ': Amount can\'t be less than the items total'
+        // Left blank ("Unassigned") too often in practice to stay optional --
+        // without it neither the Expense Detail page nor the Ordering Sheet
+        // auto-fill have a venue to show. Skipped once the items are already
+        // locked (stock received): an older entry that predates this
+        // requirement can still be edited without being retroactively blocked
+        // on a venue the store receiver already assigned at receipt time.
+        if (!e.itemsStructureLocked && !e.itemsVenueId) return 'Entry ' + (i + 1) + ': Select a venue for these items'
       }
       var hasExistingReceipt = isEditing && existingReceipts.some(function (p) { return removedReceipts.indexOf(p) === -1 })
       if (e.receiptFiles.length === 0 && !e.audioBlob && !hasExistingReceipt) {
@@ -1879,8 +1886,12 @@ function ExpenseForm({ profile, walletBalance, editExp, onDone, inAdmin, onCance
         for (var i = 0; i < e.items.length; i++) {
           if (!isItemComplete(e.items[i])) { bad = i; break }
         }
-        if (bad === -1) return e
-        return Object.assign({}, e, { _editingItemIdx: bad, _panel: 'items' })
+        // All item lines can be complete while the venue above them is still
+        // blank -- that's its own blocker (see validateEntries), and it only
+        // lives on the Items panel, so bring that panel forward for it too.
+        var missingVenue = !e.itemsStructureLocked && !e.itemsVenueId
+        if (bad === -1 && !missingVenue) return e
+        return Object.assign({}, e, bad === -1 ? { _panel: 'items' } : { _editingItemIdx: bad, _panel: 'items' })
       })
     })
   }
@@ -2988,11 +2999,11 @@ function ExpenseForm({ profile, walletBalance, editExp, onDone, inAdmin, onCance
 
                             {entry.isItemPurchase && (
                               <div className="mt-3">
-                                <label htmlFor={'items-venue-' + idx} className="block text-[11px] font-semibold text-slate-600 mb-1">These items go to venue <span className="text-slate-500">(optional — Unassigned if left blank)</span></label>
+                                <label htmlFor={'items-venue-' + idx} className="block text-[11px] font-semibold text-slate-600 mb-1">These items go to venue</label>
                                 <SmartSelect id={'items-venue-' + idx} value={entry.itemsVenueId} disabled={entry.itemsStructureLocked}
                                   onChange={function (e) { updateEntry(idx, 'itemsVenueId', e.target.value) }}
                                   className="w-full px-3 py-2.5 bg-white border border-slate-200 rounded-xl text-[13px] text-slate-900 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 hover:border-slate-300 disabled:bg-slate-50 disabled:text-slate-400" style={{ fontSize: '16px' }}>
-                                  <option value="">No venue (Unassigned)</option>
+                                  <option value="">Select venue...</option>
                                   {venues.map(function (v) { return <option key={v.id} value={String(v.id)}>{(v.code ? v.code + ' — ' : '') + v.name}</option> })}
                                 </SmartSelect>
                               </div>
