@@ -348,6 +348,26 @@ serve(async (req) => {
   })
   if (allocations.length === 0) return json([], 200)
 
+  // The event each LINE is for: the allocation's own event (a Period bill
+  // sets it per line and leaves the bill's event_id empty), falling back to
+  // the bill's event. Sent with its contract's details so a consumer can tell
+  // which function -- and which department's contract -- a line sits on
+  // (Decor Studio drops lines whose event is on an Entertainment contract).
+  const lineEventId = (a: any) => {
+    const parent = expenseById[a.expense_id]
+    return a.event_id != null ? a.event_id : (parent ? parent.event_id : null)
+  }
+  const lineEventIds = [...new Set(allocations.map(lineEventId).filter((id: any) => id != null).map((id: any) => String(id)))]
+  const lineEventById: Record<string, any> = {}
+  if (lineEventIds.length > 0) {
+    const { data: lineEvents, error: lineEvErr } = await supa
+      .from("events")
+      .select("id, contract_no, department, event_name, session, function_date, venue_name")
+      .in("id", lineEventIds.map(Number))
+    if (lineEvErr) return json({ error: lineEvErr.message }, 500)
+    ;(lineEvents || []).forEach((e: any) => { lineEventById[String(e.id)] = e })
+  }
+
   // Every UUID actor column on expenses, resolved to a name the same way
   // loggedBy (expenses.user_id) already was -- raw UUIDs aren't useful to a
   // consumer with no access to our profiles table.
@@ -439,6 +459,24 @@ serve(async (req) => {
       eventId: exp.event_id,
       extraEventIds: exp.extra_event_ids,
       metadata: exp.metadata,
+
+      // This line's own event (see lineEventId above) and its contract.
+      ...(() => {
+        const id = lineEventId(a)
+        const ev = id != null ? lineEventById[String(id)] : null
+        return {
+          allocationEventId: id ?? null,
+          eventLmsDepartment: ev ? ev.department : null,
+          eventContractNo: ev ? ev.contract_no : null,
+          eventName: ev ? ev.event_name : null,
+          eventSession: ev ? ev.session : null,
+          eventDate: ev ? ev.function_date : null,
+          venueName: ev ? ev.venue_name : null,
+          // Pulled in from another department's contract of the same
+          // function (the sibling rule above), not this contract's own.
+          viaSiblingContract: id != null && !ownIdStrSet.has(String(id)),
+        }
+      })(),
       // expenses.expense_type_id/expense_sub_type_id are separate columns
       // from the allocation's own (above) -- kept distinct rather than
       // guessing they mean the same thing.
