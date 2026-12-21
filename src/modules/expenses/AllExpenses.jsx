@@ -75,6 +75,27 @@ var _savedFilters = {
   dept: '', expType: '', expSubType: '', venue: '', user: '', amountMin: '', amountMax: ''
 }
 
+// The last list shown, per filter set -- coming back to this screen (after
+// opening an expense, or switching tabs) paints it at once instead of a blank
+// "Loading..." while the same page is fetched again; the fresh fetch still
+// runs and replaces it quietly.
+var _listCache = { key: null, rows: [], hasMore: false, total: 0, count: 0 }
+
+// Everyone's names, asked once per session. The list used to wait for its
+// page and only then ask get_profile_names for that page's people -- a second
+// round trip on every load. This one starts with the page instead, and the
+// per-page call is left only for someone it doesn't know.
+var _namesPromise = null
+function allProfileNames() {
+  if (!_namesPromise) {
+    _namesPromise = supabase.rpc('fn_profile_names').then(function (res) {
+      if (res.error) { _namesPromise = null; return [] }
+      return res.data || []
+    })
+  }
+  return _namesPromise
+}
+
 function AllExpenses({ onBack, onOpenDetail, embedded, scopeDeptIds, glass, profile, isAdmin, onOpenOrderingSheet }) {
   var canMarkChecked = hasPerm(profile?.permsNew, 'finance.wallet.mark_checked')
   var canMarkEntered = hasPerm(profile?.permsNew, 'finance.wallet.mark_entered')
@@ -87,8 +108,8 @@ function AllExpenses({ onBack, onOpenDetail, embedded, scopeDeptIds, glass, prof
     if (ev) ev.stopPropagation()
     setExpandedIds(function (prev) { var next = Object.assign({}, prev); next[id] = !next[id]; return next })
   }
-  var [allExps, setAllExps] = useState([])
-  var [allExpHasMore, setAllExpHasMore] = useState(false)
+  var [allExps, setAllExps] = useState(function () { return _listCache.rows })
+  var [allExpHasMore, setAllExpHasMore] = useState(function () { return _listCache.hasMore })
   var [allExpStatus, setAllExpStatus] = useState(function () { return _savedFilters.status })
   var [allExpFrom, setAllExpFrom] = useState(function () { return _savedFilters.from })
   var [allExpTo, setAllExpTo] = useState(function () { return _savedFilters.to })
@@ -99,8 +120,8 @@ function AllExpenses({ onBack, onOpenDetail, embedded, scopeDeptIds, glass, prof
   var [allExpSearchD, setAllExpSearchD] = useState(function () { return _savedFilters.search })
   var [allExpLoading, setAllExpLoading] = useState(false)
   var [allExpLoadingMore, setAllExpLoadingMore] = useState(false)
-  var [allExpFullTotal, setAllExpFullTotal] = useState(0)
-  var [allExpFullCount, setAllExpFullCount] = useState(0)
+  var [allExpFullTotal, setAllExpFullTotal] = useState(function () { return _listCache.total })
+  var [allExpFullCount, setAllExpFullCount] = useState(function () { return _listCache.count })
   var [pdfBusy, setPdfBusy] = useState(false)
   // Filter panel state
   var [filtersOpen, setFiltersOpen] = useState(function () { return _savedFilters.filtersOpen })
@@ -182,6 +203,12 @@ function AllExpenses({ onBack, onOpenDetail, embedded, scopeDeptIds, glass, prof
     return function () { clearTimeout(timer) }
   }, [allExpSearch])
 
+  // Keeps the cached list in step with edits made on it (Checked/Entered
+  // toggles, Load more), so coming back never paints an older state first.
+  useEffect(function () {
+    if (_listCache.key && !allExpLoading) { _listCache.rows = allExps; _listCache.hasMore = allExpHasMore }
+  }, [allExps, allExpHasMore, allExpLoading])
+
   // Every fresh load takes a number; a response that comes back after a newer
   // load has started is dropped. Without it a slow search ("moti") finishing
   // after the box was cleared overwrote the full list with its results.
@@ -201,10 +228,10 @@ function AllExpenses({ onBack, onOpenDetail, embedded, scopeDeptIds, glass, prof
     // user read their own row, and this filter needs everyone.
     Promise.all([
       supabase.from('departments').select('id, name').eq('active', true).order('name'),
-      supabase.rpc('fn_profile_names'),
+      allProfileNames(),
     ]).then(function (res) {
       setDeptOptions(res[0].data || [])
-      setUserOptions((res[1].data || []).slice().sort(function (a, b) { return (a.name || '').localeCompare(b.name || '') }))
+      setUserOptions((res[1] || []).slice().sort(function (a, b) { return (a.name || '').localeCompare(b.name || '') }))
     })
   }, [])
 
@@ -242,7 +269,14 @@ function AllExpenses({ onBack, onOpenDetail, embedded, scopeDeptIds, glass, prof
     var seq = append ? loadSeqRef.current : ++loadSeqRef.current
     function stale() { return seq !== loadSeqRef.current }
     var offset = append ? allExps.length : 0
+    var cacheKey = JSON.stringify([allExpStatus, allExpFrom, allExpTo, ackDateFilter, allExpSearchD, deptFilter, expTypeFilter, expSubTypeFilter, venueFilter, userFilter, amountMin, amountMax, (scopeDeptIds || []).join(',')])
+    var namesP = allProfileNames()
     if (append) setAllExpLoadingMore(true)
+    else if (_listCache.key === cacheKey && _listCache.rows.length > 0) {
+      // Same filters as the list already on screen: keep it, refresh quietly.
+      setAllExps(_listCache.rows); setAllExpHasMore(_listCache.hasMore)
+      setAllExpFullTotal(_listCache.total); setAllExpFullCount(_listCache.count)
+    }
     else setAllExpLoading(true)
 
     var hasScope = scopeDeptIds && scopeDeptIds.length > 0
@@ -300,11 +334,13 @@ function AllExpenses({ onBack, onOpenDetail, embedded, scopeDeptIds, glass, prof
       pushId(r.checked_by)
     })
     var aMap = {}
-    if (aUserIds.length > 0) {
-      var { data: aNames } = await supabase.rpc('get_profile_names', { p_ids: aUserIds })
-      if (stale()) { if (append) setAllExpLoadingMore(false); return }
+    ;(await namesP).forEach(function (n) { aMap[n.id] = n.name })
+    var unknownIds = aUserIds.filter(function (id) { return !(id in aMap) })
+    if (unknownIds.length > 0) {
+      var { data: aNames } = await supabase.rpc('get_profile_names', { p_ids: unknownIds })
       ;(aNames || []).forEach(function (n) { aMap[n.id] = n.name })
     }
+    if (stale()) { if (append) setAllExpLoadingMore(false); return }
     rows = rows.map(function (r) {
       return Object.assign({}, r, {
         profiles: { name: aMap[r.user_id] || null },
@@ -320,6 +356,7 @@ function AllExpenses({ onBack, onOpenDetail, embedded, scopeDeptIds, glass, prof
       setAllExps(function (prev) { return prev.concat(rows) })
     } else {
       setAllExps(rows)
+      _listCache = { key: cacheKey, rows: rows, hasMore: hasMore, total: _listCache.key === cacheKey ? _listCache.total : 0, count: _listCache.key === cacheKey ? _listCache.count : 0 }
     }
     setAllExpHasMore(hasMore)
     setAllExpLoading(false)
@@ -346,6 +383,7 @@ function AllExpenses({ onBack, onOpenDetail, embedded, scopeDeptIds, glass, prof
         var full = (totalRes.data || []).reduce(function (s, r) { return s + (isReturn(r) ? -(r.amount_paise || 0) : (r.amount_paise || 0)) }, 0)
         setAllExpFullTotal(full)
         setAllExpFullCount(totalRes.count || 0)
+        if (_listCache.key === cacheKey) { _listCache.total = full; _listCache.count = totalRes.count || 0 }
       }
     }
   }
@@ -1172,8 +1210,11 @@ function AllExpenses({ onBack, onOpenDetail, embedded, scopeDeptIds, glass, prof
                   {/* The check belongs to the figure, not to the row's label
                       line — among the status chips it read as one more thing
                       describing the bill rather than the verdict on it. */}
-                  <span className="shrink-0 text-right">
-                    <span className="block text-[15.5px] font-bold text-slate-900 tabular-nums">
+                  {/* Fixed width, so the description box beside it ends at the
+                      same place on every card -- sized to the figure, "500 pts"
+                      and "46,262 pts" left boxes of different lengths. */}
+                  <span className="shrink-0 w-[7.5rem] sm:w-40 text-right">
+                    <span className="block text-[15.5px] font-bold text-slate-900 tabular-nums break-words">
                       {formatPoints(exp.amount_paise)}
                     </span>
                     {!exp.deleted_at && (exp.tally_entered_by || canMarkEntered) && (
