@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useRef, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import { supabase } from '../lib/supabase'
 import ExpenseDetail from '../modules/expenses/ExpenseDetail'
@@ -9,9 +9,30 @@ var EXPENSE_DETAIL_SELECT = 'id, user_id, batch_id, expense_type_id, expense_sub
 // Shared "click an expense-linked ledger row → open the ExpenseDetail overlay"
 // behavior, used by every ledger tab except Cost Transfers (which has no
 // single underlying expense to open).
+//
+// The open/closed state lives in ExpenseDetailHost below, not in the hook.
+// Kept in the hook it sat in the page that called it, so opening or closing an
+// expense re-rendered that whole page (the Event Ledger rebuilds its calendar
+// and transaction list every render), and switching to the next expense
+// stalled. Now only the overlay re-renders.
 export function useExpenseDetailModal(profile, isAdmin, onRefresh, onNavigateToExpenses) {
+  var apiRef = useRef(null)
+  var openExpenseDetail = useCallback(function (expenseId, seed) {
+    if (apiRef.current) apiRef.current(expenseId, seed)
+  }, [])
+  var expenseDetailModal = (
+    <ExpenseDetailHost apiRef={apiRef} profile={profile} isAdmin={isAdmin}
+      onRefresh={onRefresh} onNavigateToExpenses={onNavigateToExpenses} />
+  )
+  return { openExpenseDetail: openExpenseDetail, expenseDetailModal: expenseDetailModal }
+}
+
+function ExpenseDetailHost({ apiRef, profile, isAdmin, onRefresh, onNavigateToExpenses }) {
   var [target, setTarget] = useState(null)
   var [loading, setLoading] = useState(false)
+  // Each open takes a number; a fetch that lands after a newer open, or after
+  // the overlay was closed, is dropped.
+  var seqRef = useRef(0)
 
   useBackButtonClose(!!target, function () { closeExpenseDetail(false) })
 
@@ -32,11 +53,13 @@ export function useExpenseDetailModal(profile, isAdmin, onRefresh, onNavigateToE
   // they had before.
   async function openExpenseDetail(expenseId, seed) {
     if (!expenseId) return
+    var seq = ++seqRef.current
     setLoading(!seed)
     setTarget(seed ? Object.assign({}, seed, { id: expenseId }) : { _placeholder: true, id: expenseId })
     var { data: row, error } = await supabase.from('expenses')
       .select(EXPENSE_DETAIL_SELECT)
       .eq('id', Number(expenseId)).maybeSingle()
+    if (seq !== seqRef.current) return
     setLoading(false)
     if (error || !row) {
       // With a seed on screen there is something to read and something to
@@ -48,7 +71,10 @@ export function useExpenseDetailModal(profile, isAdmin, onRefresh, onNavigateToE
     setTarget(row)
   }
 
+  apiRef.current = openExpenseDetail
+
   function closeExpenseDetail(refresh) {
+    seqRef.current++
     setTarget(null)
     if (refresh && onRefresh) onRefresh()
   }
@@ -101,5 +127,5 @@ export function useExpenseDetailModal(profile, isAdmin, onRefresh, onNavigateToE
     </div>
   ), document.body)
 
-  return { openExpenseDetail: openExpenseDetail, expenseDetailModal: expenseDetailModal }
+  return expenseDetailModal
 }
