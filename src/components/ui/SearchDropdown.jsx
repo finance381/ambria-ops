@@ -25,13 +25,26 @@ function SearchDropdown({ items, value, onChange, onAdd, onInputChange, placehol
   // query hasn't yet matched a valid item, and self-clears when it does. This survives
   // the parent recreating the `items` array on every render (which was clobbering user typing).
   var isDirty = useRef(false)
+  // Last label resolved for each value, so a dependent `items` list that
+  // narrows out from under an already-selected value (e.g. a casual role
+  // list re-scoped by a department/sub-department picked elsewhere on the
+  // same row) still shows the name it already had instead of falling back
+  // to the raw id -- the one time there's truly never been a label for a
+  // value, there's nothing cached yet and the old raw-value fallback below
+  // still applies.
+  var labelCacheRef = useRef({})
 
   // Sync display text when value changes externally.
   useEffect(function () {
     var expected = ''
     if (value) {
       var match = items.find(function (i) { return i.value === value })
-      expected = match ? match.label : value
+      if (match) {
+        labelCacheRef.current[value] = match.label
+        expected = match.label
+      } else {
+        expected = labelCacheRef.current[value] != null ? labelCacheRef.current[value] : value
+      }
     }
     setQuery(function (prev) {
       if (prev === expected) {
