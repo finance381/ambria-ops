@@ -8,7 +8,10 @@
 //                          optional (e.g. no separate logged time) — the divider line
 //                          and bottom label are skipped when it's falsy.
 //   particularsMeta[i]  — an array of { kind, text, amount? } line descriptors, kind one of:
-//     'header'  bold, 8pt — e.g. "Type › Sub-type"
+//     'header'  bold, 8pt — e.g. "Type › Sub-type". An optional `right` string
+//               (e.g. "By Jane Doe") prints bold on the same line, right-
+//               aligned, when it fits; otherwise it drops to its own line
+//               rather than overlapping the header text.
 //     'desc'    normal, 8pt — free-text description
 //     'chip'    grey, 6.8pt — short "Label: value  ·  Label: value" facts line
 //     'alloc'   grey/indigo, 7pt, left rule — a labelled line with its amount pinned to
@@ -36,6 +39,7 @@ export function plainParticularsLines(lines) {
     if (l.kind === 'alloc' || l.kind === 'foot') return '  ' + l.text + '   ' + l.amount
     if (l.kind === 'status') return '(' + l.text + ')'
     if (l.kind === 'warn') return '[!] ' + l.text
+    if (l.kind === 'header' && l.right) return l.text + '   ' + l.right
     return l.text
   })
 }
@@ -125,7 +129,38 @@ export function makeStatementCellHooks(doc, FONT, opts) {
       lines.forEach(function (l) {
         if (l.kind === 'header') {
           doc.setFont(FONT, 'bold'); doc.setFontSize(8); doc.setTextColor(20)
-          doc.splitTextToSize(l.text, innerW).forEach(function (wl) { doc.text(wl, x0 + padL, yy); yy += lineH })
+          var headerWrapped = doc.splitTextToSize(l.text, innerW)
+          // The common case (a short "PAYMENT #abc123"-style header) shares
+          // its one line with the bold "By Name" fact, right-aligned, same
+          // row -- rather than burying who logged the entry in the grey chip
+          // line below. A header that wraps, or one too long to share the
+          // line without the two touching, falls back to printing the name
+          // on its own line right after instead of overlapping it.
+          if (l.right && headerWrapped.length === 1) {
+            var singleLineW = doc.getTextWidth(headerWrapped[0])
+            doc.setFont(FONT, 'bold'); doc.setFontSize(7)
+            var rightW = doc.getTextWidth(l.right)
+            doc.setFont(FONT, 'bold'); doc.setFontSize(8)
+            if (singleLineW + rightW + 3 <= innerW) {
+              doc.text(headerWrapped[0], x0 + padL, yy)
+              doc.setFont(FONT, 'bold'); doc.setFontSize(7); doc.setTextColor(70)
+              doc.text(l.right, x0 + w - data.cell.padding('right'), yy, { align: 'right' })
+              doc.setTextColor(20)
+              yy += lineH
+            } else {
+              doc.text(headerWrapped[0], x0 + padL, yy); yy += lineH
+              doc.setFont(FONT, 'bold'); doc.setFontSize(7); doc.setTextColor(70)
+              doc.text(l.right, x0 + padL, yy); yy += lineH
+              doc.setTextColor(20)
+            }
+          } else {
+            headerWrapped.forEach(function (wl) { doc.text(wl, x0 + padL, yy); yy += lineH })
+            if (l.right) {
+              doc.setFont(FONT, 'bold'); doc.setFontSize(7); doc.setTextColor(70)
+              doc.text(l.right, x0 + padL, yy); yy += lineH
+              doc.setTextColor(20)
+            }
+          }
         } else if (l.kind === 'desc') {
           doc.setFont(FONT, 'normal'); doc.setFontSize(8); doc.setTextColor(40)
           doc.splitTextToSize(l.text, innerW).forEach(function (wl) { doc.text(wl, x0 + padL, yy); yy += lineH })

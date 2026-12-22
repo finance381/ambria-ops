@@ -640,13 +640,12 @@ function SalaryLedger({ profile, inAdmin, onNavigateToExpenses }) {
       function particularsLinesFor(e) {
         var meta = e.metadata || {}
         var kind = meta.kind ? meta.kind : e.ref_type
-        var lines = [{ kind: 'header', text: kind ? String(kind).toUpperCase().replace(/_/g, ' ') : '—' }]
+        var lines = [{ kind: 'header', text: kind ? String(kind).toUpperCase().replace(/_/g, ' ') : '—', right: e._creatorName ? ('By ' + e._creatorName) : null }]
         lines.push({ kind: 'desc', text: e.description || '—' })
         var chipParts = []
         if (meta.mode) chipParts.push(meta.mode === 'cash' ? 'CASH' : 'BANK')
         if (meta.salary_month) chipParts.push(meta.salary_month)
         if (meta.reason) chipParts.push(meta.reason)
-        if (e._creatorName) chipParts.push('By ' + e._creatorName)
         if (chipParts.length > 0) lines.push({ kind: 'chip', text: chipParts.join('   ·   ') })
         return lines
       }

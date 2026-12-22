@@ -1687,12 +1687,11 @@ function VendorLedger({ profile, onNavigateToExpenses, inAdmin }) {
       // Structured Particulars lines for the hand-drawn column: a bold ref/kind
       // header, the description, then a grey chip line for mode/due-date facts.
       function particularsLinesFor(e) {
-        var lines = [{ kind: 'header', text: refLabelFor(e) }]
+        var lines = [{ kind: 'header', text: refLabelFor(e), right: e._creatorName ? ('By ' + e._creatorName) : null }]
         lines.push({ kind: 'desc', text: e.description || '—' })
         var chipParts = []
         if (e.metadata && e.metadata.mode) chipParts.push(String(e.metadata.mode).toUpperCase())
         if (e.metadata && e.metadata.due_date) chipParts.push('Due ' + fmtD(e.metadata.due_date))
-        if (e._creatorName) chipParts.push('By ' + e._creatorName)
         if (chipParts.length) lines.push({ kind: 'chip', text: chipParts.join('   ·   ') })
         // The source expense's own sub-type custom fields (Slip No, and
         // whatever else that sub-type defines) -- resolved the same way
