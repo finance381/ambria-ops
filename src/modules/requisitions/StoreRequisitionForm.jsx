@@ -1409,7 +1409,15 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId, prefill }) {
       {/* The dept rows: a card of their own, the wide left column */}
       <div className="min-w-0 space-y-4 order-2 @5xl:col-start-1 @5xl:row-start-1">
       <div className="@container rounded-2xl border border-slate-200 bg-white p-4 @lg:p-5 shadow-[0_1px_3px_rgba(15,23,42,0.06)] space-y-4">
-        <div className="hidden @5xl:flex items-center gap-2.5">
+        {/* Sticky, not just sitting at the card's natural top -- a tall dept
+            row (open, with images) scrolls this row away with everything
+            else otherwise, the same reachability problem Cancel (bottom of
+            the page) already had. --app-header-h is the shell's own top-bar
+            height, published as a CSS var (0px where there isn't one) --
+            ExpenseForm's own sticky tab strip uses the same var for the
+            same reason. */}
+        <div className="hidden @5xl:flex items-center gap-2.5 sticky z-10 bg-white pb-2 border-b border-slate-100"
+          style={{ top: 'var(--app-header-h, 0px)' }}>
           {editId && (
             <button type="button" onClick={onCancel} aria-label="Back to Store Requisitions"
               className="shrink-0 w-9 h-9 rounded-xl border border-slate-200 bg-white flex items-center justify-center text-slate-600 hover:bg-slate-50 hover:text-slate-900">
@@ -1891,8 +1899,14 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId, prefill }) {
           in place while the rows scroll on a wide screen. On a phone the
           wrapper dissolves (contents) and its parts fall into the page order:
           entry details first, the rows, then the summary. Scrolls inside
-          itself only if it is ever taller than the screen. */}
-      <div className="contents @5xl:block @5xl:col-start-2 @5xl:row-start-1 @5xl:sticky @5xl:top-4 @5xl:space-y-4 @5xl:max-h-[calc(100vh-2rem)] @5xl:overflow-y-auto ambria-thin-scroll">
+          itself only if it is ever taller than the screen.
+          top/max-h both account for --app-header-h (the shell's own top-bar
+          height, ExpenseForm's sticky sidebar uses the same pair) -- a plain
+          top-4 used to stick this column 1rem from the very top of the
+          viewport, which under AdminShell's own 3.5rem header meant the top
+          of this column sat partly behind it. */}
+      <div className="contents @5xl:block @5xl:col-start-2 @5xl:row-start-1 @5xl:sticky @5xl:space-y-4 @5xl:max-h-[calc(100vh-5.5rem)] @5xl:overflow-y-auto ambria-thin-scroll"
+        style={{ top: 'calc(var(--app-header-h, 0px) + 1rem)' }}>
       {/* Entry details (+ function): first on a phone, top of the right column on a wide screen */}
       <div className="space-y-4 min-w-0 order-1">
         <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-[0_1px_3px_rgba(15,23,42,0.06)] space-y-3">
