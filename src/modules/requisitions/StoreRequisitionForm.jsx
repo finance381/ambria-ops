@@ -1339,10 +1339,18 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId, prefill }) {
     // Full width. Wide screen: the dept rows in a card on the left; entry
     // details, the summary and the submit buttons in a column on the right.
     <div className="@container space-y-4 w-full">
-      {/* phone: the title above everything (on a wide screen it heads the rows card).
-          Edit mode gets its own back button up here -- the only other way out
-          is the Cancel button at the very bottom of what can be a long form. */}
-      <div className="@5xl:hidden flex items-center gap-2.5">
+      {/* The title, and in edit mode the only other way out besides the
+          Cancel button at the very bottom of what can be a long form.
+          Deliberately NOT container-query-gated to a "wide screen" variant
+          anymore -- two earlier attempts at a width-conditional version
+          (one hidden on narrow screens, one only on wide) both turned out
+          to depend on a breakpoint that doesn't reliably clear real-world
+          widths once OS display scaling or browser zoom is in play, so
+          neither reliably showed at all. One row, always rendered, always
+          sticky under the shell's own top bar (--app-header-h), works the
+          same regardless of screen size or scaling. */}
+      <div className="flex items-center gap-2.5 sticky z-10 bg-white pb-2 -mt-1 border-b border-slate-100"
+        style={{ top: 'var(--app-header-h, 0px)' }}>
         {editId && (
           <button type="button" onClick={onCancel} aria-label="Back to Store Requisitions"
             className="shrink-0 w-9 h-9 rounded-xl border border-slate-200 bg-white flex items-center justify-center text-slate-600 hover:bg-slate-50 hover:text-slate-900">
@@ -1409,23 +1417,6 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId, prefill }) {
       {/* The dept rows: a card of their own, the wide left column */}
       <div className="min-w-0 space-y-4 order-2 @5xl:col-start-1 @5xl:row-start-1">
       <div className="@container rounded-2xl border border-slate-200 bg-white p-4 @lg:p-5 shadow-[0_1px_3px_rgba(15,23,42,0.06)] space-y-4">
-        {/* Sticky, not just sitting at the card's natural top -- a tall dept
-            row (open, with images) scrolls this row away with everything
-            else otherwise, the same reachability problem Cancel (bottom of
-            the page) already had. --app-header-h is the shell's own top-bar
-            height, published as a CSS var (0px where there isn't one) --
-            ExpenseForm's own sticky tab strip uses the same var for the
-            same reason. */}
-        <div className="hidden @5xl:flex items-center gap-2.5 sticky z-10 bg-white pb-2 border-b border-slate-100"
-          style={{ top: 'var(--app-header-h, 0px)' }}>
-          {editId && (
-            <button type="button" onClick={onCancel} aria-label="Back to Store Requisitions"
-              className="shrink-0 w-9 h-9 rounded-xl border border-slate-200 bg-white flex items-center justify-center text-slate-600 hover:bg-slate-50 hover:text-slate-900">
-              <Icon name="arrowLeft" size={15} />
-            </button>
-          )}
-          <h2 className="text-[20px] font-bold text-slate-900 tracking-[-0.01em]">{editId ? 'Edit Store Requisition' : 'New Store Requisition'}</h2>
-        </div>
 
       {deptRows.map(function (row, idx) {
         var isKitchen = isKitchenRow(row)
