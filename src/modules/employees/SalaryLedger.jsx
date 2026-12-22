@@ -282,12 +282,25 @@ function SalaryLedger({ profile, inAdmin, onNavigateToExpenses }) {
       })
     }
 
+    // Who logged each entry, for the statement PDF's Particulars column
+    // (VendorLedger resolves this same way, via fn_profile_names -- RLS on
+    // profiles only lets a user read their own row).
+    var creatorIds = []
+    rows.forEach(function (r) { if (r.created_by && creatorIds.indexOf(r.created_by) === -1) creatorIds.push(r.created_by) })
+    var profileNameById = {}
+    if (creatorIds.length > 0) {
+      var { data: pRows } = await supabase.rpc('fn_profile_names', { p_ids: creatorIds })
+      ;(pRows || []).forEach(function (p) { profileNameById[p.id] = p.name || null })
+    }
+
     var merged = rows.map(function (r) {
+      var patch = {}
+      if (r.created_by && profileNameById[r.created_by]) patch._creatorName = profileNameById[r.created_by]
       if (r.ref_type === 'expense' && r.ref_id) {
         var id = Number(r.ref_id)
-        if (receiptsByExpId[id]) return Object.assign({}, r, { _sourceReceipts: receiptsByExpId[id] })
+        if (receiptsByExpId[id]) patch._sourceReceipts = receiptsByExpId[id]
       }
-      return r
+      return Object.keys(patch).length > 0 ? Object.assign({}, r, patch) : r
     })
 
     setEntries(merged)
@@ -633,6 +646,7 @@ function SalaryLedger({ profile, inAdmin, onNavigateToExpenses }) {
         if (meta.mode) chipParts.push(meta.mode === 'cash' ? 'CASH' : 'BANK')
         if (meta.salary_month) chipParts.push(meta.salary_month)
         if (meta.reason) chipParts.push(meta.reason)
+        if (e._creatorName) chipParts.push('By ' + e._creatorName)
         if (chipParts.length > 0) lines.push({ kind: 'chip', text: chipParts.join('   ·   ') })
         return lines
       }
