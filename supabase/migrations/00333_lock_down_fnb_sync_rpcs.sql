@@ -21,4 +21,23 @@
 -- function's shared-secret check) as the only way in, same as before, minus
 -- the bypass.
 REVOKE EXECUTE ON FUNCTION public.fn_fnb_store_requisition_sync(jsonb) FROM PUBLIC, anon, authenticated;
-REVOKE EXECUTE ON FUNCTION public.fn_fnb_tentative_event_sync(jsonb) FROM PUBLIC, anon, authenticated;
+
+-- fn_fnb_tentative_event_sync (migration 00188) does not exist on the live
+-- database -- confirmed via pg_proc, not just assumed -- so its own tracked
+-- migration was apparently never applied. Revoking it here defensively
+-- (rather than failing the whole batch, as a plain REVOKE did the first
+-- time this was run) so this migration stays correct either way: a no-op
+-- today, and still the right grant the moment 00188 (or its equivalent) is
+-- ever actually applied.
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_proc p
+    JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'public'
+      AND p.proname = 'fn_fnb_tentative_event_sync'
+      AND pg_get_function_identity_arguments(p.oid) = 'p_payload jsonb'
+  ) THEN
+    REVOKE EXECUTE ON FUNCTION public.fn_fnb_tentative_event_sync(jsonb) FROM PUBLIC, anon, authenticated;
+  END IF;
+END $$;
