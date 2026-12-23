@@ -12,6 +12,24 @@ dist
 dist-ssr
 *.local
 
+# Scratch/reference docs with real API payloads or customer data -- these
+# belong in the project owner's own notes, never committed to a public repo.
+GYV_*.txt
+GYV_*.md
+LMS_*.md
+LMS_*.txt
+WHATSAPP_API_SETUP.md
+WHATSAPP_PLAYBOOK*.md
+*_API.md
+*_api_*.txt
+
+# Env files can carry real secrets; .env.production is the one exception,
+# already tracked and containing only public-by-design values (Supabase
+# anon key, project URL, VAPID public key).
+.env
+.env.*
+!.env.production
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
