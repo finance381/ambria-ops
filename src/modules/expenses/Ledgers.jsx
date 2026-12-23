@@ -335,6 +335,18 @@ function Ledgers({ profile, onNavigateToExpenses, inAdmin }) {
   var [drillUserFilter, setDrillUserFilter] = useState('')
   var [drillStatusFilter, setDrillStatusFilter] = useState('')
   var [drillVenueFilter, setDrillVenueFilter] = useState('')
+  // A drill's own period, independent of the page's — seeded from the page's
+  // range on open so the chips start agreeing with the row that was clicked,
+  // then free to narrow or widen without touching the ledger behind it.
+  var [drillDateFrom, setDrillDateFrom] = useState('')
+  var [drillDateTo, setDrillDateTo] = useState('')
+  // The chips' real numbers. drillGroup.total/pending/committed is a snapshot
+  // from the instant the row was clicked — it never moved as the drill's own
+  // filters changed, so the three figures at the top kept answering a
+  // different question than the list underneath them. This is recomputed
+  // alongside the list, from the same filters.
+  var [drillTotals, setDrillTotals] = useState({ total: 0, pending: 0, committed: 0 })
+  var drillTotalsReq = useRef(0)
   var [enlargedReceipt, setEnlargedReceipt] = useState(null)
 
   var reloadTimer = useRef(null)
@@ -357,11 +369,16 @@ function Ledgers({ profile, onNavigateToExpenses, inAdmin }) {
   }, [dateFrom, dateTo, filterDateFrom, userFilter, venueFilter, statusFilter, scopeKey])
 
   useEffect(function () {
-    if (drillGroup) { setDrillOffset(0); setDrillPaint(DRILL_FIRST_PAINT); loadDrill(false) }
+    if (drillGroup) {
+      setDrillOffset(0); setDrillPaint(DRILL_FIRST_PAINT); loadDrill(false)
+      loadDrillTotals()
+    }
     // The page's filters are in the query now, so they have to be in here too
     // — otherwise narrowing the ledger behind an open drill leaves the drill
-    // showing the answer to the filter before it.
-  }, [drillGroup, drillUserFilter, drillStatusFilter, drillVenueFilter, dateFrom, dateTo, filterDateFrom,
+    // showing the answer to the filter before it. drillDateFrom/drillDateTo
+    // replace the page's own dateFrom/dateTo here — once a drill is open its
+    // period is its own, not the page's.
+  }, [drillGroup, drillUserFilter, drillStatusFilter, drillVenueFilter, drillDateFrom, drillDateTo, filterDateFrom,
     userFilter, venueFilter, statusFilter, scopeKey])
 
   // Top up during idle until every loaded row is drawn. requestIdleCallback
@@ -393,7 +410,7 @@ function Ledgers({ profile, onNavigateToExpenses, inAdmin }) {
   // A ref cannot go stale: it is reassigned every render, so the callback runs
   // whatever the newest one is.
   var liveRef = useRef(null)
-  liveRef.current = { ledger: function () { ledgerCache.current = {}; loadLedger() }, drill: loadDrill, group: drillGroup }
+  liveRef.current = { ledger: function () { ledgerCache.current = {}; loadLedger() }, drill: loadDrill, totals: loadDrillTotals, group: drillGroup }
 
   // No dependencies. The channel had been torn down and resubscribed on every
   // date, user, venue, status and drill change — a websocket rebuilt each time
@@ -405,7 +422,7 @@ function Ledgers({ profile, onNavigateToExpenses, inAdmin }) {
         var live = liveRef.current
         if (!live) return
         live.ledger()
-        if (live.group) { setDrillOffset(0); live.drill(false) }
+        if (live.group) { setDrillOffset(0); live.drill(false); live.totals() }
       }, 800)
     }
     var channel = supabase.channel('ledgers-live')
@@ -637,8 +654,8 @@ function Ledgers({ profile, onNavigateToExpenses, inAdmin }) {
     var q = supabase.from('v_ledger')
       .select('allocation_id, expense_id, user_id, venue_id, amount_paise, remarks, expense_date, description, status, created_at, source, receipt_path')
       .in('status', drillStatusIn)
-      .gte('expense_date', dateFrom)
-      .lte('expense_date', dateTo)
+      .gte('expense_date', drillDateFrom)
+      .lte('expense_date', drillDateTo)
       .order('expense_date', { ascending: false })
       .order('created_at', { ascending: false })
       .range(offset, offset + DRILL_LIMIT)
@@ -766,6 +783,56 @@ function Ledgers({ profile, onNavigateToExpenses, inAdmin }) {
     setDrillLoading(false)
   }
 
+  // The three chips above the drill list. Same scope as loadDrill's own
+  // query (same dept/type/sub-type, same filters) but summed over every
+  // matching row rather than one page of them — the list only ever shows
+  // DRILL_LIMIT rows at a time behind a "Load more", so it can't be summed
+  // for a true total the way loadLedger sums its own full, unpaginated pull.
+  async function loadDrillTotals() {
+    if (!drillGroup) return
+    var ticket = ++drillTotalsReq.current
+    var drillStatusIn = statusFilter ? [statusFilter] : ['recorded', 'flagged', 'acknowledged', 'deducted']
+    var pageSize = 1000
+    var rows = []
+    for (var from = 0; from <= 50000; from += pageSize) {
+      var q = supabase.from('v_ledger')
+        .select('amount_paise, pending_paise, committed_paise')
+        .in('status', drillStatusIn)
+        .gte('expense_date', drillDateFrom)
+        .lte('expense_date', drillDateTo)
+        .order('allocation_id', { ascending: true })
+        .range(from, from + pageSize - 1)
+      q = applyLedgerScope(q)
+      if (filterDateFrom) q = q.gte('expense_date', filterDateFrom)
+      if (userFilter) q = q.eq('user_id', userFilter)
+      if (venueFilter) q = q.eq('venue_id', Number(venueFilter))
+      if (drillGroup.deptId) q = q.eq('department_id', drillGroup.deptId)
+      else q = q.is('department_id', null)
+      if (drillGroup.typeId) q = q.eq('expense_type_id', drillGroup.typeId)
+      else q = q.is('expense_type_id', null)
+      if (drillGroup.subTypeId) q = q.eq('expense_sub_type_id', drillGroup.subTypeId)
+      else q = q.is('expense_sub_type_id', null)
+      if (drillUserFilter) q = q.eq('user_id', drillUserFilter)
+      if (drillStatusFilter) q = q.eq('status', drillStatusFilter)
+      if (drillVenueFilter) q = q.eq('venue_id', Number(drillVenueFilter))
+
+      var { data, error } = await q
+      if (ticket !== drillTotalsReq.current) return
+      if (error) return
+      var chunk = data || []
+      rows = rows.concat(chunk)
+      if (chunk.length < pageSize) break
+    }
+    if (ticket !== drillTotalsReq.current) return
+    var total = 0, pending = 0, committed = 0
+    rows.forEach(function (r) {
+      var isCredit = (r.amount_paise || 0) < 0
+      total += r.amount_paise || 0
+      if (!isCredit) { pending += r.pending_paise || 0; committed += r.committed_paise || 0 }
+    })
+    setDrillTotals({ total: total, pending: pending, committed: committed })
+  }
+
   async function toggleExpenseCheck(expenseId) {
     if (checkingExpId) return
     setCheckingExpId(expenseId)
@@ -806,11 +873,20 @@ function Ledgers({ profile, onNavigateToExpenses, inAdmin }) {
     // one is a step on the back stack there. The admin console has no arrow
     // and closes it with the page's own button instead — and pushing a step
     // it never pops would leave one behind to swallow a later back press.
-    if (!inAdmin) pushBack(function () { setDrillGroup(null); setDrillRows([]); setDrillOffset(0); setDrillUserFilter(''); setDrillStatusFilter(''); setDrillVenueFilter('') })
+    if (!inAdmin) pushBack(function () {
+      setDrillGroup(null); setDrillRows([]); setDrillOffset(0)
+      setDrillUserFilter(''); setDrillStatusFilter(''); setDrillVenueFilter('')
+      setDrillDateFrom(''); setDrillDateTo(''); setDrillTotals({ total: 0, pending: 0, committed: 0 })
+    })
     // A drill starts clean. Only the back handler and closeDrill cleared
     // these, so a route out that used neither left the next drill opening
     // with the last one's user still selected.
     setDrillUserFilter(''); setDrillStatusFilter(''); setDrillVenueFilter('')
+    // The drill's own period starts out agreeing with the page's, and the
+    // chips start out agreeing with the row just clicked — loadDrillTotals
+    // then takes over the moment the effect below fires.
+    setDrillDateFrom(dateFrom); setDrillDateTo(dateTo)
+    setDrillTotals({ total: r.total, pending: r.pending, committed: r.committed })
     setDrillGroup({
       deptId: g.deptId, typeId: r.typeId, subTypeId: r.subTypeId,
       deptName: deptName, typeName: typeName, subTypeName: subTypeName,
@@ -821,6 +897,7 @@ function Ledgers({ profile, onNavigateToExpenses, inAdmin }) {
   function closeDrill() {
     setDrillGroup(null); setDrillRows([]); setDrillOffset(0)
     setDrillUserFilter(''); setDrillStatusFilter(''); setDrillVenueFilter('')
+    setDrillDateFrom(''); setDrillDateTo(''); setDrillTotals({ total: 0, pending: 0, committed: 0 })
   }
 
   // Opening a department brings it to the top of the window.
@@ -1277,7 +1354,7 @@ function Ledgers({ profile, onNavigateToExpenses, inAdmin }) {
             </span>
             <div className="min-w-0 flex-1 flex items-baseline justify-between gap-2 sm:block">
               <p className="text-[13px] font-bold text-slate-700 leading-none">Total</p>
-              <p className="sm:mt-2 text-[19px] font-extrabold text-indigo-700 tabular-nums leading-none whitespace-nowrap" data-notranslate>{formatPoints(drillGroup.total)}</p>
+              <p className="sm:mt-2 text-[19px] font-extrabold text-indigo-700 tabular-nums leading-none whitespace-nowrap" data-notranslate>{formatPoints(drillTotals.total)}</p>
             </div>
           </div>
           <div className="flex items-center gap-3 px-3 py-2.5 sm:px-4 sm:py-3.5 rounded-2xl border bg-white/80 backdrop-blur-xl sm:bg-white border-white/60 sm:border-slate-200">
@@ -1286,7 +1363,7 @@ function Ledgers({ profile, onNavigateToExpenses, inAdmin }) {
             </span>
             <div className="min-w-0 flex-1 flex items-baseline justify-between gap-2 sm:block">
               <p className="text-[13px] font-bold text-slate-700 leading-none">Committed</p>
-              <p className="sm:mt-2 text-[19px] font-extrabold text-emerald-700 tabular-nums leading-none whitespace-nowrap" data-notranslate>{formatPoints(drillGroup.committed)}</p>
+              <p className="sm:mt-2 text-[19px] font-extrabold text-emerald-700 tabular-nums leading-none whitespace-nowrap" data-notranslate>{formatPoints(drillTotals.committed)}</p>
             </div>
           </div>
           <div className="flex items-center gap-3 px-3 py-2.5 sm:px-4 sm:py-3.5 rounded-2xl border bg-white/80 backdrop-blur-xl sm:bg-white border-white/60 sm:border-slate-200">
@@ -1295,7 +1372,7 @@ function Ledgers({ profile, onNavigateToExpenses, inAdmin }) {
             </span>
             <div className="min-w-0 flex-1 flex items-baseline justify-between gap-2 sm:block">
               <p className="text-[13px] font-bold text-slate-700 leading-none">Pending</p>
-              <p className="sm:mt-2 text-[19px] font-extrabold text-amber-700 tabular-nums leading-none whitespace-nowrap" data-notranslate>{formatPoints(drillGroup.pending)}</p>
+              <p className="sm:mt-2 text-[19px] font-extrabold text-amber-700 tabular-nums leading-none whitespace-nowrap" data-notranslate>{formatPoints(drillTotals.pending)}</p>
             </div>
           </div>
         </div>
@@ -1311,6 +1388,12 @@ function Ledgers({ profile, onNavigateToExpenses, inAdmin }) {
             wrap two and one instead of clipping. */}
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="contents">
+            <input type="date" value={drillDateFrom} onChange={function (e) { setDrillDateFrom(e.target.value) }}
+              aria-label="Period from"
+              className="h-11 px-2.5 flex-1 min-w-[118px] bg-white border border-slate-200 rounded-xl text-[12.5px] text-slate-700 hover:border-slate-300 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 transition-[border-color,box-shadow] duration-150" style={{ fontSize: '16px' }} />
+            <input type="date" value={drillDateTo} onChange={function (e) { setDrillDateTo(e.target.value) }}
+              aria-label="Period to"
+              className="h-11 px-2.5 flex-1 min-w-[118px] bg-white border border-slate-200 rounded-xl text-[12.5px] text-slate-700 hover:border-slate-300 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 transition-[border-color,box-shadow] duration-150" style={{ fontSize: '16px' }} />
             <div className="relative flex-1 min-w-[118px]">
             <SmartSelect value={drillUserFilter} onChange={function (e) { setDrillUserFilter(e.target.value) }}
               aria-label="Filter by user"
