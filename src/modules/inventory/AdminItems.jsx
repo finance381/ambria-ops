@@ -594,7 +594,7 @@ function AdminItems({ profile, invSubDept, navNonce, onInvSubDeptChange }) {
       '<th style="width:60px">Unit</th>' +
       '</tr></thead><tbody>'
     rows.forEach(function (r) {
-      var imgHtml = r.img ? '<img class="img" src="' + r.img + '" loading="lazy" />' : '<span class="no-img"></span>'
+      var imgHtml = r.img ? '<img class="img" src="' + escHtml(r.img) + '" loading="lazy" />' : '<span class="no-img"></span>'
       var sdHtml = r.subDeptBlocks.length ? r.subDeptBlocks.map(function (sd) {
         var venueChips = sd.venues.map(function (v) { return '<span class="venue">' + escHtml(v.code) + ':' + v.qty + '</span>' }).join('')
         return '<div class="sd-block"><span class="sd-name">' + escHtml(sd.name || '—') + '</span><span class="sd-total">' + sd.total + '</span>' + (venueChips ? '<div class="venues">' + venueChips + '</div>' : '') + '</div>'

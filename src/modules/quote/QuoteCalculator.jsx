@@ -1538,6 +1538,12 @@ function QuoteCalculator({ profile, onExit, onSignOut }) {
   // ── Persistence ──
   function toPaise(lakhs) { return Math.round(lakhs * 10000000) }
 
+  // Every value below gets concatenated straight into an HTML string and
+  // document.write()-n into the print popup -- unescaped, a guest name like
+  // `<img src=x onerror=...>` runs with the app's own session (an
+  // about:blank popup shares the opener's origin) the moment anyone opens
+  // that saved quote and prints it.
+  function escHtml(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;') }
   function printQuote() {
     var ml = r.menu_label || MENU_LABELS[activeMenu]
     var fp = foodPref === 0 ? 'Veg' : 'Non-Veg'
@@ -1552,14 +1558,14 @@ function QuoteCalculator({ profile, onExit, onSignOut }) {
     function fmtAmt(n) { var rounded = n >= 1 ? Math.ceil(n * 2) / 2 : n; var rupees = Math.round(rounded * 100000); return '\u20B9' + rupees.toLocaleString('en-IN') }
 
     var rows = []
-    if (includeMenu) rows.push([1, 'Venue + Menu (' + ml + ' ' + fp + ', ' + pax + ' pax)', fmtAmt(effVm)])
+    if (includeMenu) rows.push([1, 'Venue + Menu (' + escHtml(ml) + ' ' + fp + ', ' + pax + ' pax)', fmtAmt(effVm)])
     else if (rental.q) rows.push([1, 'Venue Rental', fmtAmt(rental.q || 0)])
     if (includeDecor) rows.push([1, 'Decoration - ' + DECOR_LABELS[decorIdx], fmtAmt(effDecor)])
     if (includeDj) rows.push([1, DJ_LABELS[djIdx] || 'DJ / Entertainment', fmtAmt(effEnt)])
     var subAmt = effSubtotal
     var totalAmt = effTotal
 
-    var html = '<!DOCTYPE html><html><head><title>Quote - ' + (guestName || 'Guest') + '</title>'
+    var html = '<!DOCTYPE html><html><head><title>Quote - ' + escHtml(guestName || 'Guest') + '</title>'
       + '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Spectral:wght@500;600;700&family=Public+Sans:wght@400;500;600;700&display=swap">'
       + '<style>'
       + '*{margin:0;padding:0;box-sizing:border-box;}'
@@ -1598,20 +1604,20 @@ function QuoteCalculator({ profile, onExit, onSignOut }) {
       + '</style></head><body>'
 
       + '<div class="band">'
-      + '<div class="band-meta">' + dt + ' &middot; ' + et + '</div>'
+      + '<div class="band-meta">' + dt + ' &middot; ' + escHtml(et) + '</div>'
       + '<h1>Event Quotation</h1><div class="rule"></div></div>'
 
       + '<div class="content">'
       + '<div class="mid">'
       + '<div><div class="lbl">Guest Details</div>'
-      + '<p><strong>' + (guestName || '-') + '</strong><br/>'
-      + (guestPhone || '-') + '<br/>'
-      + (guestAddress || '-') + '</p></div>'
+      + '<p><strong>' + escHtml(guestName || '-') + '</strong><br/>'
+      + escHtml(guestPhone || '-') + '<br/>'
+      + escHtml(guestAddress || '-') + '</p></div>'
       + '<div class="meta"><table>'
       + '<tr><td>Quote date</td><td>' + todayStr + '</td></tr>'
       + '<tr><td>Event date</td><td>' + dt + '</td></tr>'
       + '<tr><td>Session</td><td>' + sl + '</td></tr>'
-      + '<tr><td>Event type</td><td>' + et + '</td></tr>'
+      + '<tr><td>Event type</td><td>' + escHtml(et) + '</td></tr>'
       + '<tr><td>Pax</td><td>' + pax + '</td></tr>'
       + '</table></div></div>'
 
@@ -1631,7 +1637,7 @@ function QuoteCalculator({ profile, onExit, onSignOut }) {
 
       + '<div class="notes"><div class="lbl">Terms &amp; Conditions</div>'
       + '<p>'
-      + (notes ? notes.replace(/\n/g, '<br/>') + '<br/><br/>' : '')
+      + (notes ? escHtml(notes).replace(/\n/g, '<br/>') + '<br/><br/>' : '')
       + 'All amounts exclusive of applicable GST.'
       + '</p></div>'
       + '</div>'
