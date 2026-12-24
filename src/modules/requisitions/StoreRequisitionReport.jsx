@@ -4,6 +4,7 @@ import { formatDate, formatPoints, formatPointsPlain } from '../../lib/format'
 import { computePlateSummary } from '../../lib/plateInfo'
 import { cateringMenuLabel } from '../../lib/constants'
 import { generateStoreRequisitionReportPdf } from '../../lib/pdf'
+import { buildStoreRequisitionReportXlsx, deliverStoreRequisitionReportFile } from '../../lib/storeRequisitionReportExport'
 import { fetchPickableDepartments } from '../../lib/departments'
 import Icon from '../../components/ui/Icon'
 import DescriptionNote from '../../components/ui/DescriptionNote'
@@ -45,6 +46,7 @@ function StoreRequisitionReport({ reqs, dateFrom, dateTo, linkFilter }) {
   var [linkedEvents, setLinkedEvents] = useState([])
   var [openGroups, setOpenGroups] = useState({})
   var [exporting, setExporting] = useState(false)
+  var [exportingXlsx, setExportingXlsx] = useState(false)
   // the department just opened: brought into view and briefly outlined, so
   // the jump from the one that closed above it is easy to follow
   var [flashKey, setFlashKey] = useState(null)
@@ -193,7 +195,21 @@ function StoreRequisitionReport({ reqs, dateFrom, dateTo, linkFilter }) {
     setExporting(false)
   }
 
-  var TH = 'px-4 py-2.5 text-[12px] font-medium text-slate-500 whitespace-nowrap'
+  async function exportXlsx() {
+    setExportingXlsx(true)
+    try {
+      var blob = await buildStoreRequisitionReportXlsx({
+        dateFrom: dateFrom, dateTo: dateTo, linkFilter: linkFilter,
+        reqCount: reqs.length, totalPaise: totalPaise,
+        plateSummary: plateSummary, linkedEvents: linkedEvents, groups: groups,
+        deptFilterActive: deptFilterActive, deptFilterName: deptFilterName, subDeptFilterName: subDeptFilterName,
+      })
+      await deliverStoreRequisitionReportFile(blob, 'Store_Requisition_Report_' + dateFrom + '_' + dateTo + '.xlsx')
+    } catch (e) { alert('Export failed: ' + e.message) }
+    setExportingXlsx(false)
+  }
+
+  var TH ='px-4 py-2.5 text-[12px] font-medium text-slate-500 whitespace-nowrap'
 
   // one kind of line (inventory or casual) of an opened department, as a slip
   function linesTable(bar, title, cols, rows, renderRow, subtotal, empty, subtotalText, subtotalTone) {
@@ -238,11 +254,18 @@ function StoreRequisitionReport({ reqs, dateFrom, dateTo, linkFilter }) {
             Period report of {linkFilter === 'linked' ? 'linked' : 'not linked'} requisitions: {reqs.length} merged into one view
           </p>
         </div>
-        <button onClick={exportPdf} disabled={exporting || loading}
-          className="shrink-0 inline-flex items-center gap-2 h-10 px-4 rounded-xl text-[13.5px] font-bold text-white bg-gradient-to-r from-violet-600 to-indigo-600 shadow-[0_8px_20px_-10px_rgba(109,40,217,0.7)] hover:from-violet-700 hover:to-indigo-700 disabled:opacity-50 transition-colors">
-          <Icon name="download" size={15} />
-          {exporting ? 'Exporting…' : 'Export PDF'}
-        </button>
+        <div className="shrink-0 flex items-center gap-2">
+          <button onClick={exportXlsx} disabled={exportingXlsx || loading}
+            className="inline-flex items-center gap-2 h-10 px-4 rounded-xl text-[13.5px] font-bold text-violet-700 bg-white border border-violet-200 hover:bg-violet-50 disabled:opacity-50 transition-colors">
+            <Icon name="download" size={15} />
+            {exportingXlsx ? 'Exporting…' : 'Export Excel'}
+          </button>
+          <button onClick={exportPdf} disabled={exporting || loading}
+            className="inline-flex items-center gap-2 h-10 px-4 rounded-xl text-[13.5px] font-bold text-white bg-gradient-to-r from-violet-600 to-indigo-600 shadow-[0_8px_20px_-10px_rgba(109,40,217,0.7)] hover:from-violet-700 hover:to-indigo-700 disabled:opacity-50 transition-colors">
+            <Icon name="download" size={15} />
+            {exporting ? 'Exporting…' : 'Export PDF'}
+          </button>
+        </div>
       </div>
 
       <div className={CARD + ' p-4 space-y-3'}>

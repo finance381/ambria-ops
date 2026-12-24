@@ -34,6 +34,22 @@ function deptRowGroupKey(dr) {
 // loop below) — no name/event resolution here, that's done once on the
 // combined rows by the wrapper, not per chunk.
 async function fetchRequisitionsPage(filters, range) {
+  // Search also has to reach each dept row's own "Req No." (slip number) --
+  // a separate free-text field per row, not just the requisition's own
+  // top-level requisition_no -- so a slip number typed on one dept row finds
+  // the whole requisition. A second round-trip, since the two fields live on
+  // different tables; only run when there's actually something to search.
+  var deptRowReqIds = null
+  var safeNo = filters.searchNo ? filters.searchNo.replace(/[%_,()]/g, '') : ''
+  if (safeNo) {
+    var deptRes = await supabase.from('store_requisition_dept_rows')
+      .select('store_requisition_id')
+      .ilike('req_no', '%' + safeNo + '%')
+    if (deptRes.error) return { error: deptRes.error }
+    deptRowReqIds = []
+    ;(deptRes.data || []).forEach(function (r) { if (deptRowReqIds.indexOf(r.store_requisition_id) === -1) deptRowReqIds.push(r.store_requisition_id) })
+  }
+
   var query = supabase.from('store_requisitions')
     .select('id, date_from, date_to, requisition_no, total_paise, created_at, created_by, event_ids', { count: 'exact' })
     // The date the requisition is FOR, not when it was logged — a slip
@@ -51,7 +67,13 @@ async function fetchRequisitionsPage(filters, range) {
   // still show up for a From=1 Oct filter, not just ones starting on/after it.
   if (filters.dateFrom) query = query.gte('date_to', filters.dateFrom)
   if (filters.dateTo) query = query.lte('date_from', filters.dateTo)
-  if (filters.searchNo) query = query.ilike('requisition_no', '%' + filters.searchNo + '%')
+  if (safeNo) {
+    if (deptRowReqIds && deptRowReqIds.length > 0) {
+      query = query.or('requisition_no.ilike.%' + safeNo + '%,id.in.(' + deptRowReqIds.join(',') + ')')
+    } else {
+      query = query.ilike('requisition_no', '%' + safeNo + '%')
+    }
+  }
   // event_ids is bigint[] NOT NULL DEFAULT '{}' — "linked" is a non-empty
   // array, "unlinked" the empty-array literal, matched directly rather than
   // fetched in full and checked client-side.
@@ -220,6 +242,9 @@ function StoreRequisitions({ profile, storeReqPrefill, onStoreReqPrefillConsumed
   var [filtersOpen, setFiltersOpen] = useState(false)
   // requisition_no is free text (often several physical slip numbers
   // comma-separated in one field) — substring match, not an exact lookup.
+  // Also matches each dept row's own req_no (fetchRequisitionsPage above),
+  // so a slip number entered against one department still finds the
+  // requisition even when it differs from the top-level requisition_no.
   var [searchNo, setSearchNo] = useState('')
   var [searchNoDebounced, setSearchNoDebounced] = useState('')
   useEffect(function () {
