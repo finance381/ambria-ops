@@ -120,6 +120,18 @@ function StoreRequisitionReport({ reqs, dateFrom, dateTo, linkFilter }) {
     return true
   })
 
+  // Dept count for the "Period total (all depts)" card below, which pairs
+  // with totalPaise (unfiltered) -- must count departments across the full
+  // period too, not just the ones left after the Department/Sub-Department
+  // filter narrows filteredDeptRows/groups, or the subtitle would read e.g.
+  // "41 requisitions, 1 dept" next to a total that actually covers every
+  // department.
+  var allDeptKeys = (function () {
+    var seen = {}
+    deptRows.forEach(function (dr) { seen[groupKey(dr)] = true })
+    return Object.keys(seen)
+  })()
+
   var groups = (function () {
     var byKey = {}
     var order = []
@@ -307,7 +319,7 @@ function StoreRequisitionReport({ reqs, dateFrom, dateTo, linkFilter }) {
             <div className="rounded-2xl bg-gradient-to-br from-[#2A2550] to-[#3A3170] px-5 py-4 text-white flex flex-col justify-center shadow-[0_12px_30px_-14px_rgba(42,37,80,0.6)]">
               <p className="text-[12.5px] font-medium text-white/70">{deptFilterActive ? 'Period total (all depts)' : 'Total'}</p>
               <p className="text-[26px] font-bold tabular-nums leading-tight">{formatPoints(totalPaise)}</p>
-              <p className="mt-1 text-[12px] text-white/60">{reqs.length} requisition{reqs.length === 1 ? '' : 's'}, {groups.length} dept{groups.length === 1 ? '' : 's'}</p>
+              <p className="mt-1 text-[12px] text-white/60">{reqs.length} requisition{reqs.length === 1 ? '' : 's'}, {allDeptKeys.length} dept{allDeptKeys.length === 1 ? '' : 's'}</p>
             </div>
           </div>
 
