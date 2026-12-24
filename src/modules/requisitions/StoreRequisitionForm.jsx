@@ -1442,6 +1442,7 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId, prefill }) {
                   {deptName ? (deptName + (subDeptName ? ' · ' + subDeptName : '') + (row.section ? ' · ' + row.section : '')) : ('Dept Row ' + (idx + 1))}
                 </p>
                 <div className="flex flex-wrap gap-1.5 mt-1">
+                  {row.reqNo && row.reqNo.trim() && <span className="text-[10px] font-bold text-violet-700 bg-violet-50 rounded-full px-2 py-0.5">Req #{row.reqNo.trim()}</span>}
                   {itemCount > 0 && <span className="text-[10px] font-bold text-gray-500 bg-gray-100 rounded-full px-2 py-0.5">{itemCount} item{itemCount === 1 ? '' : 's'}</span>}
                   {casualCount > 0 && <span className="text-[10px] font-bold text-gray-500 bg-gray-100 rounded-full px-2 py-0.5">{casualCount} casual{casualCount === 1 ? '' : 's'}</span>}
                   {addExpenseCount > 0 && <span className="text-[10px] font-bold text-amber-700 bg-amber-50 rounded-full px-2 py-0.5">{addExpenseCount} expense{addExpenseCount === 1 ? '' : 's'}</span>}
