@@ -1091,9 +1091,10 @@ function ContractList({ profile, deepLinkContractId }) {
   // call, so a full, LMS-reconciled Received/Pending is possible for every
   // row without one edge-function round trip per contract. Function Add-ons
   // (ad hoc extra charges on a single event, separate from the Decor/
-  // Entertainment department contracts above) still aren't folded in here --
-  // that genuinely needs a per-contract query the on-screen list itself only
-  // does lazily, after the fact.
+  // Entertainment department contracts above) ARE folded into Total Deal and
+  // Pending here too (see exportContractDetails' own addonsOpsPaise) -- a
+  // bulk pool of event_addons, same one-call-for-everything shape as the
+  // balance figures above.
   function scaleOf(row) { return row.lms_full_value ? 1 : 2 }
   function packageOf(row) {
     var fromTotal = Number(row.total_amount_paise || 0) > 0
@@ -1123,18 +1124,76 @@ function ContractList({ profile, deepLinkContractId }) {
       // ONE call instead of one fetchConsolidatedContractBalance per group
       // (which itself meant one live LMS call per pooled contract).
       var allRowsById = {}
+      // Every contract number touched by any group or its linked add-ons/
+      // Venue sibling -- for a fresh pool of every FUNCTION under each of
+      // those contracts (own contract_no+department), not just the rows
+      // currently loaded into `groups`, since a session/date filter can
+      // legitimately hide a sibling function row from those (same reasoning
+      // the on-screen list's own listBalances effect already follows for
+      // Function Add-ons).
+      var allAddonNos = []
+      function addAddonNo(no) { if (no && allAddonNos.indexOf(no) === -1) allAddonNos.push(no) }
       groups.forEach(function (g) {
         allRowsById[g.rows[0].id] = g.rows[0]
-        linkedRowsOf(g).forEach(function (r) { allRowsById[r.id] = r })
+        addAddonNo(g.rows[0].contract_no)
+        linkedRowsOf(g).forEach(function (r) { allRowsById[r.id] = r; addAddonNo(r.contract_no) })
       })
       var allRows = Object.keys(allRowsById).map(function (id) { return allRowsById[id] })
-      var fetched = await Promise.all([fetchContractBalancesBatch(allRows), fetchLmsCollectedBulkMap()])
+      // fetchAll (not a plain select) for both of these -- the export covers
+      // every filtered group with no date floor, so either `.in()` list can
+      // span far more than PostgREST's default 1000-row page, which would
+      // otherwise truncate silently and undercount Function Add-ons with
+      // nothing looking wrong.
+      var fetched = await Promise.all([
+        fetchContractBalancesBatch(allRows),
+        fetchLmsCollectedBulkMap(),
+        allAddonNos.length === 0 ? Promise.resolve([])
+          : fetchAll(supabase.from('events').select('id, contract_no, department').in('contract_no', allAddonNos).is('merged_into_id', null)),
+      ])
       var opsBalances = fetched[0]
       var lmsResult = fetched[1]
-      var lmsMap = lmsResult ? lmsResult.map : null
       var lmsOk = !!lmsResult && Number(lmsResult.raw_count || 0) > 0
+      var lmsMap = lmsResult ? lmsResult.map : null
       var balByRowId = {}
       allRows.forEach(function (r, i) { balByRowId[r.id] = opsBalances[i] })
+
+      // Function Add-ons (Ops app's own event_addons, tagged to one function
+      // each) pooled across every function under the whole deal.
+      var addonPoolByKey = {}
+      ;(fetched[2] || []).forEach(function (e) {
+        var key = e.contract_no + '|' + e.department
+        if (!addonPoolByKey[key]) addonPoolByKey[key] = []
+        addonPoolByKey[key].push(e.id)
+      })
+      function poolIdsOf(r) {
+        var key = r.contract_no + '|' + r.department
+        return (r.contract_no && addonPoolByKey[key] && addonPoolByKey[key].length > 0) ? addonPoolByKey[key] : [r.id]
+      }
+      // A row's own addons_json residual is only reliable when it's truly
+      // the only function on its contract -- checked against this fresh
+      // pool (every function LMS itself has for that contract_no+department),
+      // not g.rows/g.linkedVenue.rows, which only hold whatever the current
+      // session/date/cancelled filters happened to load (confirmed live:
+      // with "From" set, an earlier sibling function goes unloaded, g.rows
+      // drops to 1, and the gate would otherwise wave the sibling's entire
+      // package through as a fake "Add-on").
+      function singleFunctionPool(r) {
+        if (!r.contract_no) return true
+        var ids = addonPoolByKey[r.contract_no + '|' + r.department]
+        return !ids || ids.length <= 1
+      }
+      var addonEventIds = []
+      groups.forEach(function (g) {
+        poolIdsOf(g.rows[0]).concat([].concat.apply([], linkedRowsOf(g).map(poolIdsOf))).forEach(function (id) {
+          if (addonEventIds.indexOf(id) === -1) addonEventIds.push(id)
+        })
+      })
+      var opsAddonRows = addonEventIds.length === 0 ? []
+        : await fetchAll(supabase.from('event_addons').select('event_id, amount_paise').in('event_id', addonEventIds).is('deleted_at', null))
+      var opsAddonTotalByEventId = {}
+      opsAddonRows.forEach(function (r) {
+        opsAddonTotalByEventId[r.event_id] = (opsAddonTotalByEventId[r.event_id] || 0) + Number(r.amount_paise || 0)
+      })
 
       // LMS folded in and settled per contract (same granularity as the
       // on-screen list/detail view's fetchConsolidatedContractBalance --
@@ -1192,7 +1251,7 @@ function ContractList({ profile, deepLinkContractId }) {
           if (p != null) pax = (pax || 0) + p
         })
 
-        var venuePaise = 0, menuPaise = 0, decorPaise = 0, entPaise = 0, taxTotal = 0, totalDeal = 0
+        var venuePaise = 0, menuPaise = 0, decorPaise = 0, entPaise = 0, decorAddonPaise = 0, entAddonPaise = 0, taxTotal = 0, totalDeal = 0
         var own = packageOf(a)
         totalDeal += own.pkg
         taxTotal += own.tax
@@ -1209,10 +1268,16 @@ function ContractList({ profile, deepLinkContractId }) {
         } else if (a.department === 'Entertainment') {
           entPaise += own.pkg
         }
+        // Kept apart from the Deal -- Decor/Entertainment split above (that's
+        // the package's own internal LMS split, or a plain Decor/Entertainment
+        // contract's own package) -- these are a SEPARATE add-on contract's
+        // money, its own Total Deal already folds in below either way.
+        var hasDecorAddon = !!(g.addons && g.addons.Decor && g.addons.Decor.length > 0)
+        var hasEntAddon = !!(g.addons && g.addons.Entertainment && g.addons.Entertainment.length > 0)
         ;['Decor', 'Entertainment'].forEach(function (dept) {
           ((g.addons && g.addons[dept]) || []).forEach(function (ag) {
             var p = packageOf(ag.rows[0])
-            if (dept === 'Decor') decorPaise += p.pkg; else entPaise += p.pkg
+            if (dept === 'Decor') decorAddonPaise += p.pkg; else entAddonPaise += p.pkg
             totalDeal += p.pkg
             taxTotal += p.tax
           })
@@ -1223,14 +1288,41 @@ function ContractList({ profile, deepLinkContractId }) {
           totalDeal += lp.pkg
           taxTotal += lp.tax
         }
+
+        // Function Add-ons -- Ops app's own event_addons (pooled across
+        // every function under the whole deal, see above) are a real
+        // surcharge on top of the package, so they're folded into Total Deal
+        // and into Pending/Status like any other due amount. LMS's own
+        // itemized Add-ons residual (addons_json) is NOT folded in again --
+        // it's a component already netted out of `total_amount_paise` itself
+        // server-side (see sync-events' addonsTotalP), so it's already
+        // inside `own.pkg`/`lp.pkg` above; adding it again here would double
+        // it. It's shown in the Add-ons column purely for visibility, gated
+        // to a genuinely single-function contract (see singleFunctionPool's
+        // own comment for why a multi-function one can't trust this residual
+        // at all -- it's really the SIBLING's entire package).
+        var addonsOpsPaise = 0
+        poolIdsOf(a).concat([].concat.apply([], linkedRowsOf(g).map(poolIdsOf))).forEach(function (id) {
+          addonsOpsPaise += opsAddonTotalByEventId[id] || 0
+        })
+        var addonsLmsPaise = 0
+        if (singleFunctionPool(a) && Array.isArray(a.addons_json)) {
+          addonsLmsPaise += a.addons_json.reduce(function (s, it) { return s + (Number(it.amount_paise) || 0) }, 0) * scaleOf(a)
+        }
+        if (g.linkedVenue && singleFunctionPool(g.linkedVenue.rows[0]) && Array.isArray(g.linkedVenue.rows[0].addons_json)) {
+          var lv = g.linkedVenue.rows[0]
+          addonsLmsPaise += lv.addons_json.reduce(function (s, it) { return s + (Number(it.amount_paise) || 0) }, 0) * scaleOf(lv)
+        }
+        totalDeal += addonsOpsPaise
         totalDeal += taxTotal
 
         var bal = sumGroupBalance(g)
         var cashPaise = bal ? Number(bal.collected_cash_paise || 0) * 10 : null
         var bankPaise = bal ? Number(bal.collected_bank_paise || 0) : null
+        var totalReceiving = bal ? cashPaise + bankPaise : null
         var pendingLabel = '—', pendingPaise = null
         if (bal) {
-          var rec = reconcileFunctionAddons(bal, 0)
+          var rec = reconcileFunctionAddons(bal, addonsOpsPaise)
           if (rec.settled) {
             pendingLabel = rec.surplusPaise > 0 ? 'Surplus' : 'Settled'
             pendingPaise = rec.surplusPaise > 0 ? -rec.surplusPaise : 0
@@ -1243,9 +1335,12 @@ function ContractList({ profile, deepLinkContractId }) {
         return {
           functionDate: functionDate, clientName: a.client_name || a.event_name || '', venueSubvenue: venueSubvenue,
           salesPerson: salespersonOf(a) || '', pax: pax, menuPackage: a.catering || '', session: a.session || '',
-          totalDeal: totalDeal, venueAmt: venuePaise, menuAmt: menuPaise, decorAmt: decorPaise, entAmt: entPaise,
-          cash: cashPaise, bank: bankPaise, pending: pendingPaise, pendingLabel: pendingLabel,
+          totalDeal: totalDeal, venueAmt: venuePaise, menuAmt: menuPaise, addons: addonsOpsPaise + addonsLmsPaise,
+          decorAmt: decorPaise, decorAddonAmt: hasDecorAddon ? decorAddonPaise : null,
+          entAmt: entPaise, entAddonAmt: hasEntAddon ? entAddonPaise : null,
+          cash: cashPaise, bank: bankPaise, totalReceiving: totalReceiving, pending: pendingPaise, pendingLabel: pendingLabel,
           contractNo: a.contract_no || '', department: a.department || '',
+          __tentative: g.rows.some(function (r) { return r.is_tentative }),
         }
       })
       var blob = await buildContractDetailsXlsx(rows)
@@ -1270,13 +1365,15 @@ function ContractList({ profile, deepLinkContractId }) {
       })
       function addonsFor(g, dept) {
         var list = (g.addons && g.addons[dept]) || []
-        var nos = [], amt = 0
+        var nos = [], amt = 0, sp = []
         list.forEach(function (ag) {
           var ar = ag.rows[0]
           if (ar.contract_no && nos.indexOf(ar.contract_no) === -1) nos.push(ar.contract_no)
           amt += packageOf(ar).pkg
+          var s = salespersonOf(ar)
+          if (s && sp.indexOf(s) === -1) sp.push(s)
         })
-        return { nos: nos.join(', '), amt: amt }
+        return { nos: nos.join(', '), amt: amt, sp: sp.join(', ') }
       }
       var rows = withAddons.map(function (g) {
         var a = g.rows[0]
@@ -1290,9 +1387,9 @@ function ContractList({ profile, deepLinkContractId }) {
         var ent = addonsFor(g, 'Entertainment')
         return {
           functionDate: functionDate, clientName: a.client_name || a.event_name || '', venueSubvenue: venueSubvenue,
-          salesPerson: salespersonOf(a) || '',
-          decorContractNo: decor.nos, decorAmt: decor.amt || null,
-          entContractNo: ent.nos, entAmt: ent.amt || null,
+          salesPerson: salespersonOf(a) || '', guestContact: a.contact_number || '',
+          decorContractNo: decor.nos, decorAmt: decor.amt || null, decorSalesPerson: decor.sp,
+          entContractNo: ent.nos, entAmt: ent.amt || null, entSalesPerson: ent.sp,
         }
       })
       var blob = await buildAddonListXlsx(rows)

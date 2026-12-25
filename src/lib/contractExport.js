@@ -17,10 +17,15 @@ var BOX = { top: THIN, left: THIN, bottom: THIN, right: THIN }
 var BOLD = { bold: true }
 var MONEY = '#,##0.00'
 var HEAD_FILL = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE2E8F0' } }
+// A tentative contract (no real LMS contract yet, same "Tentative" badge the
+// on-screen list itself shows) gets its whole row tinted so it stands out
+// from a real, LMS-synced contract at a glance.
+var TENTATIVE_FILL = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEF9C3' } }
 
 // cols: [{ key, header, width, numFmt, align, money (true to convert paise ->
 // points), bold, colorByValue: { value: argbHex } }]. rows: plain objects
-// keyed the same way.
+// keyed the same way, plus an optional `__tentative` flag (not itself a
+// column) that tints the whole row.
 function writeSheet(ws, cols, rows) {
   ws.columns = cols.map(function (c) { return { width: c.width } })
   cols.forEach(function (c, i) {
@@ -42,6 +47,7 @@ function writeSheet(ws, cols, rows) {
       cell.border = BOX
       if (c.bold) cell.font = BOLD
       if (c.colorByValue && c.colorByValue[v]) cell.font = { color: { argb: c.colorByValue[v] }, bold: true }
+      if (r.__tentative) cell.fill = TENTATIVE_FILL
     })
   })
 }
@@ -68,10 +74,14 @@ export async function buildContractDetailsXlsx(rows) {
     { key: 'totalDeal', header: 'Total Deal', width: 15, numFmt: MONEY, align: 'right', money: true, bold: true },
     { key: 'venueAmt', header: 'Deal — Venue', width: 15, numFmt: MONEY, align: 'right', money: true },
     { key: 'menuAmt', header: 'Deal — Menu', width: 15, numFmt: MONEY, align: 'right', money: true },
+    { key: 'addons', header: 'Add-ons', width: 15, numFmt: MONEY, align: 'right', money: true },
     { key: 'decorAmt', header: 'Deal — Decor', width: 15, numFmt: MONEY, align: 'right', money: true },
+    { key: 'decorAddonAmt', header: 'Add-on — Decor', width: 16, numFmt: MONEY, align: 'right', money: true },
     { key: 'entAmt', header: 'Deal — Entertainment', width: 18, numFmt: MONEY, align: 'right', money: true },
+    { key: 'entAddonAmt', header: 'Add-on — Entertainment', width: 19, numFmt: MONEY, align: 'right', money: true },
     { key: 'cash', header: 'Received — Cash', width: 16, numFmt: MONEY, align: 'right', money: true },
     { key: 'bank', header: 'Received — Bank', width: 16, numFmt: MONEY, align: 'right', money: true },
+    { key: 'totalReceiving', header: 'Total Receiving', width: 16, numFmt: MONEY, align: 'right', money: true, bold: true },
     { key: 'pending', header: 'Pending Amount', width: 15, numFmt: MONEY, align: 'right', money: true },
     { key: 'pendingLabel', header: 'Status', width: 11, colorByValue: { Due: 'FFDC2626', Settled: 'FF059669', Surplus: 'FF059669' } },
     { key: 'contractNo', header: 'Contract No.', width: 13 },
@@ -99,10 +109,13 @@ export async function buildAddonListXlsx(rows) {
     { key: 'clientName', header: 'Client Name', width: 24 },
     { key: 'venueSubvenue', header: 'Venue + Sub-venue', width: 30 },
     { key: 'salesPerson', header: 'Sales Person', width: 18 },
+    { key: 'guestContact', header: 'Guest Contact Number', width: 18 },
     { key: 'decorContractNo', header: 'Decor Add-on Contract No.', width: 22 },
     { key: 'decorAmt', header: 'Decor Add-on Amount', width: 18, numFmt: MONEY, align: 'right', money: true },
+    { key: 'decorSalesPerson', header: 'Decor Add-on Sales Person', width: 20 },
     { key: 'entContractNo', header: 'Entertainment Add-on Contract No.', width: 26 },
     { key: 'entAmt', header: 'Entertainment Add-on Amount', width: 20, numFmt: MONEY, align: 'right', money: true },
+    { key: 'entSalesPerson', header: 'Entertainment Add-on Sales Person', width: 24 },
   ], rows)
 
   var buf = await wb.xlsx.writeBuffer()
