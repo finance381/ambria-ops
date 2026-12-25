@@ -1340,6 +1340,11 @@ function ContractList({ profile, deepLinkContractId }) {
           entAmt: entPaise, entAddonAmt: hasEntAddon ? entAddonPaise : null,
           cash: cashPaise, bank: bankPaise, totalReceiving: totalReceiving, pending: pendingPaise, pendingLabel: pendingLabel,
           contractNo: a.contract_no || '', department: a.department || '',
+          // Real contract's own LMS-synced date ("Contracted", same field
+          // the on-screen card shows) -- falls back to when a still-
+          // tentative placeholder (no LMS contract yet) was itself created,
+          // same precedence the card's own "Contracted"/"Created" labels use.
+          contractCreatedOn: (a.contract_date || a.tentative_created_at || '').toString().slice(0, 10) || null,
           __tentative: g.rows.some(function (r) { return r.is_tentative }),
         }
       })
@@ -1390,6 +1395,7 @@ function ContractList({ profile, deepLinkContractId }) {
           salesPerson: salespersonOf(a) || '', guestContact: a.contact_number || '',
           decorContractNo: decor.nos, decorAmt: decor.amt || null, decorSalesPerson: decor.sp,
           entContractNo: ent.nos, entAmt: ent.amt || null, entSalesPerson: ent.sp,
+          contractCreatedOn: (a.contract_date || a.tentative_created_at || '').toString().slice(0, 10) || null,
         }
       })
       var blob = await buildAddonListXlsx(rows)

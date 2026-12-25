@@ -86,6 +86,7 @@ export async function buildContractDetailsXlsx(rows) {
     { key: 'pendingLabel', header: 'Status', width: 11, colorByValue: { Due: 'FFDC2626', Settled: 'FF059669', Surplus: 'FF059669' } },
     { key: 'contractNo', header: 'Contract No.', width: 13 },
     { key: 'department', header: 'Department', width: 13 },
+    { key: 'contractCreatedOn', header: 'Contract Created On', width: 16 },
   ], rows)
 
   var buf = await wb.xlsx.writeBuffer()
@@ -116,6 +117,7 @@ export async function buildAddonListXlsx(rows) {
     { key: 'entContractNo', header: 'Entertainment Add-on Contract No.', width: 26 },
     { key: 'entAmt', header: 'Entertainment Add-on Amount', width: 20, numFmt: MONEY, align: 'right', money: true },
     { key: 'entSalesPerson', header: 'Entertainment Add-on Sales Person', width: 24 },
+    { key: 'contractCreatedOn', header: 'Contract Created On', width: 16 },
   ], rows)
 
   var buf = await wb.xlsx.writeBuffer()
