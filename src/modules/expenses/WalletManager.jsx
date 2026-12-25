@@ -6638,12 +6638,12 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
       else if (txnPageButtons[txnPageButtons.length - 1] !== '…') txnPageButtons.push('…')
     }
 
-    // Pressing Next at the foot of twenty-five rows otherwise leaves you at
-    // the foot of the next twenty-five, reading upwards from the end of
-    // something you never saw the start of.
+    // No auto-scroll here (unlike the wallet list above) -- reviewing
+    // transactions often means jumping across several pages in a row, and
+    // snapping the view back to this list's top after every single page
+    // change fights that instead of helping it.
     function goTxnPage(n) {
       setTxnPage(n)
-      scrollToTopOf(txnListRef.current)
     }
 
     function renderTxnPager() {

@@ -32,60 +32,69 @@ serve(async (req) => {
 
     const body = await req.json().catch(() => ({}))
     const contractNo = (body.contract_no || "").toString().trim()
-    // Temporary discovery mode for a bulk LMS reconciliation (Events >
-    // Contracts' bulk export needs one LMS call across many contracts
-    // instead of one call per contract, which means grouping the response
-    // by contract -- but this function has never returned LMS's own
-    // contract-number/department field names since every existing caller
-    // already knows which one contract it's asking about). bulk:true skips
-    // the contract filter and returns a SMALL sample of completely raw,
-    // unmapped LMS rows (field names and all) instead of the normal curated
-    // `data` shape, so those field names can be confirmed before any real
-    // bulk-grouping logic gets written. Remove this block once that's done.
+
+    // Bulk mode: one LMS call covering every contract/department at once,
+    // grouped into a lookup map, for callers (the Contracts tab's export)
+    // that need LMS-reconciled money for hundreds of contracts without
+    // hundreds of sequential per-contract calls. Confirmed live against the
+    // real API: pr_order_no is the contract number (matches events.contract_no
+    // exactly, zero-padded) and pr_customer_name is the department, lowercase
+    // ("venue"/"catering"/"decor"/"entertainment") -- NOT a guest name despite
+    // the field name; the real guest name is LMS's separate `guestname` field.
     if (body.bulk === true) {
-      const lmsBase2 = Deno.env.get("LMS_API_BASE") || "https://gyv.inqcrm.in"
-      const lmsUser2 = Deno.env.get("LMS_API_USER") || Deno.env.get("LMS_USER_ID") || "1"
-      function lmsDate2(iso: string): string {
+      const lmsBaseB = Deno.env.get("LMS_API_BASE") || "https://gyv.inqcrm.in"
+      const lmsUserB = Deno.env.get("LMS_API_USER") || Deno.env.get("LMS_USER_ID") || "1"
+      function lmsDateB(d: Date): string {
         const months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"]
-        const d = new Date(iso + "T00:00:00Z")
-        return String(d.getUTCDate()).padStart(2, "0") + "-" + months[d.getUTCMonth()] + "-" + d.getUTCFullYear()
+        return String(d.getDate()).padStart(2, "0") + "-" + months[d.getMonth()] + "-" + d.getFullYear()
       }
-      const fromIso = (body.from_date || "").toString().trim()
-      const uptoIso = (body.upto_date || "").toString().trim()
-      if (!fromIso || !uptoIso) throw new Error("bulk mode needs from_date and upto_date (YYYY-MM-DD)")
-      const bulkRes = await fetch(lmsBase2 + "/api/v1/createcommon_api/get_all_payment_collection", {
+      // Same window as the single-contract path below, for consistency.
+      const todayB = new Date()
+      const fromDateB = new Date(todayB); fromDateB.setFullYear(fromDateB.getFullYear() - 2)
+      const uptoDateB = new Date(todayB); uptoDateB.setDate(uptoDateB.getDate() + 14)
+
+      const bulkRes = await fetch(lmsBaseB + "/api/v1/createcommon_api/get_all_payment_collection", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           pay_contractno: "",
-          pay_from_date: lmsDate2(fromIso),
-          pay_pay_upto: lmsDate2(uptoIso),
+          pay_from_date: lmsDateB(fromDateB),
+          pay_pay_upto: lmsDateB(uptoDateB),
           pay_pay_mode: "",
-          pay_pay_dept: (body.department || "").toString().trim(),
+          pay_pay_dept: "",
           pay_pay_user: "",
           pay_guest_filter: "",
           pay_perpage: "",
-          loggeduserid: lmsUser2,
+          loggeduserid: lmsUserB,
         }),
       })
       if (!bulkRes.ok) throw new Error("LMS request failed: HTTP " + bulkRes.status)
       const bulkData = await bulkRes.json().catch(() => ({}))
       const rawRows = Array.isArray(bulkData.data) ? bulkData.data : []
-      // Every DISTINCT value seen for the two fields suspected to carry
-      // contract number (pr_order_no) and department (pr_customer_name) --
-      // across the WHOLE pulled window, not just the 5-row sample, so a
-      // department that's merely rarer in this window still shows up here
-      // even if none of its rows made the sample itself.
-      const distinctCustomerNames = Array.from(new Set(rawRows.map((r: any) => r.pr_customer_name))).slice(0, 20)
-      const distinctOrderNos = Array.from(new Set(rawRows.map((r: any) => r.pr_order_no))).slice(0, 20)
+
+      // Keyed "<contract_no>|<department>", department lowercased -- NOT how
+      // events.department is itself stored (title-case, "Venue"/"Decor"/etc
+      // -- see sync-events), it's lowercased here only so it matches
+      // lmsBulkLookup's own lowercasing of whatever department the caller
+      // passes in (contractBalance.js). Same cancel-exclusion (trim+uppercase,
+      // matching isLmsRowCancelled's own convention) and cash/bank paise-
+      // conversion rules as the single-contract mapper below.
+      const map: Record<string, { cash_paise: number; bank_paise: number }> = {}
+      for (const r of rawRows) {
+        if (String(r.pr_status || "").trim().toUpperCase() === "C") continue
+        const orderNo = String(r.pr_order_no || "").trim()
+        const dept = String(r.pr_customer_name || "").trim().toLowerCase()
+        if (!orderNo || !dept) continue
+        const key = orderNo + "|" + dept
+        const isCash = String(r.pr_paymode || "").toLowerCase().indexOf("cash") !== -1
+        const paise = Math.round(Number(r.pr_netamount || 0) * (isCash ? 10 : 100))
+        if (!map[key]) map[key] = { cash_paise: 0, bank_paise: 0 }
+        if (isCash) map[key].cash_paise += paise
+        else map[key].bank_paise += paise
+      }
+
       return new Response(
-        JSON.stringify({
-          raw_count: rawRows.length,
-          raw_keys: rawRows.length > 0 ? Object.keys(rawRows[0]) : [],
-          raw_sample: rawRows.slice(0, 5),
-          distinct_customer_names: distinctCustomerNames,
-          distinct_order_nos: distinctOrderNos,
-        }),
+        JSON.stringify({ map, raw_count: rawRows.length }),
         { headers: { ...corsHeaders, "Content-Type": "application/json" } }
       )
     }

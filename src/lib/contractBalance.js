@@ -275,6 +275,35 @@ export function fetchLmsCollectedCached(contractNo, department) {
   return freshLmsCollected(contractNo, department)
 }
 
+// One LMS call covering every contract/department at once, grouped
+// server-side into a lookup map (see the edge function's own `bulk` branch)
+// -- for a caller that needs LMS-reconciled money for hundreds of contracts
+// (the Contracts tab's bulk export) without one live call per contract.
+// Returns { map, raw_count } -- raw_count lets a caller tell "LMS answered,
+// genuinely nothing in this window" apart from "LMS never answered" even
+// though both leave every lookup empty; null if LMS couldn't be reached at
+// all, in which case the caller should fall back to Ops-only money AND say so
+// (don't let a silently-empty map pass as a real reconciliation).
+export async function fetchLmsCollectedBulkMap() {
+  try {
+    var sessionRes = await supabase.auth.getSession()
+    var token = sessionRes.data && sessionRes.data.session ? sessionRes.data.session.access_token : null
+    var res = await supabase.functions.invoke('lms-payment-collections', {
+      body: { bulk: true },
+      headers: token ? { Authorization: 'Bearer ' + token } : {},
+    })
+    if (res.error || !res.data || !res.data.map) return null
+    return { map: res.data.map, raw_count: Number(res.data.raw_count || 0) }
+  } catch { return null }
+}
+// contractNo/department -> { cash_paise, bank_paise } from the bulk map
+// above, same key convention the edge function builds it with (department
+// lowercased). null if the map itself is null or has nothing for this pair.
+export function lmsBulkLookup(map, contractNo, department) {
+  if (!map || !contractNo) return null
+  return map[String(contractNo).trim() + '|' + String(department || '').trim().toLowerCase()] || null
+}
+
 // Many contracts at once, Ambria Ops' own money only (no LMS -- add that
 // with fetchLmsCollected, so a screen can show these figures first instead
 // of waiting on LMS). Same pooling and canonical-row rules as

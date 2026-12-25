@@ -12,7 +12,7 @@ import EnteredMark from '../../components/ui/EnteredMark'
 import Icon from '../../components/ui/Icon'
 import EventLedger from '../expenses/EventLedger'
 import EventDatePicker from '../../components/ui/EventDatePicker'
-import { fetchContractBalanceSummary, fetchConsolidatedContractBalance, fetchContractBalancesBatch, fetchLmsCollected, fetchLmsCollectedCached, settleAcrossChannels, isLmsRowCancelled, reconcileFunctionAddons } from '../../lib/contractBalance'
+import { fetchContractBalanceSummary, fetchConsolidatedContractBalance, fetchContractBalancesBatch, fetchLmsCollected, fetchLmsCollectedCached, fetchLmsCollectedBulkMap, lmsBulkLookup, settleAcrossChannels, isLmsRowCancelled, reconcileFunctionAddons } from '../../lib/contractBalance'
 // LMS answers: the shared 30-min cache in lib/contractBalance (the detail
 // view reads the same one, so a contract checked here opens instantly)
 var cachedLmsCollected = fetchLmsCollectedCached
@@ -1084,16 +1084,16 @@ function ContractList({ profile, deepLinkContractId }) {
   // not through these fields); a standalone Decor/Entertainment contract's
   // own total lands in its own column instead.
   //
-  // Received cash/bank and Pending use fetchContractBalancesBatch -- the
-  // same batched, Ops-only figure the list's own Balance/Due column shows
-  // before its slower per-row LMS top-up lands (see listBalances' own effect
-  // above) -- not the fully LMS-reconciled figure, which would mean one live
-  // edge-function call per due contract and make a bulk export far too slow.
-  // A contract paid partly outside Ambria Ops' wallet can therefore still
-  // show as Due here even though its own detail view would say Settled.
-  // Function Add-ons (ad hoc extra charges on a single event, separate from
-  // the Decor/Entertainment department contracts above) aren't folded into
-  // Pending here either -- same reason, they'd need a per-contract query too.
+  // Received cash/bank and Pending use fetchContractBalancesBatch (Ops-only,
+  // one call for every contract in the export) topped up with ONE bulk LMS
+  // call (fetchLmsCollectedBulkMap -- groups LMS's whole payment history by
+  // contract_no+department server-side) instead of a live per-contract LMS
+  // call, so a full, LMS-reconciled Received/Pending is possible for every
+  // row without one edge-function round trip per contract. Function Add-ons
+  // (ad hoc extra charges on a single event, separate from the Decor/
+  // Entertainment department contracts above) still aren't folded in here --
+  // that genuinely needs a per-contract query the on-screen list itself only
+  // does lazily, after the fact.
   function scaleOf(row) { return row.lms_full_value ? 1 : 2 }
   function packageOf(row) {
     var fromTotal = Number(row.total_amount_paise || 0) > 0
@@ -1103,10 +1103,10 @@ function ContractList({ profile, deepLinkContractId }) {
   // Every row folded cross-department into this group (same shape the
   // listBalances effect's own linkedRowsOf uses, below) -- a group with any
   // of these has real agreed/collected money sitting on THOSE contracts too,
-  // so its Received/Pending can't come from the batch figure (that only
-  // pools this group's own contract_no+department) -- it needs the same
-  // fetchConsolidatedContractBalance the on-screen list itself swaps in for
-  // exactly these groups (see listBalances' own consolidatedGroups).
+  // so its Received/Pending needs to pool THOSE contracts' own balances in
+  // too, not just this group's own contract_no+department (see
+  // exportContractDetails' own sumGroupBalance, and listBalances'
+  // consolidatedGroups for the on-screen equivalent).
   function linkedRowsOf(g) {
     var out = []
     ;((g.addons && g.addons.Decor) || []).forEach(function (ag) { out.push(ag.rows[0]) })
@@ -1117,20 +1117,63 @@ function ContractList({ profile, deepLinkContractId }) {
   async function exportContractDetails() {
     setExportingDetails(true)
     try {
-      var primaries = groups.map(function (g) { return g.rows[0] })
-      var balances = (await fetchContractBalancesBatch(primaries)).slice()
-      var consolidatedIdxs = []
-      groups.forEach(function (g, gi) { if (linkedRowsOf(g).length > 0) consolidatedIdxs.push(gi) })
-      if (consolidatedIdxs.length > 0) {
-        var consolidatedResults = await Promise.all(consolidatedIdxs.map(function (gi) {
-          var g = groups[gi]
-          return fetchConsolidatedContractBalance([g.rows[0]].concat(linkedRowsOf(g)))
-            .then(function (r) { return r && r.total })
-            .catch(function () { return null })
-        }))
-        consolidatedIdxs.forEach(function (gi, i) { if (consolidatedResults[i]) balances[gi] = consolidatedResults[i] })
+      // Every contract row referenced by any group -- its own primary plus
+      // any folded Decor/Entertainment add-on or linked Venue sibling --
+      // deduped by id, so fetchContractBalancesBatch can read all of them in
+      // ONE call instead of one fetchConsolidatedContractBalance per group
+      // (which itself meant one live LMS call per pooled contract).
+      var allRowsById = {}
+      groups.forEach(function (g) {
+        allRowsById[g.rows[0].id] = g.rows[0]
+        linkedRowsOf(g).forEach(function (r) { allRowsById[r.id] = r })
+      })
+      var allRows = Object.keys(allRowsById).map(function (id) { return allRowsById[id] })
+      var fetched = await Promise.all([fetchContractBalancesBatch(allRows), fetchLmsCollectedBulkMap()])
+      var opsBalances = fetched[0]
+      var lmsResult = fetched[1]
+      var lmsMap = lmsResult ? lmsResult.map : null
+      var lmsOk = !!lmsResult && Number(lmsResult.raw_count || 0) > 0
+      var balByRowId = {}
+      allRows.forEach(function (r, i) { balByRowId[r.id] = opsBalances[i] })
+
+      // LMS folded in and settled per contract (same granularity as the
+      // on-screen list/detail view's fetchConsolidatedContractBalance --
+      // reconcileOneContract per contract, pending figures summed afterward
+      // by sumBalances), not pooled-then-settled-once, so a surplus on one
+      // linked contract can't quietly paper over a shortfall on another the
+      // way the screen itself never lets it.
+      allRows.forEach(function (r) {
+        var bal = balByRowId[r.id]
+        if (!bal) return
+        var lms = lmsBulkLookup(lmsMap, r.contract_no, r.department)
+        if (lms) {
+          bal.collected_cash_paise = Number(bal.collected_cash_paise || 0) + Number(lms.cash_paise || 0)
+          bal.collected_bank_paise = Number(bal.collected_bank_paise || 0) + Number(lms.bank_paise || 0)
+        }
+        var p = settleAcrossChannels(bal.agreed_cash_paise, bal.collected_cash_paise, bal.agreed_bank_paise, bal.collected_bank_paise, bal.tax_amount_paise)
+        bal.pending_cash_paise = p.pending_cash_paise
+        bal.pending_bank_paise = p.pending_bank_paise
+        bal.pending_tax_paise = p.pending_tax_paise
+      })
+
+      var SUM_KEYS = ['agreed_cash_paise', 'agreed_bank_paise', 'tax_amount_paise', 'collected_cash_paise', 'collected_bank_paise', 'pending_cash_paise', 'pending_bank_paise', 'pending_tax_paise']
+      function sumGroupBalance(g) {
+        // The group's own primary must itself be readable -- an add-on's
+        // money alone is never shown as if it were the whole group's balance
+        // (same refusal the on-screen list's own baseEntry check makes).
+        if (!balByRowId[g.rows[0].id]) return null
+        var members = [g.rows[0]].concat(linkedRowsOf(g))
+        var out = {}
+        SUM_KEYS.forEach(function (k) { out[k] = 0 })
+        members.forEach(function (r) {
+          var bal = balByRowId[r.id]
+          if (!bal) return
+          SUM_KEYS.forEach(function (k) { out[k] += Number(bal[k] || 0) })
+        })
+        return out
       }
-      var rows = groups.map(function (g, gi) {
+
+      var rows = groups.map(function (g) {
         var a = g.rows[0]
         var linkedRows = g.linkedVenue ? g.linkedVenue.rows : []
         var allFnRows = g.rows.concat(linkedRows)
@@ -1182,7 +1225,7 @@ function ContractList({ profile, deepLinkContractId }) {
         }
         totalDeal += taxTotal
 
-        var bal = balances[gi]
+        var bal = sumGroupBalance(g)
         var cashPaise = bal ? Number(bal.collected_cash_paise || 0) * 10 : null
         var bankPaise = bal ? Number(bal.collected_bank_paise || 0) : null
         var pendingLabel = '—', pendingPaise = null
@@ -1207,6 +1250,10 @@ function ContractList({ profile, deepLinkContractId }) {
       })
       var blob = await buildContractDetailsXlsx(rows)
       await deliverContractExportFile(blob, 'Contract_Details_' + new Date().toISOString().slice(0, 10) + '.xlsx')
+      // LMS unreachable, or it answered with nothing at all for a ~2-year
+      // window -- either way every row above fell back to Ambria Ops' own
+      // money only, silently, unless this says so.
+      if (!lmsOk) alert('Note: LMS could not be reached, so Received/Pending above reflect Ambria Ops\u2019 own records only -- not the full LMS-reconciled figure.')
     } catch (e) { alert('Export failed: ' + e.message) }
     setExportingDetails(false)
   }
@@ -1252,31 +1299,6 @@ function ContractList({ profile, deepLinkContractId }) {
       await deliverContractExportFile(blob, 'Addon_List_' + new Date().toISOString().slice(0, 10) + '.xlsx')
     } catch (e) { alert('Export failed: ' + e.message) }
     setExportingAddons(false)
-  }
-
-  // TEMPORARY -- discovery step for speeding up the Contract Details export's
-  // Received/Pending from "one LMS call per contract" to "one LMS call for
-  // the whole export," which needs LMS's own raw field names for contract
-  // number/department on a payment-collection row (the edge function's
-  // normal response never carried those, since every existing caller
-  // already knows which single contract it asked about). Pulls a small,
-  // tight 14-day sample of completely raw LMS rows and copies it to the
-  // clipboard to hand back for that -- remove this once the real bulk
-  // reconciliation is built and confirmed.
-  async function debugLmsBulkSample() {
-    try {
-      var upto = new Date()
-      var from = new Date(upto.getTime() - 90 * 24 * 3600 * 1000)
-      function iso(d) { return d.toISOString().slice(0, 10) }
-      var res = await supabase.functions.invoke('lms-payment-collections', {
-        body: { bulk: true, from_date: iso(from), upto_date: iso(upto) },
-      })
-      if (res.error) { alert('LMS bulk sample failed: ' + res.error.message); return }
-      var text = JSON.stringify(res.data, null, 2)
-      console.log('LMS bulk sample:', res.data)
-      try { await navigator.clipboard.writeText(text) } catch (e) {}
-      alert('Got ' + (res.data && res.data.raw_count || 0) + ' total row(s) in the last 14 days; a 5-row sample is copied to your clipboard (also logged to the browser console as "LMS bulk sample"). Paste it back to Claude.')
-    } catch (e) { alert('LMS bulk sample failed: ' + e.message) }
   }
 
   var listBalanceIdsKey = groupsToShow.map(function (g) { return g.rows[0].id }).join(',')
@@ -1629,15 +1651,6 @@ function ContractList({ profile, deepLinkContractId }) {
             className="flex-1 sm:flex-none justify-center h-10 px-3.5 rounded-xl border border-purple-200 bg-purple-50 text-purple-700 text-[13px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap hover:bg-purple-100 disabled:opacity-50 transition-colors">
             <Icon name="download" size={14} />
             {exportingAddons ? 'Exporting…' : 'Export Add-on List'}
-          </button>
-          )}
-          {/* TEMPORARY, see debugLmsBulkSample's own comment -- remove once
-              the real bulk LMS reconciliation is built and confirmed. */}
-          {isAdmin && (
-          <button type="button" onClick={debugLmsBulkSample}
-            title="Dev use only: pulls a 14-day raw LMS payment sample to the clipboard/console"
-            className="flex-1 sm:flex-none justify-center h-10 px-3 rounded-xl border border-dashed border-slate-300 bg-white text-slate-500 text-[12px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap hover:bg-slate-50 transition-colors">
-            LMS raw sample (debug)
           </button>
           )}
           <span className="relative flex-1 sm:flex-none sm:ml-auto">
