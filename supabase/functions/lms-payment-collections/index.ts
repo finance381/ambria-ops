@@ -32,6 +32,54 @@ serve(async (req) => {
 
     const body = await req.json().catch(() => ({}))
     const contractNo = (body.contract_no || "").toString().trim()
+    // Temporary discovery mode for a bulk LMS reconciliation (Events >
+    // Contracts' bulk export needs one LMS call across many contracts
+    // instead of one call per contract, which means grouping the response
+    // by contract -- but this function has never returned LMS's own
+    // contract-number/department field names since every existing caller
+    // already knows which one contract it's asking about). bulk:true skips
+    // the contract filter and returns a SMALL sample of completely raw,
+    // unmapped LMS rows (field names and all) instead of the normal curated
+    // `data` shape, so those field names can be confirmed before any real
+    // bulk-grouping logic gets written. Remove this block once that's done.
+    if (body.bulk === true) {
+      const lmsBase2 = Deno.env.get("LMS_API_BASE") || "https://gyv.inqcrm.in"
+      const lmsUser2 = Deno.env.get("LMS_API_USER") || Deno.env.get("LMS_USER_ID") || "1"
+      function lmsDate2(iso: string): string {
+        const months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"]
+        const d = new Date(iso + "T00:00:00Z")
+        return String(d.getUTCDate()).padStart(2, "0") + "-" + months[d.getUTCMonth()] + "-" + d.getUTCFullYear()
+      }
+      const fromIso = (body.from_date || "").toString().trim()
+      const uptoIso = (body.upto_date || "").toString().trim()
+      if (!fromIso || !uptoIso) throw new Error("bulk mode needs from_date and upto_date (YYYY-MM-DD)")
+      const bulkRes = await fetch(lmsBase2 + "/api/v1/createcommon_api/get_all_payment_collection", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          pay_contractno: "",
+          pay_from_date: lmsDate2(fromIso),
+          pay_pay_upto: lmsDate2(uptoIso),
+          pay_pay_mode: "",
+          pay_pay_dept: (body.department || "").toString().trim(),
+          pay_pay_user: "",
+          pay_guest_filter: "",
+          pay_perpage: "",
+          loggeduserid: lmsUser2,
+        }),
+      })
+      if (!bulkRes.ok) throw new Error("LMS request failed: HTTP " + bulkRes.status)
+      const bulkData = await bulkRes.json().catch(() => ({}))
+      const rawRows = Array.isArray(bulkData.data) ? bulkData.data : []
+      return new Response(
+        JSON.stringify({
+          raw_count: rawRows.length,
+          raw_keys: rawRows.length > 0 ? Object.keys(rawRows[0]) : [],
+          raw_sample: rawRows.slice(0, 5),
+        }),
+        { headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      )
+    }
     if (!contractNo) throw new Error("Missing contract_no")
     // LMS numbers each department's contracts in its own sequence (see
     // sync-events: Venue/Decor/Catering/Entertainment each hit a separate

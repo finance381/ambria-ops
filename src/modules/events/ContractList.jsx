@@ -1254,6 +1254,31 @@ function ContractList({ profile, deepLinkContractId }) {
     setExportingAddons(false)
   }
 
+  // TEMPORARY -- discovery step for speeding up the Contract Details export's
+  // Received/Pending from "one LMS call per contract" to "one LMS call for
+  // the whole export," which needs LMS's own raw field names for contract
+  // number/department on a payment-collection row (the edge function's
+  // normal response never carried those, since every existing caller
+  // already knows which single contract it asked about). Pulls a small,
+  // tight 14-day sample of completely raw LMS rows and copies it to the
+  // clipboard to hand back for that -- remove this once the real bulk
+  // reconciliation is built and confirmed.
+  async function debugLmsBulkSample() {
+    try {
+      var upto = new Date()
+      var from = new Date(upto.getTime() - 14 * 24 * 3600 * 1000)
+      function iso(d) { return d.toISOString().slice(0, 10) }
+      var res = await supabase.functions.invoke('lms-payment-collections', {
+        body: { bulk: true, from_date: iso(from), upto_date: iso(upto) },
+      })
+      if (res.error) { alert('LMS bulk sample failed: ' + res.error.message); return }
+      var text = JSON.stringify(res.data, null, 2)
+      console.log('LMS bulk sample:', res.data)
+      try { await navigator.clipboard.writeText(text) } catch (e) {}
+      alert('Got ' + (res.data && res.data.raw_count || 0) + ' total row(s) in the last 14 days; a 5-row sample is copied to your clipboard (also logged to the browser console as "LMS bulk sample"). Paste it back to Claude.')
+    } catch (e) { alert('LMS bulk sample failed: ' + e.message) }
+  }
+
   var listBalanceIdsKey = groupsToShow.map(function (g) { return g.rows[0].id }).join(',')
   useEffect(function () {
     if (!isAdmin || groupsToShow.length === 0) { setListBalances({}); setListBalancesLoading(false); return }
@@ -1604,6 +1629,15 @@ function ContractList({ profile, deepLinkContractId }) {
             className="flex-1 sm:flex-none justify-center h-10 px-3.5 rounded-xl border border-purple-200 bg-purple-50 text-purple-700 text-[13px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap hover:bg-purple-100 disabled:opacity-50 transition-colors">
             <Icon name="download" size={14} />
             {exportingAddons ? 'Exporting…' : 'Export Add-on List'}
+          </button>
+          )}
+          {/* TEMPORARY, see debugLmsBulkSample's own comment -- remove once
+              the real bulk LMS reconciliation is built and confirmed. */}
+          {isAdmin && (
+          <button type="button" onClick={debugLmsBulkSample}
+            title="Dev use only: pulls a 14-day raw LMS payment sample to the clipboard/console"
+            className="flex-1 sm:flex-none justify-center h-10 px-3 rounded-xl border border-dashed border-slate-300 bg-white text-slate-500 text-[12px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap hover:bg-slate-50 transition-colors">
+            LMS raw sample (debug)
           </button>
           )}
           <span className="relative flex-1 sm:flex-none sm:ml-auto">
