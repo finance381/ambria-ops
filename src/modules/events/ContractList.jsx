@@ -21,6 +21,7 @@ var cachedLmsCollected = fetchLmsCollectedCached
 var PLATES_USED_CACHE = {}
 import { generateContractStatementPdf } from '../../lib/pdfContractStatement'
 import { computePlateSummary } from '../../lib/plateInfo'
+import { buildContractDetailsXlsx, buildAddonListXlsx, deliverContractExportFile } from '../../lib/contractExport'
 
 // The list's columns from sm up: event, contract, date, venue, balance, Tally.
 // date pickers sitting inside the one 'Function date' field: no box of their own
@@ -121,6 +122,8 @@ function ContractList({ profile, deepLinkContractId }) {
   var [filtersOpen, setFiltersOpen] = useState(false)
   var [page, setPage] = useState(1)
   var [perPage, setPerPage] = useState(25)
+  var [exportingDetails, setExportingDetails] = useState(false)
+  var [exportingAddons, setExportingAddons] = useState(false)
   // Next/Prev sit at the bottom of the list; after the rows change, the
   // screen goes back to the top so the new page is read from its first row.
   function goPage(p) {
@@ -1062,6 +1065,195 @@ function ContractList({ profile, deepLinkContractId }) {
   var pagedGroups = groups.slice((page - 1) * perPage, page * perPage)
   var groupsToShow = filterId ? (pinnedContract ? [{ key: 'pinned', rows: [pinnedContract] }] : []) : pagedGroups
 
+  // "Contract Details" export -- every group currently matching the active
+  // filters (groups, before the page slice above), one row per card exactly
+  // as the list itself shows it: a Decor/Entertainment contract already
+  // folded into its Venue card as an add-on (see the fold above) stays
+  // folded into that same row here, rather than re-exploding into a
+  // separate line.
+  //
+  // Deal figures use the same LMS half-value correction
+  // (lms_full_value/total_amount_paise/net_amount_paise) the detail view's
+  // own package breakdown and printed statement already apply (see
+  // addonPkgTax/mergedMoneyTrue further down in this file) -- NOT the raw
+  // columns as LMS entered them, which read half the real deal on about
+  // half of all contracts. The Venue/Menu/Decor/Entertainment columns are
+  // LMS's own informational split of a Venue contract's single total (they
+  // don't sum to Total Deal on their own -- decor/entertainment money that
+  // arrived as its own linked contract is folded into Total Deal directly,
+  // not through these fields); a standalone Decor/Entertainment contract's
+  // own total lands in its own column instead.
+  //
+  // Received cash/bank and Pending use fetchContractBalancesBatch -- the
+  // same batched, Ops-only figure the list's own Balance/Due column shows
+  // before its slower per-row LMS top-up lands (see listBalances' own effect
+  // above) -- not the fully LMS-reconciled figure, which would mean one live
+  // edge-function call per due contract and make a bulk export far too slow.
+  // A contract paid partly outside Ambria Ops' wallet can therefore still
+  // show as Due here even though its own detail view would say Settled.
+  // Function Add-ons (ad hoc extra charges on a single event, separate from
+  // the Decor/Entertainment department contracts above) aren't folded into
+  // Pending here either -- same reason, they'd need a per-contract query too.
+  function scaleOf(row) { return row.lms_full_value ? 1 : 2 }
+  function packageOf(row) {
+    var fromTotal = Number(row.total_amount_paise || 0) > 0
+    var raw = fromTotal ? Number(row.total_amount_paise || 0) : Number(row.net_amount_paise || 0)
+    return { pkg: raw * scaleOf(row), tax: fromTotal ? Number(row.tax_amount_paise || 0) : 0 }
+  }
+  // Every row folded cross-department into this group (same shape the
+  // listBalances effect's own linkedRowsOf uses, below) -- a group with any
+  // of these has real agreed/collected money sitting on THOSE contracts too,
+  // so its Received/Pending can't come from the batch figure (that only
+  // pools this group's own contract_no+department) -- it needs the same
+  // fetchConsolidatedContractBalance the on-screen list itself swaps in for
+  // exactly these groups (see listBalances' own consolidatedGroups).
+  function linkedRowsOf(g) {
+    var out = []
+    ;((g.addons && g.addons.Decor) || []).forEach(function (ag) { out.push(ag.rows[0]) })
+    ;((g.addons && g.addons.Entertainment) || []).forEach(function (ag) { out.push(ag.rows[0]) })
+    if (g.linkedVenue) out.push(g.linkedVenue.rows[0])
+    return out
+  }
+  async function exportContractDetails() {
+    setExportingDetails(true)
+    try {
+      var primaries = groups.map(function (g) { return g.rows[0] })
+      var balances = (await fetchContractBalancesBatch(primaries)).slice()
+      var consolidatedIdxs = []
+      groups.forEach(function (g, gi) { if (linkedRowsOf(g).length > 0) consolidatedIdxs.push(gi) })
+      if (consolidatedIdxs.length > 0) {
+        var consolidatedResults = await Promise.all(consolidatedIdxs.map(function (gi) {
+          var g = groups[gi]
+          return fetchConsolidatedContractBalance([g.rows[0]].concat(linkedRowsOf(g)))
+            .then(function (r) { return r && r.total })
+            .catch(function () { return null })
+        }))
+        consolidatedIdxs.forEach(function (gi, i) { if (consolidatedResults[i]) balances[gi] = consolidatedResults[i] })
+      }
+      var rows = groups.map(function (g, gi) {
+        var a = g.rows[0]
+        var linkedRows = g.linkedVenue ? g.linkedVenue.rows : []
+        var allFnRows = g.rows.concat(linkedRows)
+
+        var dates = allFnRows.map(function (r) { return r.function_date }).filter(Boolean).sort()
+        var functionDate = dates.length === 0 ? null : (dates[0] === dates[dates.length - 1] ? dates[0] : dates[0] + ' – ' + dates[dates.length - 1])
+
+        var venueLabel = a.venue_name ? (venueMap[a.venue_name] ? (venueMap[a.venue_name] + ' — ' + a.venue_name) : a.venue_name) : ''
+        var locs = []
+        allFnRows.forEach(function (r) { if (r.location && locs.indexOf(r.location) === -1) locs.push(r.location) })
+        var venueSubvenue = [venueLabel, locs.join(', ')].filter(Boolean).join(' · ')
+
+        var pax = null
+        allFnRows.forEach(function (r) {
+          var p = r.pax != null ? r.pax : (r.total_plates != null && r.complementary_plates != null ? r.total_plates - r.complementary_plates : null)
+          if (p != null) pax = (pax || 0) + p
+        })
+
+        var venuePaise = 0, menuPaise = 0, decorPaise = 0, entPaise = 0, taxTotal = 0, totalDeal = 0
+        var own = packageOf(a)
+        totalDeal += own.pkg
+        taxTotal += own.tax
+        if (a.department === 'Venue') {
+          // menu_rate_paise is a PER-PLATE rate (LMS's fiscd_menu_rate), not
+          // an amount -- venue_menu_paise is the actual combined venue+menu
+          // deal value and is what belongs in a money column here.
+          venuePaise += a.venue_rental_paise != null ? a.venue_rental_paise * scaleOf(a) : 0
+          menuPaise += a.venue_menu_paise != null ? a.venue_menu_paise * scaleOf(a) : 0
+          decorPaise += a.decor_amount_paise > 0 ? a.decor_amount_paise * scaleOf(a) : 0
+          entPaise += a.entertainment_amount_paise > 0 ? a.entertainment_amount_paise * scaleOf(a) : 0
+        } else if (a.department === 'Decor') {
+          decorPaise += own.pkg
+        } else if (a.department === 'Entertainment') {
+          entPaise += own.pkg
+        }
+        ;['Decor', 'Entertainment'].forEach(function (dept) {
+          ((g.addons && g.addons[dept]) || []).forEach(function (ag) {
+            var p = packageOf(ag.rows[0])
+            if (dept === 'Decor') decorPaise += p.pkg; else entPaise += p.pkg
+            totalDeal += p.pkg
+            taxTotal += p.tax
+          })
+        })
+        if (g.linkedVenue) {
+          var lp = packageOf(g.linkedVenue.rows[0])
+          venuePaise += lp.pkg
+          totalDeal += lp.pkg
+          taxTotal += lp.tax
+        }
+        totalDeal += taxTotal
+
+        var bal = balances[gi]
+        var cashPaise = bal ? Number(bal.collected_cash_paise || 0) * 10 : null
+        var bankPaise = bal ? Number(bal.collected_bank_paise || 0) : null
+        var pendingLabel = '—', pendingPaise = null
+        if (bal) {
+          var rec = reconcileFunctionAddons(bal, 0)
+          if (rec.settled) {
+            pendingLabel = rec.surplusPaise > 0 ? 'Surplus' : 'Settled'
+            pendingPaise = rec.surplusPaise > 0 ? -rec.surplusPaise : 0
+          } else {
+            pendingLabel = 'Due'
+            pendingPaise = rec.totalPendingPaise
+          }
+        }
+
+        return {
+          functionDate: functionDate, clientName: a.client_name || a.event_name || '', venueSubvenue: venueSubvenue,
+          salesPerson: salespersonOf(a) || '', pax: pax, menuPackage: a.catering || '', session: a.session || '',
+          totalDeal: totalDeal, venueAmt: venuePaise, menuAmt: menuPaise, decorAmt: decorPaise, entAmt: entPaise,
+          cash: cashPaise, bank: bankPaise, pending: pendingPaise, pendingLabel: pendingLabel,
+          contractNo: a.contract_no || '', department: a.department || '',
+        }
+      })
+      var blob = await buildContractDetailsXlsx(rows)
+      await deliverContractExportFile(blob, 'Contract_Details_' + new Date().toISOString().slice(0, 10) + '.xlsx')
+    } catch (e) { alert('Export failed: ' + e.message) }
+    setExportingDetails(false)
+  }
+
+  // "Add-on List" export -- just the Venue cards that actually have a
+  // Decor and/or Entertainment add-on folded into them (same fold as above);
+  // a plain Venue contract with no add-on at all is left out, since this
+  // list exists specifically to review add-ons, not every contract.
+  async function exportAddonList() {
+    setExportingAddons(true)
+    try {
+      var withAddons = groups.filter(function (g) {
+        return g.addons && (((g.addons.Decor || []).length > 0) || ((g.addons.Entertainment || []).length > 0))
+      })
+      function addonsFor(g, dept) {
+        var list = (g.addons && g.addons[dept]) || []
+        var nos = [], amt = 0
+        list.forEach(function (ag) {
+          var ar = ag.rows[0]
+          if (ar.contract_no && nos.indexOf(ar.contract_no) === -1) nos.push(ar.contract_no)
+          amt += packageOf(ar).pkg
+        })
+        return { nos: nos.join(', '), amt: amt }
+      }
+      var rows = withAddons.map(function (g) {
+        var a = g.rows[0]
+        var dates = g.rows.map(function (r) { return r.function_date }).filter(Boolean).sort()
+        var functionDate = dates.length === 0 ? null : (dates[0] === dates[dates.length - 1] ? dates[0] : dates[0] + ' – ' + dates[dates.length - 1])
+        var venueLabel = a.venue_name ? (venueMap[a.venue_name] ? (venueMap[a.venue_name] + ' — ' + a.venue_name) : a.venue_name) : ''
+        var locs = []
+        g.rows.forEach(function (r) { if (r.location && locs.indexOf(r.location) === -1) locs.push(r.location) })
+        var venueSubvenue = [venueLabel, locs.join(', ')].filter(Boolean).join(' · ')
+        var decor = addonsFor(g, 'Decor')
+        var ent = addonsFor(g, 'Entertainment')
+        return {
+          functionDate: functionDate, clientName: a.client_name || a.event_name || '', venueSubvenue: venueSubvenue,
+          salesPerson: salespersonOf(a) || '',
+          decorContractNo: decor.nos, decorAmt: decor.amt || null,
+          entContractNo: ent.nos, entAmt: ent.amt || null,
+        }
+      })
+      var blob = await buildAddonListXlsx(rows)
+      await deliverContractExportFile(blob, 'Addon_List_' + new Date().toISOString().slice(0, 10) + '.xlsx')
+    } catch (e) { alert('Export failed: ' + e.message) }
+    setExportingAddons(false)
+  }
+
   var listBalanceIdsKey = groupsToShow.map(function (g) { return g.rows[0].id }).join(',')
   useEffect(function () {
     if (!isAdmin || groupsToShow.length === 0) { setListBalances({}); setListBalancesLoading(false); return }
@@ -1398,6 +1590,22 @@ function ContractList({ profile, deepLinkContractId }) {
               <span data-notranslate className="px-1.5 rounded-md bg-indigo-600 text-white text-[11px] tabular-nums">{filterCount}</span>
             )}
           </button>
+          {isAdmin && (
+          <button type="button" onClick={exportContractDetails} disabled={exportingDetails || loading || groups.length === 0}
+            title="Export every contract matching the active filters, one row per card"
+            className="flex-1 sm:flex-none justify-center h-10 px-3.5 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-700 text-[13px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap hover:bg-emerald-100 disabled:opacity-50 transition-colors">
+            <Icon name="download" size={14} />
+            {exportingDetails ? 'Exporting…' : 'Export Contract Details'}
+          </button>
+          )}
+          {isAdmin && (
+          <button type="button" onClick={exportAddonList} disabled={exportingAddons || loading || groups.length === 0}
+            title="Export every Venue contract that has a Decor and/or Entertainment add-on folded into it"
+            className="flex-1 sm:flex-none justify-center h-10 px-3.5 rounded-xl border border-purple-200 bg-purple-50 text-purple-700 text-[13px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap hover:bg-purple-100 disabled:opacity-50 transition-colors">
+            <Icon name="download" size={14} />
+            {exportingAddons ? 'Exporting…' : 'Export Add-on List'}
+          </button>
+          )}
           <span className="relative flex-1 sm:flex-none sm:ml-auto">
             <SmartSelect value={perPage}
               onChange={function (e) { setPerPage(Number(e.target.value)); setPage(1) }}
