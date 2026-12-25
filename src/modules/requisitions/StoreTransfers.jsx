@@ -1,8 +1,9 @@
-import { useState, useEffect, useRef } from 'react'
-import { supabase } from '../../lib/supabase'
+import { useState, useEffect, useRef, useMemo } from 'react'
+import { supabase, fetchAll } from '../../lib/supabase'
 import { formatDate, formatPoints } from '../../lib/format'
 import { hasPerm } from '../../lib/permissions'
 import { useRealtime } from '../../lib/useRealtime'
+import { useReferenceData } from '../../lib/referenceData.jsx'
 import StoreTransferForm from './StoreTransferForm'
 import StoreTransferDetail from './StoreTransferDetail'
 import Icon from '../../components/ui/Icon'
@@ -27,7 +28,29 @@ function StoreTransfers({ profile, onConvertToRequisition }) {
   var [page, setPage] = useState(0)
   var [loading, setLoading] = useState(true)
   var [loadError, setLoadError] = useState(null)
-  var [venueMap, setVenueMap] = useState({})
+
+  var refData = useReferenceData()
+  // Unfiltered (not just .active) -- a transfer filter needs to reach a
+  // venue's history even after it's deactivated, unlike StoreTransferForm's
+  // own venue pickers, which only ever offer active ones for a NEW transfer.
+  var venues = refData.venues || []
+  var venueMap = useMemo(function () {
+    var m = {}
+    ;(refData.venues || []).forEach(function (v) { m[v.id] = v })
+    return m
+  }, [refData.venues])
+
+  // From/To venue + date-range filters -- apply across every tab (additive
+  // to whichever status/ownership condition the active tab already applies),
+  // so "value moved from X to Y" can be answered without losing the
+  // To Fulfil / My Requests grouping.
+  var [filtersOpen, setFiltersOpen] = useState(false)
+  var [fromVenueFilter, setFromVenueFilter] = useState('')
+  var [toVenueFilter, setToVenueFilter] = useState('')
+  var [dateFrom, setDateFrom] = useState('')
+  var [dateTo, setDateTo] = useState('')
+  var filterCount = (fromVenueFilter ? 1 : 0) + (toVenueFilter ? 1 : 0) + (dateFrom ? 1 : 0) + (dateTo ? 1 : 0)
+  function resetFilters() { setFromVenueFilter(''); setToVenueFilter(''); setDateFrom(''); setDateTo('') }
 
   var loadSeq = useRef(0)
 
@@ -47,6 +70,10 @@ function StoreTransfers({ profile, onConvertToRequisition }) {
       if (profile?.role !== 'admin') q = q.neq('requested_by', profile.id)
     }
     else if (tab === 'mine') q = q.eq('requested_by', profile.id)
+    if (fromVenueFilter) q = q.eq('from_venue_id', fromVenueFilter)
+    if (toVenueFilter) q = q.eq('to_venue_id', toVenueFilter)
+    if (dateFrom) q = q.gte('transfer_date', dateFrom)
+    if (dateTo) q = q.lte('transfer_date', dateTo)
     var res = await q
     if (mySeq !== loadSeq.current) return
     if (res.error) { setLoadError(res.error.message || 'Failed to load'); setLoading(false); return }
@@ -62,16 +89,71 @@ function StoreTransfers({ profile, onConvertToRequisition }) {
 
   var loadRef = useRef(load)
   loadRef.current = load
-  useEffect(function () { loadRef.current() }, [page, tab])
-  useEffect(function () { setPage(0) }, [tab])
-  useRealtime(['store_transfers'], function () { loadRef.current() })
+  useEffect(function () { loadRef.current() }, [page, tab, fromVenueFilter, toVenueFilter, dateFrom, dateTo])
+  useEffect(function () { setPage(0) }, [tab, fromVenueFilter, toVenueFilter, dateFrom, dateTo])
+  // A leftover search term from a previous filter combination would
+  // otherwise make the new one's breakdown table look empty (or miss
+  // matches) while the header totals above it are already correct.
+  useEffect(function () { setItemSearch('') }, [fromVenueFilter, toVenueFilter, dateFrom, dateTo])
+  var [summaryRefreshKey, setSummaryRefreshKey] = useState(0)
+  useRealtime(['store_transfers'], function () { loadRef.current(); setSummaryRefreshKey(function (k) { return k + 1 }) })
+
+  // "Value moved" summary -- separate from the paginated card list above,
+  // since that only ever sums the 20 rows on the current page. Shown once a
+  // From and/or To venue is picked (the literal ask: how much moved between
+  // 2 locations, or into/out of just 1). Scoped to FULFILLED transfers only
+  // (status filter only applies to physically-completed moves) -- a still-
+  // 'requested' transfer hasn't touched any allocation yet, so counting it
+  // here would overstate what's actually moved; a 'reversed' one moved and
+  // then came back, so it's left out of this total too.
+  var showSummary = !!(fromVenueFilter || toVenueFilter)
+  var [summaryLoading, setSummaryLoading] = useState(false)
+  var [summaryError, setSummaryError] = useState(null)
+  var [summaryItems, setSummaryItems] = useState([])
+  var [summaryTotals, setSummaryTotals] = useState({ value: 0, transfers: 0, lines: 0 })
+  var [itemSearch, setItemSearch] = useState('')
 
   useEffect(function () {
-    supabase.from('venues').select('id, code, name').then(function (res) {
-      var m = {}; (res.data || []).forEach(function (v) { m[v.id] = v })
-      setVenueMap(m)
+    if (!showSummary) {
+      setSummaryItems([]); setSummaryTotals({ value: 0, transfers: 0, lines: 0 }); setSummaryError(null)
+      return
+    }
+    var cancelled = false
+    setSummaryLoading(true); setSummaryError(null)
+    var q = supabase.from('store_transfer_items')
+      .select('item_source, item_id, item_name, unit, qty, amount_paise, store_transfer_id, store_transfers!inner(from_venue_id, to_venue_id, status, transfer_date)')
+      .eq('store_transfers.status', 'fulfilled')
+      .order('id')  // fetchAll pages via .range() -- needs a stable order, or a page boundary can duplicate/skip rows
+    if (fromVenueFilter) q = q.eq('store_transfers.from_venue_id', fromVenueFilter)
+    if (toVenueFilter) q = q.eq('store_transfers.to_venue_id', toVenueFilter)
+    if (dateFrom) q = q.gte('store_transfers.transfer_date', dateFrom)
+    if (dateTo) q = q.lte('store_transfers.transfer_date', dateTo)
+    fetchAll(q).then(function (itemRows) {
+      if (cancelled) return
+      var byItem = {}
+      var totalValue = 0
+      var transferIds = {}
+      itemRows.forEach(function (r) {
+        totalValue += Number(r.amount_paise || 0)
+        transferIds[r.store_transfer_id] = true
+        var k = r.item_source + '|' + r.item_id
+        if (!byItem[k]) byItem[k] = { key: k, name: r.item_name, unit: r.unit, qty: 0, value: 0 }
+        byItem[k].qty += Number(r.qty || 0)
+        byItem[k].value += Number(r.amount_paise || 0)
+      })
+      var list = Object.keys(byItem).map(function (k) { return byItem[k] })
+        .sort(function (a, b) { return b.value - a.value })
+      setSummaryItems(list)
+      setSummaryTotals({ value: totalValue, transfers: Object.keys(transferIds).length, lines: itemRows.length })
+      setSummaryError(null)
+      setSummaryLoading(false)
+    }).catch(function (e) {
+      if (cancelled) return
+      setSummaryError(e.message || 'Failed to load summary')
+      setSummaryLoading(false)
     })
-  }, [])
+    return function () { cancelled = true }
+  }, [showSummary, fromVenueFilter, toVenueFilter, dateFrom, dateTo, summaryRefreshKey])
 
   var totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE))
   var pageNow = Math.min(page, totalPages - 1)
@@ -115,18 +197,144 @@ function StoreTransfers({ profile, onConvertToRequisition }) {
         </button>
       </div>
 
-      <div className="flex sm:inline-flex h-10 p-1 rounded-lg bg-white border border-slate-200">
-        {tabs.map(function (t) {
-          var on = tab === t.key
-          return (
-            <button key={t.key} type="button" aria-pressed={on} onClick={function () { setTab(t.key) }}
-              className={'flex-1 sm:flex-none px-3.5 rounded-md text-[13px] font-semibold whitespace-nowrap transition-colors ' +
-                (on ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-500 hover:text-slate-800')}>
-              {t.label}
-            </button>
-          )
-        })}
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="flex sm:inline-flex h-10 p-1 rounded-lg bg-white border border-slate-200">
+          {tabs.map(function (t) {
+            var on = tab === t.key
+            return (
+              <button key={t.key} type="button" aria-pressed={on} onClick={function () { setTab(t.key) }}
+                className={'flex-1 sm:flex-none px-3.5 rounded-md text-[13px] font-semibold whitespace-nowrap transition-colors ' +
+                  (on ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-500 hover:text-slate-800')}>
+                {t.label}
+              </button>
+            )
+          })}
+        </div>
+        <button type="button" onClick={function () { setFiltersOpen(!filtersOpen) }} aria-expanded={filtersOpen}
+          className={'shrink-0 inline-flex items-center gap-2 h-10 px-3.5 rounded-lg border text-[13px] font-semibold transition-colors ' +
+            (filtersOpen || filterCount > 0 ? 'bg-indigo-50 border-indigo-300 text-indigo-700' : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50')}>
+          <Icon name="filter" size={15} />Filters
+          {filterCount > 0 && (
+            <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-indigo-600 text-white text-[10.5px] font-bold tabular-nums">{filterCount}</span>
+          )}
+        </button>
+        {filterCount > 0 && !filtersOpen && (
+          <button type="button" onClick={resetFilters} className="text-[11px] font-bold text-red-600 hover:text-red-700">
+            Reset filters
+          </button>
+        )}
       </div>
+
+      {filtersOpen && (
+        <div className="bg-white border border-slate-200 rounded-xl p-3 sm:p-3.5">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto] items-end">
+            <div className="min-w-0">
+              <label className="block text-[12px] font-medium text-slate-500 mb-1.5">From venue</label>
+              <select value={fromVenueFilter} onChange={function (e) { setFromVenueFilter(e.target.value) }}
+                className="w-full h-10 px-3 border border-slate-300 rounded-lg bg-white text-slate-800 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20" style={{ fontSize: '15px' }}>
+                <option value="">Any</option>
+                {venues.map(function (v) { return <option key={v.id} value={v.id}>{v.code} — {v.name}</option> })}
+              </select>
+            </div>
+            <div className="min-w-0">
+              <label className="block text-[12px] font-medium text-slate-500 mb-1.5">To venue</label>
+              <select value={toVenueFilter} onChange={function (e) { setToVenueFilter(e.target.value) }}
+                className="w-full h-10 px-3 border border-slate-300 rounded-lg bg-white text-slate-800 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20" style={{ fontSize: '15px' }}>
+                <option value="">Any</option>
+                {venues.map(function (v) { return <option key={v.id} value={v.id}>{v.code} — {v.name}</option> })}
+              </select>
+            </div>
+            <div className="min-w-0">
+              <label className="block text-[12px] font-medium text-slate-500 mb-1.5">Date from</label>
+              <input type="date" value={dateFrom} max={dateTo || undefined}
+                onChange={function (e) { setDateFrom(e.target.value) }}
+                className="w-full h-10 px-3 border border-slate-300 rounded-lg bg-white text-slate-800 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20" style={{ fontSize: '15px' }} />
+            </div>
+            <div className="min-w-0">
+              <label className="block text-[12px] font-medium text-slate-500 mb-1.5">Date to</label>
+              <input type="date" value={dateTo} min={dateFrom || undefined}
+                onChange={function (e) { setDateTo(e.target.value) }}
+                className="w-full h-10 px-3 border border-slate-300 rounded-lg bg-white text-slate-800 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20" style={{ fontSize: '15px' }} />
+            </div>
+            <button type="button" onClick={resetFilters} disabled={filterCount === 0}
+              className="col-span-2 sm:col-span-1 h-10 px-3.5 inline-flex items-center justify-center gap-1.5 rounded-lg text-[13px] font-semibold text-red-600 hover:bg-red-50 disabled:text-slate-400 disabled:hover:bg-transparent disabled:cursor-default transition-colors">
+              Reset
+            </button>
+          </div>
+        </div>
+      )}
+
+      {showSummary && (
+        <div className="bg-white border border-indigo-200 rounded-xl p-4 space-y-3">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-[12px] font-semibold text-slate-500 flex items-center gap-1 flex-wrap">
+                <span className="font-bold text-slate-700">{fromVenueFilter ? venueCode(fromVenueFilter) : 'Any venue'}</span>
+                <Icon name="arrowRight" size={12} className="text-slate-400" />
+                <span className="font-bold text-indigo-700">{toVenueFilter ? venueCode(toVenueFilter) : 'Any venue'}</span>
+                <span className="text-slate-400">· Fulfilled transfers only{(dateFrom || dateTo) ? ' · ' + (dateFrom || '…') + ' to ' + (dateTo || '…') : ''}</span>
+              </p>
+              <p className="mt-1 text-2xl font-extrabold text-slate-900 tabular-nums">
+                {summaryLoading ? '…' : formatPoints(summaryTotals.value)}
+              </p>
+            </div>
+            <div className="flex gap-5 text-right shrink-0">
+              <div>
+                <p className="text-[11px] font-semibold text-slate-400">Transfers</p>
+                <p className="text-base font-bold text-slate-800 tabular-nums">{summaryLoading ? '…' : summaryTotals.transfers}</p>
+              </div>
+              <div>
+                <p className="text-[11px] font-semibold text-slate-400">Line items</p>
+                <p className="text-base font-bold text-slate-800 tabular-nums">{summaryLoading ? '…' : summaryTotals.lines}</p>
+              </div>
+            </div>
+          </div>
+
+          {summaryError ? (
+            <p className="text-red-600 text-[12px]">Failed to load summary: {summaryError}</p>
+          ) : summaryLoading ? (
+            <p className="text-slate-400 text-[12px]">Loading summary…</p>
+          ) : summaryItems.length === 0 ? (
+            <p className="text-slate-400 text-[12px]">No fulfilled transfers match these filters.</p>
+          ) : (
+            <>
+              <div className="relative">
+                <Icon name="search" size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+                <input type="text" value={itemSearch} onChange={function (e) { setItemSearch(e.target.value) }}
+                  placeholder="Search items…"
+                  className="w-full h-9 pl-8 pr-3 border border-slate-300 rounded-lg bg-white text-[13px] placeholder:text-slate-400 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
+                  style={{ fontSize: '16px' }} />
+              </div>
+              <div className="max-h-64 overflow-y-auto border border-slate-100 rounded-lg">
+                <table className="w-full text-[12.5px]">
+                  <thead className="sticky top-0 bg-slate-50">
+                    <tr>
+                      <th className="text-left font-semibold text-slate-500 px-2.5 py-1.5">Item</th>
+                      <th className="text-right font-semibold text-slate-500 px-2.5 py-1.5">Qty</th>
+                      <th className="text-right font-semibold text-slate-500 px-2.5 py-1.5">Value</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {summaryItems
+                      .filter(function (it) { return !itemSearch || it.name.toLowerCase().indexOf(itemSearch.toLowerCase()) !== -1 })
+                      .map(function (it) {
+                        return (
+                          <tr key={it.key} className="border-t border-slate-100">
+                            <td className="px-2.5 py-1.5 text-slate-700">{it.name}</td>
+                            <td className="px-2.5 py-1.5 text-right tabular-nums text-slate-600">
+                              {Number(it.qty).toLocaleString('en-IN', { maximumFractionDigits: 2 })}{it.unit ? ' ' + it.unit : ''}
+                            </td>
+                            <td className="px-2.5 py-1.5 text-right tabular-nums font-semibold text-slate-800">{formatPoints(it.value)}</td>
+                          </tr>
+                        )
+                      })}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+        </div>
+      )}
 
       {loadError ? (
         <p className="text-red-600 text-sm text-center py-8">Failed to load: {loadError}</p>
