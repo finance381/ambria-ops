@@ -413,6 +413,8 @@ function ContractList({ profile, deepLinkContractId }) {
   // add-on contract is the same class of privileged, cross-contract action,
   // just non-destructive (see fn_link_addon_contract's own note).
   var canLinkAddon = hasPerm(profile?.permsNew, 'events.list.merge')
+  var canExportContractDetails = hasPerm(profile?.permsNew, 'events.contracts.export_details')
+  var canExportAddonList = hasPerm(profile?.permsNew, 'events.contracts.export_addons')
   var userEventDeptNames = (profile?.event_dept_ids || []).map(function (id) {
     var dept = departments.find(function (d) { return d.id === id })
     return dept ? dept.name : null
@@ -1195,6 +1197,31 @@ function ContractList({ profile, deepLinkContractId }) {
         opsAddonTotalByEventId[r.event_id] = (opsAddonTotalByEventId[r.event_id] || 0) + Number(r.amount_paise || 0)
       })
 
+      // Plates actually served (Issued/Returned/Actual) -- a catering-
+      // headcount concept, so only Venue/Catering contracts carry a real
+      // total_plates; a plain Decor/Entertainment primary gets nothing here
+      // UNLESS it has a linked Venue sibling folded in, same gate + fold the
+      // on-screen "Plates used" figures already use (PLATES_USED_CACHE effect
+      // and the detail panel's own platesUsed effect, above). One bulk
+      // computePlateSummary call across every such event id in the export,
+      // not one per group.
+      function plateIdsFor(g) {
+        var ids = []
+        var a0 = g.rows[0]
+        if (a0.department === 'Venue' || a0.department === 'Catering') {
+          poolIdsOf(a0).forEach(function (id) { if (ids.indexOf(id) === -1) ids.push(id) })
+        }
+        if (g.linkedVenue) {
+          poolIdsOf(g.linkedVenue.rows[0]).forEach(function (id) { if (ids.indexOf(id) === -1) ids.push(id) })
+        }
+        return ids
+      }
+      var plateEventIds = []
+      groups.forEach(function (g) {
+        plateIdsFor(g).forEach(function (id) { if (plateEventIds.indexOf(id) === -1) plateEventIds.push(id) })
+      })
+      var plateSummary = plateEventIds.length === 0 ? null : await computePlateSummary(plateEventIds)
+
       // LMS folded in and settled per contract (same granularity as the
       // on-screen list/detail view's fetchConsolidatedContractBalance --
       // reconcileOneContract per contract, pending figures summed afterward
@@ -1243,7 +1270,7 @@ function ContractList({ profile, deepLinkContractId }) {
         var venueLabel = a.venue_name ? (venueMap[a.venue_name] ? (venueMap[a.venue_name] + ' — ' + a.venue_name) : a.venue_name) : ''
         var locs = []
         allFnRows.forEach(function (r) { if (r.location && locs.indexOf(r.location) === -1) locs.push(r.location) })
-        var venueSubvenue = [venueLabel, locs.join(', ')].filter(Boolean).join(' · ')
+        var subVenueLabel = locs.join(', ')
 
         var pax = null
         allFnRows.forEach(function (r) {
@@ -1316,6 +1343,19 @@ function ContractList({ profile, deepLinkContractId }) {
         totalDeal += addonsOpsPaise
         totalDeal += taxTotal
 
+        var plateIds = plateIdsFor(g)
+        var issuedPlates = null, returnedPlates = null, actualPlates = null
+        if (plateIds.length > 0 && plateSummary && plateSummary.byEvent) {
+          issuedPlates = 0; returnedPlates = 0; actualPlates = 0
+          plateIds.forEach(function (id) {
+            var be = plateSummary.byEvent[id]
+            if (!be) return
+            issuedPlates += be.issued || 0
+            returnedPlates += be.balance || 0
+            actualPlates += be.actual || 0
+          })
+        }
+
         var bal = sumGroupBalance(g)
         var cashPaise = bal ? Number(bal.collected_cash_paise || 0) * 10 : null
         var bankPaise = bal ? Number(bal.collected_bank_paise || 0) : null
@@ -1333,8 +1373,11 @@ function ContractList({ profile, deepLinkContractId }) {
         }
 
         return {
-          functionDate: functionDate, clientName: a.client_name || a.event_name || '', venueSubvenue: venueSubvenue,
-          salesPerson: salespersonOf(a) || '', pax: pax, menuPackage: a.catering || '', session: a.session || '',
+          functionDate: functionDate, clientName: a.client_name || a.event_name || '', guestContact: a.contact_number || '',
+          venue: venueLabel, subVenue: subVenueLabel,
+          salesPerson: salespersonOf(a) || '', pax: pax,
+          issuedPlates: issuedPlates, returnedPlates: returnedPlates, actualPlates: actualPlates,
+          menuPackage: a.catering || '', session: a.session || '',
           totalDeal: totalDeal, venueAmt: venuePaise, menuAmt: menuPaise, addons: addonsOpsPaise + addonsLmsPaise,
           decorAmt: decorPaise, decorAddonAmt: hasDecorAddon ? decorAddonPaise : null,
           entAmt: entPaise, entAddonAmt: hasEntAddon ? entAddonPaise : null,
@@ -1387,12 +1430,13 @@ function ContractList({ profile, deepLinkContractId }) {
         var venueLabel = a.venue_name ? (venueMap[a.venue_name] ? (venueMap[a.venue_name] + ' — ' + a.venue_name) : a.venue_name) : ''
         var locs = []
         g.rows.forEach(function (r) { if (r.location && locs.indexOf(r.location) === -1) locs.push(r.location) })
-        var venueSubvenue = [venueLabel, locs.join(', ')].filter(Boolean).join(' · ')
+        var subVenueLabel = locs.join(', ')
         var decor = addonsFor(g, 'Decor')
         var ent = addonsFor(g, 'Entertainment')
         return {
-          functionDate: functionDate, clientName: a.client_name || a.event_name || '', venueSubvenue: venueSubvenue,
-          salesPerson: salespersonOf(a) || '', guestContact: a.contact_number || '',
+          functionDate: functionDate, clientName: a.client_name || a.event_name || '', guestContact: a.contact_number || '',
+          venue: venueLabel, subVenue: subVenueLabel,
+          salesPerson: salespersonOf(a) || '',
           decorContractNo: decor.nos, decorAmt: decor.amt || null, decorSalesPerson: decor.sp,
           entContractNo: ent.nos, entAmt: ent.amt || null, entSalesPerson: ent.sp,
           contractCreatedOn: (a.contract_date || a.tentative_created_at || '').toString().slice(0, 10) || null,
@@ -1740,7 +1784,7 @@ function ContractList({ profile, deepLinkContractId }) {
               <span data-notranslate className="px-1.5 rounded-md bg-indigo-600 text-white text-[11px] tabular-nums">{filterCount}</span>
             )}
           </button>
-          {isAdmin && (
+          {canExportContractDetails && (
           <button type="button" onClick={exportContractDetails} disabled={exportingDetails || loading || groups.length === 0}
             title="Export every contract matching the active filters, one row per card"
             className="flex-1 sm:flex-none justify-center h-10 px-3.5 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-700 text-[13px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap hover:bg-emerald-100 disabled:opacity-50 transition-colors">
@@ -1748,7 +1792,7 @@ function ContractList({ profile, deepLinkContractId }) {
             {exportingDetails ? 'Exporting…' : 'Export Contract Details'}
           </button>
           )}
-          {isAdmin && (
+          {canExportAddonList && (
           <button type="button" onClick={exportAddonList} disabled={exportingAddons || loading || groups.length === 0}
             title="Export every Venue contract that has a Decor and/or Entertainment add-on folded into it"
             className="flex-1 sm:flex-none justify-center h-10 px-3.5 rounded-xl border border-purple-200 bg-purple-50 text-purple-700 text-[13px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap hover:bg-purple-100 disabled:opacity-50 transition-colors">

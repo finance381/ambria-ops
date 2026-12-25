@@ -1,4 +1,4 @@
-import { supabase } from './supabase'
+import { supabase, fetchAll } from './supabase'
 
 // Mirrors ExtraPlateCollect.jsx's own per-event KPI math (its "Manage" tab
 // summary tiles — Quota/Issued/Returned/Used/Extras) — summed here across
@@ -15,18 +15,32 @@ import { supabase } from './supabase'
 export async function computePlateSummary(eventIds) {
   if (!eventIds || eventIds.length === 0) return null
 
-  // all three reads need only the ids -- one round trip, not two in a row
-  var res = await Promise.all([
-    supabase.from('events_safe').select('id, total_plates').in('id', eventIds),
-    supabase.from('extra_plate_issues').select('event_id, plates_count, status').in('event_id', eventIds),
-    supabase.from('extra_plate_collections').select('event_id, plates_returned, status').in('event_id', eventIds),
-  ])
-  var events = res[0].data || []
+  // all three reads need only the ids -- one round trip, not two in a row.
+  // fetchAll (not a plain .select()) on each -- a large enough eventIds list
+  // (e.g. every Venue/Catering function across a whole unfiltered export) can
+  // itself produce more than one issue/collection row per event, past
+  // PostgREST's default 1000-row page, which would otherwise truncate
+  // silently and undercount Issued/Returned for whichever events sort last.
+  // fetchAll throws on a query error (unlike the old plain .select(), which
+  // just left res[*].data null) -- caught here so every caller's existing
+  // contract (resolve null, never reject) still holds; none of them wrap
+  // this call in its own .catch.
+  var res
+  try {
+    res = await Promise.all([
+      fetchAll(supabase.from('events_safe').select('id, total_plates').in('id', eventIds)),
+      fetchAll(supabase.from('extra_plate_issues').select('event_id, plates_count, status').in('event_id', eventIds)),
+      fetchAll(supabase.from('extra_plate_collections').select('event_id, plates_returned, status').in('event_id', eventIds)),
+    ])
+  } catch (e) {
+    return null
+  }
+  var events = res[0] || []
   if (events.length === 0) return null
-  var issues = res[1].data || []
-  var colls = res[2].data || []
+  var issues = res[1] || []
+  var colls = res[2] || []
 
-  var booking = 0, extra = 0, balance = 0, actual = 0
+  var booking = 0, extra = 0, balance = 0, actual = 0, issuedTotal = 0
   // Per-event breakdown alongside the period total -- the report's "Linked
   // functions" cards show the aggregate by default and this on hover, so a
   // multi-function requisition can be read apart one contract at a time
@@ -44,8 +58,9 @@ export async function computePlateSummary(eventIds) {
     balance += returned
     actual += consumed
     extra += eventExtra
-    byEvent[e.id] = { booking: quota, extra: eventExtra, balance: returned, actual: consumed }
+    issuedTotal += issued
+    byEvent[e.id] = { booking: quota, extra: eventExtra, balance: returned, actual: consumed, issued: issued }
   })
 
-  return { booking: booking, extra: extra, balance: balance, actual: actual, byEvent: byEvent }
+  return { booking: booking, extra: extra, balance: balance, actual: actual, issued: issuedTotal, byEvent: byEvent }
 }
