@@ -71,11 +71,20 @@ serve(async (req) => {
       if (!bulkRes.ok) throw new Error("LMS request failed: HTTP " + bulkRes.status)
       const bulkData = await bulkRes.json().catch(() => ({}))
       const rawRows = Array.isArray(bulkData.data) ? bulkData.data : []
+      // Every DISTINCT value seen for the two fields suspected to carry
+      // contract number (pr_order_no) and department (pr_customer_name) --
+      // across the WHOLE pulled window, not just the 5-row sample, so a
+      // department that's merely rarer in this window still shows up here
+      // even if none of its rows made the sample itself.
+      const distinctCustomerNames = Array.from(new Set(rawRows.map((r: any) => r.pr_customer_name))).slice(0, 20)
+      const distinctOrderNos = Array.from(new Set(rawRows.map((r: any) => r.pr_order_no))).slice(0, 20)
       return new Response(
         JSON.stringify({
           raw_count: rawRows.length,
           raw_keys: rawRows.length > 0 ? Object.keys(rawRows[0]) : [],
           raw_sample: rawRows.slice(0, 5),
+          distinct_customer_names: distinctCustomerNames,
+          distinct_order_nos: distinctOrderNos,
         }),
         { headers: { ...corsHeaders, "Content-Type": "application/json" } }
       )

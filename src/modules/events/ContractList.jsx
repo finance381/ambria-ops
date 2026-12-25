@@ -1266,7 +1266,7 @@ function ContractList({ profile, deepLinkContractId }) {
   async function debugLmsBulkSample() {
     try {
       var upto = new Date()
-      var from = new Date(upto.getTime() - 14 * 24 * 3600 * 1000)
+      var from = new Date(upto.getTime() - 90 * 24 * 3600 * 1000)
       function iso(d) { return d.toISOString().slice(0, 10) }
       var res = await supabase.functions.invoke('lms-payment-collections', {
         body: { bulk: true, from_date: iso(from), upto_date: iso(upto) },
