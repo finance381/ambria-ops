@@ -99,6 +99,7 @@ function allProfileNames() {
 function AllExpenses({ onBack, onOpenDetail, embedded, scopeDeptIds, glass, profile, isAdmin, onOpenOrderingSheet }) {
   var canMarkChecked = hasPerm(profile?.permsNew, 'finance.wallet.mark_checked')
   var canMarkEntered = hasPerm(profile?.permsNew, 'finance.wallet.mark_entered')
+  var canExportAll = hasPerm(profile?.permsNew, 'exports.expenses_all')
   var [checkingExpId, setCheckingExpId] = useState(null)
   var [enteringExpId, setEnteringExpId] = useState(null)
   // Which cards have their allocation/payment breakdown expanded — collapsed
@@ -881,7 +882,7 @@ function AllExpenses({ onBack, onOpenDetail, embedded, scopeDeptIds, glass, prof
               <div className="flex items-center gap-2 shrink-0">
                 {/* Two exports are errands, not decisions — a green pill and a
                     red pill once made them the brightest things on the page. */}
-                {allExps.length > 0 && (
+                {canExportAll && allExps.length > 0 && (
                   <>
                     <button onClick={exportAllExpCSV}
                       className="inline-flex items-center gap-1.5 h-9 px-2.5 text-[12px] font-semibold text-slate-600 bg-white border border-slate-300 rounded-xl hover:bg-slate-50 active:scale-[0.98] transition-all">

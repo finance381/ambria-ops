@@ -17,6 +17,7 @@ var isUnresolved = isUnresolvedOrderingLine
 // so Detail never has to separately resolve it before rendering.
 function OrderingSheetDetail({ profile, id, expenseId, onBack, onDeleted, onConvertToRequisition, autoConvert, onAutoConvertHandled }) {
   var canManage = hasPerm(profile?.permsNew, 'procurement.ordering_sheets.manage')
+  var canExport = hasPerm(profile?.permsNew, 'exports.ordering_sheet')
   var [view, setView] = useState('detail')
   var [loading, setLoading] = useState(true)
   var [sheet, setSheet] = useState(null)
@@ -235,10 +236,12 @@ function OrderingSheetDetail({ profile, id, expenseId, onBack, onDeleted, onConv
           <Icon name="arrowLeft" size={14} />Back
         </button>
         <div className="flex items-center gap-2">
-          <button type="button" onClick={handleExport} disabled={busy}
-            className="h-9 px-4 rounded-lg border border-slate-300 bg-white text-[13px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
-            Export
-          </button>
+          {canExport && (
+            <button type="button" onClick={handleExport} disabled={busy}
+              className="h-9 px-4 rounded-lg border border-slate-300 bg-white text-[13px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+              Export
+            </button>
+          )}
           {canEditOrDelete && (
             <button type="button" onClick={function () { setView('form') }}
               className="h-9 px-4 rounded-lg border border-slate-300 bg-white text-[13px] font-semibold text-slate-700 hover:bg-slate-50">

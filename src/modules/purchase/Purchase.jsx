@@ -108,6 +108,7 @@ function Purchase({ profile, mode }) {
   var isAdmin = hasPerm(profile?.permsNew, 'procurement.purchase_orders')
   var hasPurchase = hasPerm(profile?.permsNew, 'procurement.purchase_orders')
   var hasReceive = hasPerm(profile?.permsNew, 'inventory.receive')
+  var canExportReceiving = hasPerm(profile?.permsNew, 'exports.purchase_receiving')
   // mode === 'receive' forces receiver-only view for everyone (incl. admin) — Shell routes here from Receive Items tile
   var isReceiver = mode === 'receive' || (!isAdmin && hasReceive && !hasPurchase)
   var isPurchaser = !isAdmin && !isReceiver
@@ -1192,7 +1193,7 @@ function Purchase({ profile, mode }) {
               )
             })}
           </div>
-          {receivingItems.length > 0 && (
+          {canExportReceiving && receivingItems.length > 0 && (
             <button onClick={function () { generateReceivingListPdf(receivingItems) }}
               className="px-3 py-1.5 text-xs font-semibold text-gray-600 border border-gray-200 rounded-lg hover:bg-gray-50 transition-colors">
               🖨️ Export PDF
@@ -1219,6 +1220,7 @@ function Purchase({ profile, mode }) {
 // RECEIVING CONTENT — shared by receiver view + admin tab
 // ═══════════════════════════════════════════════════════════════
 function ReceivingContent({ items, loading, receivingItem, setReceivingItem, receiveQty, setReceiveQty, receiveVenueId, setReceiveVenueId, venues, saving, showInvForm, setShowInvForm, onReceiveExisting, onReceiveNewDone, onOpenNew, profile, title }) {
+  var canExportReceiving = hasPerm(profile?.permsNew, 'exports.purchase_receiving')
   if (showInvForm) {
     return (
       <div className="space-y-3">
@@ -1251,7 +1253,7 @@ function ReceivingContent({ items, loading, receivingItem, setReceivingItem, rec
       {title && (
         <div className="flex items-center justify-between">
           <h2 className="text-lg font-bold text-gray-900">{title}</h2>
-          {items.length > 0 && (
+          {canExportReceiving && items.length > 0 && (
             <button onClick={function () { generateReceivingListPdf(items) }}
               className="px-3 py-1.5 text-xs font-semibold text-gray-600 border border-gray-200 rounded-lg hover:bg-gray-50 transition-colors">
               🖨️ PDF
@@ -1362,6 +1364,7 @@ function PoDetail({ po, items, setItems, profile, isAdmin, staffList, saving, ve
   var [notesSaving, setNotesSaving] = useState(false)
 
   var isPurchaser = po.assigned_to === profile?.id
+  var canExportPoDocs = hasPerm(profile?.permsNew, 'exports.po_documents')
   var canEdit = isAdmin && (po.status === 'draft' || po.status === 'confirmed')
   var canConfirm = isAdmin && po.status === 'draft' && items.length > 0
   var allReceived = items.length > 0 && items.every(function (it) { return it.status === 'received' || it.status === 'cancelled' || it.status === 'returned' })
@@ -2495,24 +2498,26 @@ function PoDetail({ po, items, setItems, profile, isAdmin, staffList, saving, ve
             )}
 
             {/* PDF Downloads */}
-            <div className="flex gap-2">
-              <button onClick={function () { generatePoPdf(po, items, po.profiles?.name) }}
-                className="flex-1 py-2 text-xs font-bold text-gray-600 border border-gray-200 rounded-lg hover:bg-gray-50 transition-colors">
-                🖨️ PO PDF
-              </button>
-              {totalActualPaise > 0 && (
-                <button onClick={function () { generateComparisonPdf(po, items, po.profiles?.name) }}
+            {canExportPoDocs && (
+              <div className="flex gap-2">
+                <button onClick={function () { generatePoPdf(po, items, po.profiles?.name) }}
                   className="flex-1 py-2 text-xs font-bold text-gray-600 border border-gray-200 rounded-lg hover:bg-gray-50 transition-colors">
-                  📊 Comparison
+                  🖨️ PO PDF
                 </button>
-              )}
-              {receivedCount > 0 && (
-                <button onClick={function () { generateReceivingPdf(po, items, po.profiles?.name) }}
-                  className="flex-1 py-2 text-xs font-bold text-gray-600 border border-gray-200 rounded-lg hover:bg-gray-50 transition-colors">
-                  📥 Receiving
-                </button>
-              )}
-            </div>
+                {totalActualPaise > 0 && (
+                  <button onClick={function () { generateComparisonPdf(po, items, po.profiles?.name) }}
+                    className="flex-1 py-2 text-xs font-bold text-gray-600 border border-gray-200 rounded-lg hover:bg-gray-50 transition-colors">
+                    📊 Comparison
+                  </button>
+                )}
+                {receivedCount > 0 && (
+                  <button onClick={function () { generateReceivingPdf(po, items, po.profiles?.name) }}
+                    className="flex-1 py-2 text-xs font-bold text-gray-600 border border-gray-200 rounded-lg hover:bg-gray-50 transition-colors">
+                    📥 Receiving
+                  </button>
+                )}
+              </div>
+            )}
 
             {/* Actions */}
             <div className="space-y-2">

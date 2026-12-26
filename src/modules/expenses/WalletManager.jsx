@@ -370,6 +370,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
   // fn_toggle_wallet_check2, so this client-side check only needs to decide
   // whether to show the control at all.
   var canMarkMatched = hasPerm(permsNew, 'finance.wallet.mark_matched')
+  var canExportWallet = hasPerm(permsNew, 'exports.wallet')
   var canRestroCollection = isAdmin || isAuditor || hasPerm(permsNew, 'finance.wallet.restro_collection')
   var [checkingTxnId, setCheckingTxnId] = useState(null)
   var [checking2TxnId, setChecking2TxnId] = useState(null)
@@ -6730,7 +6731,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                 Green and red on a pair of downloads read as a verdict on the
                 file — one safe, one dangerous — when the only thing that
                 differs is the format, which the word already says. */}
-            {(walletTxns.length > 0 || canMarkMatched) && (
+            {((canExportWallet && walletTxns.length > 0) || canMarkMatched) && (
               <div className="shrink-0 flex items-center gap-2 flex-wrap justify-end">
                 {canMarkMatched && (
                   <button type="button" onClick={function () { addWalletMatchedMarker() }} disabled={markerBusy}
@@ -6739,7 +6740,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                     {markerBusy ? 'Marking…' : 'Wallet Matched'}
                   </button>
                 )}
-                {walletTxns.length > 0 && (
+                {canExportWallet && walletTxns.length > 0 && (
                   <>
                     <button type="button" onClick={exportWalletCSV}
                       className="inline-flex items-center gap-2 h-10 px-3.5 rounded-xl text-[13px] font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 hover:text-slate-900 active:scale-[0.98] disabled:opacity-60 transition-all">
@@ -7107,7 +7108,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                 data-notranslate>{formatPoints(selectedWallet.balance_paise)}</span>
             </div>
 
-            {(walletTxns.length > 0 || canMarkMatched) && (
+            {((canExportWallet && walletTxns.length > 0) || canMarkMatched) && (
               <div className="shrink-0 flex gap-2 flex-wrap justify-end">
                 {canMarkMatched && (
                   <button type="button" onClick={function () { addWalletMatchedMarker() }} disabled={markerBusy} title="Mark wallet as matched"
@@ -7116,7 +7117,7 @@ function WalletManager({ profile, isAdmin, isAuditor, myWallet, walletBalance, o
                     <span className="hidden sm:inline">{markerBusy ? 'Marking…' : 'Wallet Matched'}</span>
                   </button>
                 )}
-                {walletTxns.length > 0 && (
+                {canExportWallet && walletTxns.length > 0 && (
                   <>
                     <button type="button" onClick={exportWalletCSV} title="Export CSV"
                       className="inline-flex items-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-xl text-[12px] font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 hover:text-slate-900 active:scale-[0.98] disabled:opacity-60 transition-all">

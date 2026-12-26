@@ -37,6 +37,7 @@ var SUB_MODE_LABEL = {
 function ExtraPlateCollect({ profile, onBalanceChange, inAdmin }) {
 
   var isAdmin = hasPerm(profile?.permsNew, 'events.extra_plate_collect')
+  var canExport = hasPerm(profile?.permsNew, 'exports.extra_plates')
   var [view, setView] = useState('manage')
 
   // Event selection
@@ -1717,16 +1718,18 @@ function ExtraPlateCollect({ profile, onBalanceChange, inAdmin }) {
                     <span className="text-[12px] font-semibold text-slate-400">to</span>
                     <span className="w-[170px]"><EventDatePicker value={filterTo} onChange={setFilterTo} collapsible plain neutral includePast placeholder="To" triggerStyle={{ height: 40, paddingTop: 0, paddingBottom: 0, borderRadius: 8 }} /></span>
                   </span>
-                  <span className="ml-auto inline-flex items-center gap-2">
-                    <button type="button" onClick={exportCSV} disabled={exporting}
-                      className="h-9 px-3 rounded-lg border border-slate-300 bg-white text-[12.5px] font-bold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5 disabled:opacity-50">
-                      <Icon name="download" size={14} />CSV
-                    </button>
-                    <button type="button" onClick={exportPDF} disabled={exporting}
-                      className="h-9 px-3.5 rounded-lg bg-slate-900 text-white text-[12.5px] font-bold hover:bg-slate-800 inline-flex items-center gap-1.5 disabled:opacity-50">
-                      <Icon name="fileText" size={14} />{exporting ? 'PDF…' : 'PDF'}
-                    </button>
-                  </span>
+                  {canExport && (
+                    <span className="ml-auto inline-flex items-center gap-2">
+                      <button type="button" onClick={exportCSV} disabled={exporting}
+                        className="h-9 px-3 rounded-lg border border-slate-300 bg-white text-[12.5px] font-bold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5 disabled:opacity-50">
+                        <Icon name="download" size={14} />CSV
+                      </button>
+                      <button type="button" onClick={exportPDF} disabled={exporting}
+                        className="h-9 px-3.5 rounded-lg bg-slate-900 text-white text-[12.5px] font-bold hover:bg-slate-800 inline-flex items-center gap-1.5 disabled:opacity-50">
+                        <Icon name="fileText" size={14} />{exporting ? 'PDF…' : 'PDF'}
+                      </button>
+                    </span>
+                  )}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   {seg([['both', 'All entries'], ['issue', 'Issues'], ['collection', 'Collections']], filterKind, setFilterKind)}
@@ -1982,14 +1985,18 @@ function ExtraPlateCollect({ profile, onBalanceChange, inAdmin }) {
                   <span className="min-w-0 truncate text-[11.5px] font-medium text-slate-500">
                     {filterFrom || filterTo ? (filterFrom ? formatDate(filterFrom) : '…') + ' – ' + (filterTo ? formatDate(filterTo) : 'today') : 'Last 30 days'}
                   </span>
-                  <button type="button" onClick={exportCSV} disabled={exporting}
-                    className="ml-auto shrink-0 h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-[12.5px] font-bold text-slate-700 inline-flex items-center gap-1 disabled:opacity-50">
-                    <Icon name="download" size={13} />CSV
-                  </button>
-                  <button type="button" onClick={exportPDF} disabled={exporting}
-                    className="shrink-0 h-8 px-2.5 rounded-lg bg-indigo-600 text-white text-[12.5px] font-bold inline-flex items-center gap-1 disabled:opacity-50">
-                    <Icon name="fileText" size={13} />{exporting ? 'PDF…' : 'PDF'}
-                  </button>
+                  {canExport && (
+                    <>
+                      <button type="button" onClick={exportCSV} disabled={exporting}
+                        className="ml-auto shrink-0 h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-[12.5px] font-bold text-slate-700 inline-flex items-center gap-1 disabled:opacity-50">
+                        <Icon name="download" size={13} />CSV
+                      </button>
+                      <button type="button" onClick={exportPDF} disabled={exporting}
+                        className="shrink-0 h-8 px-2.5 rounded-lg bg-indigo-600 text-white text-[12.5px] font-bold inline-flex items-center gap-1 disabled:opacity-50">
+                        <Icon name="fileText" size={13} />{exporting ? 'PDF…' : 'PDF'}
+                      </button>
+                    </>
+                  )}
                 </div>
                 {recentFiltersOpen && (
                   <div className="space-y-2 pt-2 border-t border-slate-100">

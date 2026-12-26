@@ -23,6 +23,8 @@ function SalaryLedger({ profile, inAdmin, onNavigateToExpenses }) {
   var isAdmin = hasPerm(permsNew, 'admin.dashboard')
   var canSeeSalary = hasPerm(permsNew, 'hr.employees.salary_view')
   var canView = isAdmin || (hasPerm(permsNew, 'finance.ledgers.salary') && canSeeSalary)
+  var canExportRegister = hasPerm(permsNew, 'exports.salary_register')
+  var canExportStatement = hasPerm(permsNew, 'exports.salary_statement')
 
   var [view, setView] = useState('list')  // 'list' | 'detail'
   var [employees, setEmployees] = useState([])
@@ -439,27 +441,29 @@ function SalaryLedger({ profile, inAdmin, onNavigateToExpenses }) {
           </div>
           {/* Payroll register — a dated PDF across every employee, not just
               whoever the search/department filters below happen to show. */}
-          <div className="border-t border-gray-100 mt-3 pt-3">
-            <p className="text-[10px] font-bold uppercase tracking-wider text-gray-500 mb-1.5">Payroll register (PDF)</p>
-            <div className="flex flex-wrap items-end gap-2">
-              <div>
-                <label className="block text-[10px] font-bold text-gray-500 uppercase tracking-wider mb-1">From</label>
-                <input type="date" value={regFrom} onChange={function (e) { setRegFrom(e.target.value) }}
-                  className="px-3 py-2 border border-gray-200 rounded-lg text-sm bg-white focus:ring-2 focus:ring-indigo-300"
-                  style={{ fontSize: '16px' }} />
+          {canExportRegister && (
+            <div className="border-t border-gray-100 mt-3 pt-3">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-gray-500 mb-1.5">Payroll register (PDF)</p>
+              <div className="flex flex-wrap items-end gap-2">
+                <div>
+                  <label className="block text-[10px] font-bold text-gray-500 uppercase tracking-wider mb-1">From</label>
+                  <input type="date" value={regFrom} onChange={function (e) { setRegFrom(e.target.value) }}
+                    className="px-3 py-2 border border-gray-200 rounded-lg text-sm bg-white focus:ring-2 focus:ring-indigo-300"
+                    style={{ fontSize: '16px' }} />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-gray-500 uppercase tracking-wider mb-1">To</label>
+                  <input type="date" value={regTo} onChange={function (e) { setRegTo(e.target.value) }}
+                    className="px-3 py-2 border border-gray-200 rounded-lg text-sm bg-white focus:ring-2 focus:ring-indigo-300"
+                    style={{ fontSize: '16px' }} />
+                </div>
+                <button onClick={exportSalaryRegisterPDF} disabled={regPdfBusy || !regFrom || !regTo}
+                  className="px-3 py-2 text-xs font-bold rounded-lg bg-white text-gray-700 border border-gray-200 hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed">
+                  {regPdfBusy ? 'Preparing…' : '⬇ Download PDF'}
+                </button>
               </div>
-              <div>
-                <label className="block text-[10px] font-bold text-gray-500 uppercase tracking-wider mb-1">To</label>
-                <input type="date" value={regTo} onChange={function (e) { setRegTo(e.target.value) }}
-                  className="px-3 py-2 border border-gray-200 rounded-lg text-sm bg-white focus:ring-2 focus:ring-indigo-300"
-                  style={{ fontSize: '16px' }} />
-              </div>
-              <button onClick={exportSalaryRegisterPDF} disabled={regPdfBusy || !regFrom || !regTo}
-                className="px-3 py-2 text-xs font-bold rounded-lg bg-white text-gray-700 border border-gray-200 hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed">
-                {regPdfBusy ? 'Preparing…' : '⬇ Download PDF'}
-              </button>
             </div>
-          </div>
+          )}
         </div>
 
         {/* Filter row */}
@@ -777,10 +781,12 @@ function SalaryLedger({ profile, inAdmin, onNavigateToExpenses }) {
               className="px-3 py-2 text-xs font-bold rounded-lg bg-white text-indigo-700 border border-indigo-200 hover:bg-indigo-50">
               ± Adjust
             </button>
-            <button onClick={exportSalaryPDF} disabled={pdfBusy || entries.length === 0}
-              className="px-3 py-2 text-xs font-bold rounded-lg bg-white text-gray-700 border border-gray-200 hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed">
-              {pdfBusy ? 'Preparing…' : '⬇ PDF'}
-            </button>
+            {canExportStatement && (
+              <button onClick={exportSalaryPDF} disabled={pdfBusy || entries.length === 0}
+                className="px-3 py-2 text-xs font-bold rounded-lg bg-white text-gray-700 border border-gray-200 hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed">
+                {pdfBusy ? 'Preparing…' : '⬇ PDF'}
+              </button>
+            )}
           </div>
         </div>
         <div className="border-t border-gray-100 pt-3">

@@ -11,6 +11,7 @@ function GVLog({ profile, onNavigateToExpenses }) {
   var permsNew = (profile && profile.permsNew) || []
   var isAdmin = profile?.role === 'admin' || hasPerm(permsNew, 'admin.dashboard')
   var canView = isAdmin || hasPerm(permsNew, 'finance.gv') || hasPerm(permsNew, 'finance.ledgers.gv')
+  var canExport = hasPerm(permsNew, 'exports.jv_log')
   var { openExpenseDetail, expenseDetailModal } = useExpenseDetailModal(profile, isAdmin, function () { loadGvs() }, onNavigateToExpenses)
 
   var [gvs, setGvs] = useState([])
@@ -124,7 +125,7 @@ function GVLog({ profile, onNavigateToExpenses }) {
           <h2 className="text-lg font-bold text-gray-900">Journal Voucher Log</h2>
           <p className="text-xs text-gray-400">{filtered.length} vouchers</p>
         </div>
-        {filtered.length > 0 && (
+        {canExport && filtered.length > 0 && (
           <button onClick={exportCSV}
             className="px-3 py-2 text-sm font-bold text-green-600 bg-green-50 border border-green-200 rounded-lg hover:bg-green-100 transition-colors">
             📥 CSV

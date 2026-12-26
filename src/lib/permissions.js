@@ -95,13 +95,7 @@ export var PERM_GROUPS = [
     { key: 'events.extra_plate_collect', label: 'Extra Plate Collection', scope: 'both', dataScope: true,
       note: 'F&B floor staff collecting extra plate revenue on event day' },
     { key: 'events.contracts',           label: 'Contracts',              scope: 'both',
-      note: 'The raw per-contract list (balances, pax, venue rental/decor/entertainment breakdown) — separate from events.list so it can be restricted on its own',
-      optional: [
-        { key: 'events.contracts.export_details', label: 'Export Contract Details',
-          note: 'Download the full per-contract spreadsheet (deal breakdown, balances, plates) for every contract matching the active filters' },
-        { key: 'events.contracts.export_addons', label: 'Export Add-on List',
-          note: 'Download the Decor/Entertainment add-on spreadsheet' },
-      ] },
+      note: 'The raw per-contract list (balances, pax, venue rental/decor/entertainment breakdown) — separate from events.list so it can be restricted on its own' },
     { key: 'events.sync_issues',         label: 'Sync Issues',            scope: 'desktop',
       note: 'LMS contracts the sync job had to auto-cancel because LMS\'s own list stopped returning them — a known LMS-side gap, not something our sync can fix on its own' },
     { key: 'events.quote',               label: 'Quote Calculator',       scope: 'both' },
@@ -222,6 +216,50 @@ export var PERM_GROUPS = [
       optional: [{ key: 'hr.employees.salary_view', label: 'See salaries' }] },
     { key: 'hr.casual_roster', label: 'Casual Roster', scope: 'desktop',
       note: 'Department/sub-department/rate master for casual labor — grantable without the rest of Manage Masters' },
+  ]},
+  // Every data-report export in the system (Excel/CSV/PDF downloads of lists
+  // and ledgers) gets its own dedicated, independently-grantable key here,
+  // separate from whatever screen permission already controls reaching that
+  // report. Deliberately flat, not nested by module — a parent node with its
+  // own `children` also carries its own live toggle (see PermMatrix.jsx), so
+  // nesting would need dummy group keys whose own on/off would look like it
+  // gates its children without actually doing anything. Guest-facing
+  // collection receipt PDFs and browser print buttons are deliberately left
+  // out — those are receipts/printing, not data reports, and gating them
+  // risks disrupting event-day collection if a permission lapses mid-event.
+  { group: 'Exports', icon: '📤', scope: 'both', children: [
+    { key: 'events.contracts.export_details', label: 'Events · Contract Details', scope: 'both',
+      note: 'Download the full per-contract spreadsheet (deal breakdown, balances, plates) for every contract matching the active filters' },
+    { key: 'events.contracts.export_addons', label: 'Events · Add-on List', scope: 'both',
+      note: 'Download the Decor/Entertainment add-on spreadsheet' },
+    { key: 'exports.contract_statement', label: 'Events · Contract Statement (PDF)', scope: 'both' },
+    { key: 'exports.event_ledger', label: 'Events · Event Ledger', scope: 'both',
+      note: 'Also covers the Show financials panel inside Events and Contracts' },
+    { key: 'exports.extra_plates', label: 'Events · Extra Plate Collection', scope: 'both' },
+    { key: 'exports.rate_card_calendar', label: 'Sales · Rate Card Season Calendar', scope: 'both' },
+    { key: 'exports.wallet', label: 'Finance · Wallet', scope: 'both' },
+    { key: 'exports.expenses_all', label: 'Finance · All / Dept Expenses', scope: 'both' },
+    { key: 'exports.expenses_mine', label: 'Finance · My Expenses', scope: 'both' },
+    { key: 'exports.expense_ledger', label: 'Finance · Expense Ledger', scope: 'both' },
+    { key: 'exports.vendor_ledger', label: 'Finance · Vendor Ledger', scope: 'both' },
+    { key: 'exports.inventory_ledger', label: 'Finance · Inventory Ledger', scope: 'both' },
+    { key: 'exports.payments', label: 'Finance · Cash & Bank', scope: 'both' },
+    { key: 'exports.jv_log', label: 'Finance · JV Log', scope: 'desktop' },
+    { key: 'exports.decor_var_cost', label: 'Finance · Decor Var Cost', scope: 'both' },
+    { key: 'exports.salary_register', label: 'HR · Salary Register (all employees)', scope: 'both',
+      note: 'Every employee, regardless of the viewer\'s own data scope' },
+    { key: 'exports.salary_statement', label: 'HR · Salary Statement (one employee)', scope: 'both' },
+    { key: 'exports.requisition_report', label: 'Procurement · Store Requisition Report', scope: 'both' },
+    { key: 'exports.ordering_sheet', label: 'Procurement · Ordering Sheet', scope: 'both' },
+    { key: 'exports.purchase_receiving', label: 'Procurement · Receiving List', scope: 'both' },
+    { key: 'exports.po_documents', label: 'Procurement · PO PDFs (PO / Comparison / Receiving)', scope: 'both' },
+    { key: 'exports.vendors', label: 'Procurement · Vendors Master', scope: 'both',
+      note: 'Includes GST, PAN and bank details for every vendor' },
+    { key: 'exports.inventory_items', label: 'Inventory · Items', scope: 'desktop',
+      note: 'The CSV is also the starting file for bulk update by import' },
+    { key: 'exports.challan', label: 'Inventory · Challan (PDF)', scope: 'both' },
+    { key: 'exports.users', label: 'Admin · Users List', scope: 'desktop' },
+    { key: 'exports.categories', label: 'Admin · Categories Master', scope: 'desktop' },
   ]},
   { group: 'Admin', icon: '⚙️', scope: 'both', children: [
     { key: 'admin.dashboard', label: 'Admin Panel',        scope: 'both' },

@@ -212,6 +212,7 @@ function Expenses({ profile, masterMode, inAdmin, deepLinkExpense, onDeepLinkHan
   var showApproveTab = isAdmin || isAuditor || hasExpenseApprove
   var canMarkChecked = hasPerm(profile?.permsNew, 'finance.wallet.mark_checked')
   var canMarkEntered = hasPerm(profile?.permsNew, 'finance.wallet.mark_entered')
+  var canExportMine = hasPerm(profile?.permsNew, 'exports.expenses_mine')
   var [checkingExpId, setCheckingExpId] = useState(null)
   var [enteringExpId, setEnteringExpId] = useState(null)
 
@@ -860,7 +861,7 @@ function Expenses({ profile, masterMode, inAdmin, deepLinkExpense, onDeepLinkHan
               )}
               {/* Rendered only when it has something in it. An overflow menu
                   that opens on one greyed-out row is worse than no menu. */}
-              {view === 'list' && myExpenses.length > 0 && (
+              {canExportMine && view === 'list' && myExpenses.length > 0 && (
                 <div className="relative shrink-0 order-2 sm:order-5">
                   <button
                     onClick={function () { setMoreOpen(!moreOpen) }}

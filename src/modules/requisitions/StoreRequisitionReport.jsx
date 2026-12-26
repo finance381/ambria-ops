@@ -9,6 +9,7 @@ import { fetchPickableDepartments } from '../../lib/departments'
 import Icon from '../../components/ui/Icon'
 import DescriptionNote from '../../components/ui/DescriptionNote'
 import SmartSelect from '../../components/ui/SmartSelect'
+import { hasPerm } from '../../lib/permissions'
 
 var CARD = 'bg-white border border-slate-200 rounded-2xl'
 
@@ -38,7 +39,8 @@ function groupKey(dr) {
   return (dr.department_id || '') + '|' + (dr.sub_department_id || '') + '|' + (dr.section || '')
 }
 
-function StoreRequisitionReport({ reqs, dateFrom, dateTo, linkFilter }) {
+function StoreRequisitionReport({ reqs, dateFrom, dateTo, linkFilter, profile }) {
+  var canExport = hasPerm(profile?.permsNew, 'exports.requisition_report')
   var [loading, setLoading] = useState(true)
   var [deptRows, setDeptRows] = useState([])
   var [plateSummary, setPlateSummary] = useState(null)
@@ -254,18 +256,20 @@ function StoreRequisitionReport({ reqs, dateFrom, dateTo, linkFilter }) {
             Period report of {linkFilter === 'linked' ? 'linked' : 'not linked'} requisitions: {reqs.length} merged into one view
           </p>
         </div>
-        <div className="shrink-0 flex items-center gap-2">
-          <button onClick={exportXlsx} disabled={exportingXlsx || loading}
-            className="inline-flex items-center gap-2 h-10 px-4 rounded-xl text-[13.5px] font-bold text-violet-700 bg-white border border-violet-200 hover:bg-violet-50 disabled:opacity-50 transition-colors">
-            <Icon name="download" size={15} />
-            {exportingXlsx ? 'Exporting…' : 'Export Excel'}
-          </button>
-          <button onClick={exportPdf} disabled={exporting || loading}
-            className="inline-flex items-center gap-2 h-10 px-4 rounded-xl text-[13.5px] font-bold text-white bg-gradient-to-r from-violet-600 to-indigo-600 shadow-[0_8px_20px_-10px_rgba(109,40,217,0.7)] hover:from-violet-700 hover:to-indigo-700 disabled:opacity-50 transition-colors">
-            <Icon name="download" size={15} />
-            {exporting ? 'Exporting…' : 'Export PDF'}
-          </button>
-        </div>
+        {canExport && (
+          <div className="shrink-0 flex items-center gap-2">
+            <button onClick={exportXlsx} disabled={exportingXlsx || loading}
+              className="inline-flex items-center gap-2 h-10 px-4 rounded-xl text-[13.5px] font-bold text-violet-700 bg-white border border-violet-200 hover:bg-violet-50 disabled:opacity-50 transition-colors">
+              <Icon name="download" size={15} />
+              {exportingXlsx ? 'Exporting…' : 'Export Excel'}
+            </button>
+            <button onClick={exportPdf} disabled={exporting || loading}
+              className="inline-flex items-center gap-2 h-10 px-4 rounded-xl text-[13.5px] font-bold text-white bg-gradient-to-r from-violet-600 to-indigo-600 shadow-[0_8px_20px_-10px_rgba(109,40,217,0.7)] hover:from-violet-700 hover:to-indigo-700 disabled:opacity-50 transition-colors">
+              <Icon name="download" size={15} />
+              {exporting ? 'Exporting…' : 'Export PDF'}
+            </button>
+          </div>
+        )}
       </div>
 
       <div className={CARD + ' p-4 space-y-3'}>

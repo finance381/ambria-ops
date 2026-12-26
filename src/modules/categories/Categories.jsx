@@ -8,6 +8,7 @@ import { dupExists } from '../../lib/format'
 import { appConfirm } from '../../components/ui/AppDialog'
 import Icon from '../../components/ui/Icon'
 import { useDragReorder, moveItem, DragHandle, DropLine } from '../../components/ui/DragReorder'
+import { hasPerm } from '../../lib/permissions'
 
 // Shared looks for the page's inputs, buttons and tables.
 var INPUT = 'h-10 px-3 rounded-lg border border-slate-300/80 bg-white text-[14px] text-slate-900 placeholder:text-slate-400 placeholder:normal-case placeholder:font-sans shadow-xs focus:outline-none focus:ring-4 focus:ring-indigo-500/15 focus:border-indigo-500 transition'
@@ -48,7 +49,8 @@ function codeTone(code) {
   return CODE_TONES[h % CODE_TONES.length]
 }
 
-function Categories() {
+function Categories({ profile }) {
+  var canExport = hasPerm(profile?.permsNew, 'exports.categories')
   var [tab, setTab] = useState('departments')
   // The department / venue / category group open on the right of its tab.
   var [selDeptId, setSelDeptId] = useState(null)
@@ -1469,9 +1471,11 @@ function Categories() {
         var gg = g || { key: 'none', deptName: singleCat ? singleName : 'No matches', cats: [] }
         var catTools = (
           <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={exportCSV} className={BTN_GHOST + ' h-10'}>
-              <Icon name="download" size={14} />Export CSV
-            </button>
+            {canExport && (
+              <button type="button" onClick={exportCSV} className={BTN_GHOST + ' h-10'}>
+                <Icon name="download" size={14} />Export CSV
+              </button>
+            )}
             <label className={BTN_GHOST + ' h-10 cursor-pointer'}>
               <Icon name="fileText" size={14} />Import CSV
               <input type="file" accept=".csv" onChange={importCSV} className="hidden" />

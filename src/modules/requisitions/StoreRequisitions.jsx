@@ -518,7 +518,7 @@ function StoreRequisitions({ profile, storeReqPrefill, onStoreReqPrefillConsumed
         ) : reportLoading ? (
           <p className="text-gray-400 text-sm text-center py-8">Loading...</p>
         ) : (
-          <StoreRequisitionReport reqs={reportReqs} dateFrom={dateFrom} dateTo={dateTo} linkFilter={linkFilter} />
+          <StoreRequisitionReport reqs={reportReqs} dateFrom={dateFrom} dateTo={dateTo} linkFilter={linkFilter} profile={profile} />
         )
       ) : loadError ? (
         <p className="text-red-600 text-sm text-center py-8">Failed to load: {loadError}</p>

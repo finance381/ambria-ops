@@ -178,6 +178,7 @@ function PaymentsLedger({ profile, onNavigateToExpenses }) {
   var isAdmin = hasPerm(permsNew, 'admin.dashboard')
   var canMarkChecked = hasPerm(permsNew, 'finance.wallet.mark_checked')
   var canMarkEntered = hasPerm(permsNew, 'finance.wallet.mark_entered')
+  var canExport = hasPerm(permsNew, 'exports.payments')
 
   // events.venue_name is a plain LMS-synced text field with no venue_id —
   // matching it against this app's own venues master by name is the only way
@@ -953,13 +954,15 @@ function PaymentsLedger({ profile, onNavigateToExpenses }) {
               <span className="@md:hidden">Filters</span>
               <Icon name={showMore ? 'chevronUp' : 'chevronDown'} size={13} />
             </button>
-            <button type="button" onClick={exportCsv} disabled={visible.length === 0}
-              title="Export everything the filters have left, in the order it is shown"
-              aria-label="Export"
-              className="shrink-0 h-10 w-10 @md:w-auto @3xl:h-9 justify-center @md:px-3.5 inline-flex items-center gap-1.5 rounded-xl text-[12.5px] font-bold text-white bg-indigo-600 hover:bg-indigo-700 active:scale-[0.98] disabled:opacity-40 disabled:hover:bg-indigo-600 transition-all">
-              <Icon name="download" size={14} />
-              <span className="hidden @md:inline">Export</span>
-            </button>
+            {canExport && (
+              <button type="button" onClick={exportCsv} disabled={visible.length === 0}
+                title="Export everything the filters have left, in the order it is shown"
+                aria-label="Export"
+                className="shrink-0 h-10 w-10 @md:w-auto @3xl:h-9 justify-center @md:px-3.5 inline-flex items-center gap-1.5 rounded-xl text-[12.5px] font-bold text-white bg-indigo-600 hover:bg-indigo-700 active:scale-[0.98] disabled:opacity-40 disabled:hover:bg-indigo-600 transition-all">
+                <Icon name="download" size={14} />
+                <span className="hidden @md:inline">Export</span>
+              </button>
+            )}
           </div>
         </div>
 

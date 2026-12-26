@@ -126,6 +126,7 @@ function DecorVarCost({ profile, inAdmin }) {
   var BAR = BAR_GLASS + (wide ? 'sticky bottom-0 -mx-4' : 'fixed bottom-0 inset-x-0 mx-auto w-full max-w-[540px]')
   var permsNew = profile?.permsNew || []
   var canApprove = hasPerm(permsNew, 'finance.decor_var_cost.approve')
+  var canExport = hasPerm(permsNew, 'exports.decor_var_cost')
   var refData = useReferenceData()
   var venues = refData.venues.filter(function (v) { return v.active }).slice().sort(byName)
 
@@ -1865,7 +1866,7 @@ function DecorVarCost({ profile, inAdmin }) {
         {/* The whole sheet goes out as an .xlsx laid out like the workbook,
             formulas and all — reading it on a phone was never going to beat
             opening it in Excel. */}
-        {sortedEntries.length > 0 && (
+        {canExport && sortedEntries.length > 0 && (
           <button type="button" onClick={exportXlsx} disabled={busy === 'export'}
             className={CARD + ' w-full flex items-center gap-2.5 px-3.5 py-3 text-left hover:border-emerald-300 active:bg-emerald-50/40 transition-colors disabled:opacity-60'}>
             <span className="shrink-0 w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 inline-flex items-center justify-center">

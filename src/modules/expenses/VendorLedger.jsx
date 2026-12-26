@@ -524,6 +524,7 @@ function VendorLedger({ profile, onNavigateToExpenses, inAdmin }) {
   var canView = isAdmin || hasPerm(permsNew, 'finance.ledgers.vendor')
   var canMarkChecked = hasPerm(permsNew, 'finance.wallet.mark_checked')
   var canMarkEntered = hasPerm(permsNew, 'finance.wallet.mark_entered')
+  var canExport = hasPerm(permsNew, 'exports.vendor_ledger')
   var [checkingEntryId, setCheckingEntryId] = useState(null)
   var [enteringEntryId, setEnteringEntryId] = useState(null)
   // Same permission that gates the whole Vendors module — merging is a
@@ -1940,12 +1941,14 @@ function VendorLedger({ profile, onNavigateToExpenses, inAdmin }) {
               Call
             </a>
           )}
-          <button type="button" onClick={exportVendorPDF}
-            disabled={pdfBusy || !entries || entries.length === 0}
-            className="inline-flex items-center justify-center gap-2 h-10 px-3 sm:px-4 rounded-xl text-[13px] font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 hover:text-slate-900 active:scale-[0.98] disabled:opacity-40 disabled:cursor-not-allowed transition-all">
-            <Icon name={pdfBusy ? 'refresh' : 'fileText'} size={15} />
-            {pdfBusy ? 'Building…' : 'PDF'}
-          </button>
+          {canExport && (
+            <button type="button" onClick={exportVendorPDF}
+              disabled={pdfBusy || !entries || entries.length === 0}
+              className="inline-flex items-center justify-center gap-2 h-10 px-3 sm:px-4 rounded-xl text-[13px] font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 hover:text-slate-900 active:scale-[0.98] disabled:opacity-40 disabled:cursor-not-allowed transition-all">
+              <Icon name={pdfBusy ? 'refresh' : 'fileText'} size={15} />
+              {pdfBusy ? 'Building…' : 'PDF'}
+            </button>
+          )}
           </div>
         </div>
       </div>

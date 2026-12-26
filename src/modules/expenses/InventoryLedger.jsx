@@ -185,6 +185,7 @@ function InventoryLedger({ profile, deepLinkInventoryItem, onDeepLinkInventoryIt
   var permsNew = (profile && profile.permsNew) || []
   var isAdmin = hasPerm(profile?.permsNew, 'finance.ledgers.inventory')
   var canView = isAdmin || hasPerm(permsNew, 'finance.ledgers.inventory')
+  var canExport = hasPerm(permsNew, 'exports.inventory_ledger')
 
   var [items, setItems] = useState([])
   var [history, setHistory] = useState([])
@@ -925,16 +926,20 @@ function InventoryLedger({ profile, deepLinkInventoryItem, onDeepLinkInventoryIt
               <span data-notranslate className="px-1.5 rounded-md bg-indigo-600 text-white text-[10.5px] tabular-nums">{activeFilterCount}</span>
             )}
           </button>
-          <button type="button" onClick={exportCSV}
-            className="h-10 px-3 inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white text-[12.5px] font-bold text-slate-700 hover:bg-slate-50 transition-colors">
-            <Icon name="download" size={14} className="text-emerald-600" />
-            CSV
-          </button>
-          <button type="button" onClick={exportPDF} disabled={exporting}
-            className="h-10 px-3 inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white text-[12.5px] font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40 transition-colors">
-            <Icon name="fileText" size={14} className="text-rose-600" />
-            {exporting ? 'PDF…' : 'PDF'}
-          </button>
+          {canExport && (
+            <>
+              <button type="button" onClick={exportCSV}
+                className="h-10 px-3 inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white text-[12.5px] font-bold text-slate-700 hover:bg-slate-50 transition-colors">
+                <Icon name="download" size={14} className="text-emerald-600" />
+                CSV
+              </button>
+              <button type="button" onClick={exportPDF} disabled={exporting}
+                className="h-10 px-3 inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white text-[12.5px] font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40 transition-colors">
+                <Icon name="fileText" size={14} className="text-rose-600" />
+                {exporting ? 'PDF…' : 'PDF'}
+              </button>
+            </>
+          )}
         </div>
 
         {showFilters && (

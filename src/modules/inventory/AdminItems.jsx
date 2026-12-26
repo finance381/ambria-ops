@@ -156,6 +156,7 @@ function AdminItems({ profile, invSubDept, navNonce, onInvSubDeptChange }) {
   // + Add Item beside Tools: the phone's Add Item form, in a popup.
   var canAdd = hasPerm(profile?.permsNew, 'inventory.add')
   var canViewLedger = hasPerm(profile?.permsNew, 'finance.ledgers.inventory')
+  var canExportItems = hasPerm(profile?.permsNew, 'exports.inventory_items')
   var [items, setItems] = useState([])
   var [loading, setLoading] = useState(true)
   var [search, setSearch] = useState('')
@@ -2028,14 +2029,16 @@ function AdminItems({ profile, invSubDept, navNonce, onInvSubDeptChange }) {
      {/* Tools modal — groups Export/Import/Bulk Images/Template behind one button */}
       <Modal open={toolsModal} onClose={function () { setToolsModal(false) }} title="Inventory Tools">
         <div className="space-y-2">
-          <button onClick={function () { setToolsModal(false); setExportModal(true) }}
-            className="w-full flex items-center gap-3 p-3 text-left border border-gray-200 rounded-lg hover:bg-gray-50 transition-colors">
-            <span className="shrink-0 w-9 h-9 rounded-lg bg-slate-100 text-slate-600 inline-flex items-center justify-center"><Icon name="download" size={18} /></span>
-            <span>
-              <span className="block text-sm font-semibold text-gray-800">Export</span>
-              <span className="block text-xs text-gray-500">Download the current filtered list as CSV or PDF</span>
-            </span>
-          </button>
+          {canExportItems && (
+            <button onClick={function () { setToolsModal(false); setExportModal(true) }}
+              className="w-full flex items-center gap-3 p-3 text-left border border-gray-200 rounded-lg hover:bg-gray-50 transition-colors">
+              <span className="shrink-0 w-9 h-9 rounded-lg bg-slate-100 text-slate-600 inline-flex items-center justify-center"><Icon name="download" size={18} /></span>
+              <span>
+                <span className="block text-sm font-semibold text-gray-800">Export</span>
+                <span className="block text-xs text-gray-500">Download the current filtered list as CSV or PDF</span>
+              </span>
+            </button>
+          )}
           <label className="w-full flex items-center gap-3 p-3 text-left border border-gray-200 rounded-lg hover:bg-gray-50 transition-colors cursor-pointer">
             <span className="shrink-0 w-9 h-9 rounded-lg bg-slate-100 text-slate-600 inline-flex items-center justify-center"><Icon name="download" size={18} className="rotate-180" /></span>
             <span>
@@ -2065,7 +2068,7 @@ function AdminItems({ profile, invSubDept, navNonce, onInvSubDeptChange }) {
         </div>
       </Modal>
      {/* Export modal */}
-      <Modal open={exportModal} onClose={function () { setExportModal(false) }} title="Export Inventory">
+      <Modal open={canExportItems && exportModal} onClose={function () { setExportModal(false) }} title="Export Inventory">
         <div className="space-y-4">
           <p className="text-sm text-gray-500">{filtered.length} items will be exported (based on current filters).</p>
           <div className="flex gap-3">

@@ -385,6 +385,10 @@ function EventLedger(props) {
   var isSysAdmin = hasPerm(profile?.permsNew, 'admin.dashboard')
   var canMarkChecked = hasPerm(profile?.permsNew, 'finance.wallet.mark_checked')
   var canMarkEntered = hasPerm(profile?.permsNew, 'finance.wallet.mark_entered')
+  // Events.jsx's embedded panel doesn't pass a profile (it would also turn on
+  // the mark-checked/mark-entered controls above, which that panel lacks) --
+  // it passes this prop straight from its own hasPerm check instead.
+  var canExport = props && props.canExport != null ? props.canExport : hasPerm(profile?.permsNew, 'exports.event_ledger')
   // The five tabs measure 598px and a 390px phone gives 358, so on a phone
   // two of them were always off the end of a scrolling row, and Documents and
   // Plates were not missing so much as invisible. There each tab takes an
@@ -2480,15 +2484,17 @@ function EventLedger(props) {
                   <span data-notranslate className="px-1.5 rounded-md bg-indigo-600 text-white text-[11px] tabular-nums">{txnFilterCount}</span>
                 )}
               </button>
-              <button type="button" onClick={function () { exportCsv(vis) }} disabled={vis.length === 0}
-                title="Export everything shown, in the order it is shown"
-                className="inline-flex items-center gap-1.5 h-10 px-3.5 rounded-xl text-[13px] font-bold text-white bg-indigo-600 hover:bg-indigo-700 active:scale-[0.98] disabled:opacity-40 disabled:hover:bg-indigo-600 transition-all">
-                <Icon name="download" size={14} />
-                {/* The word goes on a phone and the glyph carries it. A
-                    download arrow is not ambiguous, and the alternative was
-                    the button sitting off the screen. */}
-                <span className="hidden sm:inline">Export</span>
-              </button>
+              {canExport && (
+                <button type="button" onClick={function () { exportCsv(vis) }} disabled={vis.length === 0}
+                  title="Export everything shown, in the order it is shown"
+                  className="inline-flex items-center gap-1.5 h-10 px-3.5 rounded-xl text-[13px] font-bold text-white bg-indigo-600 hover:bg-indigo-700 active:scale-[0.98] disabled:opacity-40 disabled:hover:bg-indigo-600 transition-all">
+                  <Icon name="download" size={14} />
+                  {/* The word goes on a phone and the glyph carries it. A
+                      download arrow is not ambiguous, and the alternative was
+                      the button sitting off the screen. */}
+                  <span className="hidden sm:inline">Export</span>
+                </button>
+              )}
             </div>
           </div>
 

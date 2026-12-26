@@ -1044,7 +1044,7 @@ function Events({ profile }) {
               </button>
               {showFunctionLedger && (
                 <div className="mt-3">
-                  <EventLedger eventId={selectedFunction.id} />
+                  <EventLedger eventId={selectedFunction.id} canExport={hasPerm(permsNew, 'exports.event_ledger')} />
                 </div>
               )}
             </div>

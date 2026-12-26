@@ -217,6 +217,7 @@ function Ledgers({ profile, onNavigateToExpenses, inAdmin }) {
   var isSysAdmin = hasPerm(profile?.permsNew, 'admin.dashboard')
   var canMarkChecked = hasPerm(profile?.permsNew, 'finance.wallet.mark_checked')
   var canMarkEntered = hasPerm(profile?.permsNew, 'finance.wallet.mark_entered')
+  var canExport = hasPerm(profile?.permsNew, 'exports.expense_ledger')
   var [checkingExpId, setCheckingExpId] = useState(null)
   var [enteringExpId, setEnteringExpId] = useState(null)
   // 'finance.ledgers.expense' is the one permission that both opens this
@@ -1724,21 +1725,23 @@ function Ledgers({ profile, onNavigateToExpenses, inAdmin }) {
             <span data-notranslate>{(totals.allocs || 0).toLocaleString('en-IN')}</span> allocation{totals.allocs === 1 ? '' : 's'}
           </p>
         </div>
-        <div className="shrink-0 flex items-center gap-2">
-        {/* Both of these do the same harmless thing, so they look the same.
-              Green and red on a pair of downloads read as a verdict on the file,
-              when the only difference is the format the word already names. */}
-          <button type="button" onClick={exportListCSV} disabled={!deptGroups.length}
-            className="h-11 px-4 inline-flex items-center gap-2 text-[12.5px] font-bold text-slate-700 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 hover:border-slate-300 disabled:opacity-40 transition-all duration-150">
-            <Icon name="download" size={14} className="text-slate-400" />
-            CSV
-          </button>
-          <button type="button" onClick={openPdfSheet} disabled={!visibleGroups.length || pdfBusy}
-            className="h-11 px-4 inline-flex items-center gap-2 text-[12.5px] font-bold text-slate-700 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 hover:border-slate-300 disabled:opacity-40 transition-all duration-150">
-            <Icon name={pdfBusy ? 'refresh' : 'fileText'} size={14} className="text-slate-400" />
-            {pdfBusy ? 'Generating…' : 'PDF'}
-          </button>
-        </div>
+        {canExport && (
+          <div className="shrink-0 flex items-center gap-2">
+          {/* Both of these do the same harmless thing, so they look the same.
+                Green and red on a pair of downloads read as a verdict on the file,
+                when the only difference is the format the word already names. */}
+            <button type="button" onClick={exportListCSV} disabled={!deptGroups.length}
+              className="h-11 px-4 inline-flex items-center gap-2 text-[12.5px] font-bold text-slate-700 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 hover:border-slate-300 disabled:opacity-40 transition-all duration-150">
+              <Icon name="download" size={14} className="text-slate-400" />
+              CSV
+            </button>
+            <button type="button" onClick={openPdfSheet} disabled={!visibleGroups.length || pdfBusy}
+              className="h-11 px-4 inline-flex items-center gap-2 text-[12.5px] font-bold text-slate-700 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 hover:border-slate-300 disabled:opacity-40 transition-all duration-150">
+              <Icon name={pdfBusy ? 'refresh' : 'fileText'} size={14} className="text-slate-400" />
+              {pdfBusy ? 'Generating…' : 'PDF'}
+            </button>
+          </div>
+        )}
       </div>
 
       {/* top-0 put this underneath the shell's own sticky bar rather than below
@@ -2065,7 +2068,9 @@ function Ledgers({ profile, onNavigateToExpenses, inAdmin }) {
               <span className={COL_SM_TXT + " text-[10px] font-bold text-slate-500 uppercase tracking-[0.08em] text-right"}>Net Total</span>
               <span className={COL_SM_TXT + " text-[10px] font-bold text-slate-500 uppercase tracking-[0.08em] text-right"}>#</span>
             </div>
-            <span className={EXPORT_HEAD + EXPORT_COL + " py-2.5 text-center text-[10px] font-bold text-slate-500 uppercase tracking-[0.08em]"}>Export</span>
+            {canExport && (
+              <span className={EXPORT_HEAD + EXPORT_COL + " py-2.5 text-center text-[10px] font-bold text-slate-500 uppercase tracking-[0.08em]"}>Export</span>
+            )}
           </div>
           {visibleGroups.map(function (g) {
             var deptCollapsed = collapsedDepts[g.key]
@@ -2107,13 +2112,15 @@ function Ledgers({ profile, onNavigateToExpenses, inAdmin }) {
                     <Money paise={g.total} tone={TONES.total} bold cls={COL_SM} />
                     <span className={COL_SM_TXT + " text-[11.5px] text-right text-slate-400 tabular-nums self-center"} data-notranslate>{g.allocs}</span>
                   </button>
-                  <button onClick={function (e) { e.stopPropagation(); exportScopedPDF(g.deptId) }}
-                    disabled={pdfBusy}
-                    title="Open department PDF in new tab"
-                    className={EXPORT_CELL + PDF_BTN}>
-                    <Icon name="fileText" size={13} />
-                    PDF
-                  </button>
+                  {canExport && (
+                    <button onClick={function (e) { e.stopPropagation(); exportScopedPDF(g.deptId) }}
+                      disabled={pdfBusy}
+                      title="Open department PDF in new tab"
+                      className={EXPORT_CELL + PDF_BTN}>
+                      <Icon name="fileText" size={13} />
+                      PDF
+                    </button>
+                  )}
                 </div>
                 {!deptCollapsed && g.typeGroups.map(function (t) {
                   var typeKeyFull = g.key + '|' + t.typeKey
@@ -2138,13 +2145,15 @@ function Ledgers({ profile, onNavigateToExpenses, inAdmin }) {
                           <Money paise={t.total} tone={TONES.total} bold cls={COL_SM} />
                           <span className={COL_SM_TXT + " text-[11.5px] text-right text-slate-400 tabular-nums self-center"} data-notranslate>{t.allocs}</span>
                         </button>
-                        <button onClick={function (e) { e.stopPropagation(); exportScopedPDF(g.deptId, t.typeId) }}
-                          disabled={pdfBusy}
-                          title="Open expense-type PDF in new tab"
-                          className={EXPORT_CELL + PDF_BTN}>
-                          <Icon name="fileText" size={13} />
-                          PDF
-                        </button>
+                        {canExport && (
+                          <button onClick={function (e) { e.stopPropagation(); exportScopedPDF(g.deptId, t.typeId) }}
+                            disabled={pdfBusy}
+                            title="Open expense-type PDF in new tab"
+                            className={EXPORT_CELL + PDF_BTN}>
+                            <Icon name="fileText" size={13} />
+                            PDF
+                          </button>
+                        )}
                       </div>
                       {!typeCollapsed && t.subRows.map(function (r, i) {
                         var subTypeName = r.subTypeId ? (subTypeMap[r.subTypeId] || '—') : '—'
@@ -2190,13 +2199,15 @@ function Ledgers({ profile, onNavigateToExpenses, inAdmin }) {
                                   next to a word. */}
                               <span className={COL_SM_TXT + " text-[11.5px] text-right text-slate-400 tabular-nums self-center"} data-notranslate>{r.allocs}</span>
                             </button>
-                            <button onClick={function (e) { e.stopPropagation(); exportScopedPDF(g.deptId, r.typeId, r.subTypeId) }}
-                              disabled={pdfBusy}
-                              title="Open sub-type PDF in new tab"
-                              className={EXPORT_CELL + PDF_BTN}>
-                              <Icon name="fileText" size={13} />
-                              PDF
-                            </button>
+                            {canExport && (
+                              <button onClick={function (e) { e.stopPropagation(); exportScopedPDF(g.deptId, r.typeId, r.subTypeId) }}
+                                disabled={pdfBusy}
+                                title="Open sub-type PDF in new tab"
+                                className={EXPORT_CELL + PDF_BTN}>
+                                <Icon name="fileText" size={13} />
+                                PDF
+                              </button>
+                            )}
                           </div>
                         )
                       })}
@@ -2226,7 +2237,7 @@ function Ledgers({ profile, onNavigateToExpenses, inAdmin }) {
           needs no request at all, while the detailed export goes and fetches
           every allocation behind it, which on a wide range is thousands of
           rows over a phone connection. */}
-      <BottomSheet open={pdfSheet} onClose={function () { setPdfSheet(false) }} title="Export PDF">
+      <BottomSheet open={canExport && pdfSheet} onClose={function () { setPdfSheet(false) }} title="Export PDF">
         {(function () {
           var g = pdfDeptKey ? visibleGroups.find(function (x) { return x.key === pdfDeptKey }) : null
           // The branch can go while the sheet is open — a refresh lands, or a

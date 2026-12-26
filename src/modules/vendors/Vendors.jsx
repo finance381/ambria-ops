@@ -10,6 +10,7 @@ import SearchDropdown from '../../components/ui/SearchDropdown'
 import DescriptionNote from '../../components/ui/DescriptionNote'
 import VoiceInput from '../../components/ui/VoiceInput'
 import MergeVendorsModal from '../../components/vendors/MergeVendorsModal'
+import { hasPerm } from '../../lib/permissions'
 
 function imagePublicUrl(path) {
   if (!path) return ''
@@ -17,6 +18,7 @@ function imagePublicUrl(path) {
 }
 
 function Vendors({ profile }) {
+  var canExport = hasPerm(profile?.permsNew, 'exports.vendors')
   var [vendors, setVendors] = useState([])
   // Unfiltered, unlike `vendors` (scoped to the viewer's own category tags for the list/
   // export, which is legitimate). The CSV import's duplicate-detection has to check every
@@ -1221,11 +1223,13 @@ function Vendors({ profile }) {
             title="Import from CSV — review before applying">
             ⤒ Import CSV
           </button>
-          <button onClick={exportCSV} disabled={vendors.length === 0}
-            className="w-full lg:w-auto px-3 py-2.5 text-sm font-semibold text-gray-700 bg-white border border-gray-200 rounded-lg hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
-            title="Export vendors — includes GST, PAN, bank details">
-            ⤓ Export CSV
-          </button>
+          {canExport && (
+            <button onClick={exportCSV} disabled={vendors.length === 0}
+              className="w-full lg:w-auto px-3 py-2.5 text-sm font-semibold text-gray-700 bg-white border border-gray-200 rounded-lg hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+              title="Export vendors — includes GST, PAN, bank details">
+              ⤓ Export CSV
+            </button>
+          )}
         </div>
         <button onClick={function () { setShowMergeModal(true) }}
           className="w-full lg:w-auto px-3 py-2.5 text-sm font-semibold text-gray-700 bg-white border border-gray-200 rounded-lg hover:bg-gray-50 transition-colors whitespace-nowrap"

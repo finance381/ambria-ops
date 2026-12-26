@@ -415,6 +415,7 @@ function ContractList({ profile, deepLinkContractId }) {
   var canLinkAddon = hasPerm(profile?.permsNew, 'events.list.merge')
   var canExportContractDetails = hasPerm(profile?.permsNew, 'events.contracts.export_details')
   var canExportAddonList = hasPerm(profile?.permsNew, 'events.contracts.export_addons')
+  var canExportStatement = hasPerm(profile?.permsNew, 'exports.contract_statement')
   var userEventDeptNames = (profile?.event_dept_ids || []).map(function (id) {
     var dept = departments.find(function (d) { return d.id === id })
     return dept ? dept.name : null
@@ -2824,7 +2825,7 @@ function ContractList({ profile, deepLinkContractId }) {
                 {selected.department && <Badge color="indigo">{selected.department}</Badge>}
                 {selected.status && <Badge color="gray">{selected.status}</Badge>}
               </div>
-              {isAdmin && liveBalance && (
+              {isAdmin && canExportStatement && liveBalance && (
                 // Same small, discrete grey dot as the pkgX2 "show true
                 // package amount" toggle elsewhere in this modal -- Print
                 // doesn't need its own labeled button competing with the

@@ -24,6 +24,7 @@ function Users({ profile }) {
   // of the PIN itself goes through an RPC gated on this same permission
   // server-side too, so this is just what decides whether the tab shows up.
   var canManageWalletLock = hasPerm(profile?.permsNew, 'finance.wallet.manage_lock')
+  var canExportUsers = hasPerm(profile?.permsNew, 'exports.users')
   var walletLockReqRef = useRef(0)
   var [editWalletId, setEditWalletId] = useState(null)
   var [editWalletLocked, setEditWalletLocked] = useState(false)
@@ -730,13 +731,15 @@ function Users({ profile }) {
         <div className="text-sm text-gray-400 self-center">
           {filtered.length} user{filtered.length !== 1 ? 's' : ''}
         </div>
-        <button
-          onClick={exportUsersPdf}
-          disabled={exportingPdf || filtered.length === 0}
-          className="px-4 py-2.5 text-sm text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors font-medium disabled:opacity-50"
-        >
-          {exportingPdf ? 'Exporting…' : 'Export PDF'}
-        </button>
+        {canExportUsers && (
+          <button
+            onClick={exportUsersPdf}
+            disabled={exportingPdf || filtered.length === 0}
+            className="px-4 py-2.5 text-sm text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors font-medium disabled:opacity-50"
+          >
+            {exportingPdf ? 'Exporting…' : 'Export PDF'}
+          </button>
+        )}
         <button
           onClick={function () { setAddOpen(true); setError('') }}
           className="px-4 py-2.5 text-sm text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 transition-colors font-medium"

@@ -2098,7 +2098,7 @@ var DayCell = React.memo(function DayCell({ monthIdx, day, cat, bg, fg }) {
   )
 })
 
-function SeasonCalendar({ config, onSave, saving }) {
+function SeasonCalendar({ config, onSave, saving, canExport }) {
   var cats = config.categories || DEFAULT_CATS
   var raw = config.season_dates || {}
   var [draft, setDraft] = useState(clone(raw))
@@ -2334,10 +2334,12 @@ function SeasonCalendar({ config, onSave, saving }) {
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="M17 8l-5-5-5 5" /><path d="M12 3v12" /></svg>
             Import CSV
           </button>
-          <button type="button" onClick={handleExport} className={SM_BTN}>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="M7 10l5 5 5-5" /><path d="M12 15V3" /></svg>
-            Export CSV
-          </button>
+          {canExport && (
+            <button type="button" onClick={handleExport} className={SM_BTN}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="M7 10l5 5 5-5" /><path d="M12 15V3" /></svg>
+              Export CSV
+            </button>
+          )}
         </div>
       </div>
 
@@ -2415,11 +2417,11 @@ function RateCardEditor({ profile }) {
   if (!canEdit) return (
     <div style={{ padding: 40, textAlign: 'center', color: C.muted, fontSize: 14 }}>Rate card edit access required</div>
   )
-  return <RateCardEditorBody />
+  return <RateCardEditorBody canExportCalendar={hasPerm(profile.permsNew, 'exports.rate_card_calendar')} />
 }
 
 // the editor itself, so its hooks never sit after the access check's return
-function RateCardEditorBody() {
+function RateCardEditorBody({ canExportCalendar }) {
   var [tab, setTab] = useState('venues')
   var [config, setConfig] = useState({})
   var [loading, setLoading] = useState(true)
@@ -2492,7 +2494,7 @@ function RateCardEditorBody() {
       {tab === 'menu' && <MenuEditor config={config} onSave={saveKey} saving={saving} />}
       {tab === 'decor' && <DecorEditor config={config} onSave={saveKey} saving={saving} />}
       {tab === 'lunch' && <LunchRatesEditor config={config} onSave={saveKey} saving={saving} />}
-      {tab === 'season' && <SeasonCalendar config={config} onSave={saveKey} saving={saving} />}
+      {tab === 'season' && <SeasonCalendar config={config} onSave={saveKey} saving={saving} canExport={canExportCalendar} />}
     </div>
   )
 }
