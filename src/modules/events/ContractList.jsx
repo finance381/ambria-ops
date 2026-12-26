@@ -124,15 +124,14 @@ function ContractList({ profile, deepLinkContractId }) {
   var [perPage, setPerPage] = useState(25)
   var [exportingDetails, setExportingDetails] = useState(false)
   var [exportingAddons, setExportingAddons] = useState(false)
-  // Next/Prev sit at the bottom of the list; after the rows change, the
-  // screen goes back to the top so the new page is read from its first row.
+  // No auto-scroll here (unlike some other lists) -- browsing contracts
+  // often means jumping across several pages in a row, and snapping the
+  // view back to the top after every single page change fights that
+  // instead of helping it.
   function goPage(p) {
     setPage(p)
-    window.requestAnimationFrame(function () {
-      var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-      window.scrollTo({ top: 0, behavior: reduce ? 'auto' : 'smooth' })
-    })
   }
+  var [pageJump, setPageJump] = useState('')
   var [selected, setSelected] = useState(null)
   // The matched Decor/Entertainment groups folded into selected's own Venue
   // group (see the consolidation pass above), or null for a standalone
@@ -2255,6 +2254,27 @@ function ContractList({ profile, deepLinkContractId }) {
               className="h-9 w-9 rounded-lg border border-slate-200 bg-white text-[13px] font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-30 disabled:cursor-not-allowed">{b[0]}</button>
           })}
           <span className="text-[12px] text-slate-500 ml-2">Page {page} of {totalPages}</span>
+          <form
+            className="flex items-center gap-1 ml-2"
+            onSubmit={function (e) {
+              e.preventDefault()
+              var n = parseInt(pageJump, 10)
+              if (n >= 1 && n <= totalPages) goPage(n)
+              setPageJump('')
+            }}
+          >
+            <span className="text-[12px] text-slate-500">Go to</span>
+            <input
+              type="number"
+              min={1}
+              max={totalPages}
+              value={pageJump}
+              onChange={function (e) { setPageJump(e.target.value) }}
+              placeholder={String(page)}
+              className="h-9 w-16 rounded-lg border border-slate-200 bg-white px-2 text-[13px] font-bold tabular-nums text-slate-700"
+            />
+            <button type="submit" className="h-9 px-3 rounded-lg border border-slate-200 bg-white text-[13px] font-bold text-slate-600 hover:bg-slate-50">Go</button>
+          </form>
         </div>
       )}
 
