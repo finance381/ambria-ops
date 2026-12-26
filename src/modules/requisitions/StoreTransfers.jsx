@@ -49,14 +49,65 @@ function StoreTransfers({ profile, onConvertToRequisition }) {
   var [toVenueFilter, setToVenueFilter] = useState('')
   var [dateFrom, setDateFrom] = useState('')
   var [dateTo, setDateTo] = useState('')
-  var filterCount = (fromVenueFilter ? 1 : 0) + (toVenueFilter ? 1 : 0) + (dateFrom ? 1 : 0) + (dateTo ? 1 : 0)
-  function resetFilters() { setFromVenueFilter(''); setToVenueFilter(''); setDateFrom(''); setDateTo('') }
+  var [categoryFilter, setCategoryFilter] = useState('')
+  var filterCount = (fromVenueFilter ? 1 : 0) + (toVenueFilter ? 1 : 0) + (dateFrom ? 1 : 0) + (dateTo ? 1 : 0) + (categoryFilter ? 1 : 0)
+  function resetFilters() { setFromVenueFilter(''); setToVenueFilter(''); setDateFrom(''); setDateTo(''); setCategoryFilter('') }
+
+  // Categories under the "Catering Store" sub-department only -- same scope
+  // AdminItems.jsx uses to tell a catering-store item apart from a regular
+  // inventory one. Loaded once; this list doesn't change often enough to
+  // need realtime.
+  var [csCategories, setCsCategories] = useState([])
+  useEffect(function () {
+    var cancelled = false
+    Promise.all([
+      supabase.from('sub_departments').select('id, name'),
+      supabase.from('categories').select('id, name, sub_department_id').order('name'),
+    ]).then(function (res) {
+      if (cancelled) return
+      var csSubDept = (res[0].data || []).find(function (sd) { return sd.name === 'Catering Store' })
+      setCsCategories(csSubDept ? (res[1].data || []).filter(function (c) { return c.sub_department_id === csSubDept.id }) : [])
+    })
+    return function () { cancelled = true }
+  }, [])
+
+  // The id set of catering_store_items in the selected category -- null
+  // means "no category filter", [] means "category picked but it has no
+  // items yet" (so every downstream query should return nothing, not
+  // everything).
+  var [categoryItemIds, setCategoryItemIds] = useState(null)
+  useEffect(function () {
+    if (!categoryFilter) { setCategoryItemIds(null); return }
+    var cancelled = false
+    supabase.from('catering_store_items').select('id').eq('category_id', categoryFilter).then(function (res) {
+      if (cancelled) return
+      setCategoryItemIds((res.data || []).map(function (r) { return r.id }))
+    })
+    return function () { cancelled = true }
+  }, [categoryFilter])
 
   var loadSeq = useRef(0)
 
   async function load() {
     var mySeq = ++loadSeq.current
     setLoading(true)
+    // Category filter narrows to transfers carrying at least one line in
+    // that category -- store_transfers itself has no category, only its
+    // items do, so this resolves the matching transfer ids first via
+    // store_transfer_items, same two-hop shape the summary query below
+    // takes directly on that table.
+    var transferIdFilter = null
+    if (categoryFilter) {
+      if (!categoryItemIds || categoryItemIds.length === 0) {
+        if (mySeq !== loadSeq.current) return
+        setRows([]); setTotalCount(0); setLoading(false); return
+      }
+      var tiRows = await fetchAll(supabase.from('store_transfer_items').select('store_transfer_id')
+        .eq('item_source', 'catering_store').in('item_id', categoryItemIds))
+      if (mySeq !== loadSeq.current) return
+      transferIdFilter = [...new Set(tiRows.map(function (r) { return r.store_transfer_id }))]
+      if (transferIdFilter.length === 0) { setRows([]); setTotalCount(0); setLoading(false); return }
+    }
     var offset = page * PAGE_SIZE
     var q = supabase.from('store_transfers')
       .select('id, transfer_no, from_venue_id, to_venue_id, transfer_date, status, total_paise, requested_by, requested_at, store_transfer_items(count)', { count: 'exact' })
@@ -74,6 +125,7 @@ function StoreTransfers({ profile, onConvertToRequisition }) {
     if (toVenueFilter) q = q.eq('to_venue_id', toVenueFilter)
     if (dateFrom) q = q.gte('transfer_date', dateFrom)
     if (dateTo) q = q.lte('transfer_date', dateTo)
+    if (transferIdFilter) q = q.in('id', transferIdFilter)
     var res = await q
     if (mySeq !== loadSeq.current) return
     if (res.error) { setLoadError(res.error.message || 'Failed to load'); setLoading(false); return }
@@ -89,12 +141,12 @@ function StoreTransfers({ profile, onConvertToRequisition }) {
 
   var loadRef = useRef(load)
   loadRef.current = load
-  useEffect(function () { loadRef.current() }, [page, tab, fromVenueFilter, toVenueFilter, dateFrom, dateTo])
-  useEffect(function () { setPage(0) }, [tab, fromVenueFilter, toVenueFilter, dateFrom, dateTo])
+  useEffect(function () { loadRef.current() }, [page, tab, fromVenueFilter, toVenueFilter, dateFrom, dateTo, categoryFilter, categoryItemIds])
+  useEffect(function () { setPage(0) }, [tab, fromVenueFilter, toVenueFilter, dateFrom, dateTo, categoryFilter])
   // A leftover search term from a previous filter combination would
   // otherwise make the new one's breakdown table look empty (or miss
   // matches) while the header totals above it are already correct.
-  useEffect(function () { setItemSearch('') }, [fromVenueFilter, toVenueFilter, dateFrom, dateTo])
+  useEffect(function () { setItemSearch('') }, [fromVenueFilter, toVenueFilter, dateFrom, dateTo, categoryFilter])
   var [summaryRefreshKey, setSummaryRefreshKey] = useState(0)
   useRealtime(['store_transfers'], function () { loadRef.current(); setSummaryRefreshKey(function (k) { return k + 1 }) })
 
@@ -118,6 +170,10 @@ function StoreTransfers({ profile, onConvertToRequisition }) {
       setSummaryItems([]); setSummaryTotals({ value: 0, transfers: 0, lines: 0 }); setSummaryError(null)
       return
     }
+    if (categoryFilter && (!categoryItemIds || categoryItemIds.length === 0)) {
+      setSummaryItems([]); setSummaryTotals({ value: 0, transfers: 0, lines: 0 }); setSummaryError(null); setSummaryLoading(false)
+      return
+    }
     var cancelled = false
     setSummaryLoading(true); setSummaryError(null)
     var q = supabase.from('store_transfer_items')
@@ -128,6 +184,7 @@ function StoreTransfers({ profile, onConvertToRequisition }) {
     if (toVenueFilter) q = q.eq('store_transfers.to_venue_id', toVenueFilter)
     if (dateFrom) q = q.gte('store_transfers.transfer_date', dateFrom)
     if (dateTo) q = q.lte('store_transfers.transfer_date', dateTo)
+    if (categoryFilter) q = q.eq('item_source', 'catering_store').in('item_id', categoryItemIds)
     fetchAll(q).then(function (itemRows) {
       if (cancelled) return
       var byItem = {}
@@ -153,7 +210,7 @@ function StoreTransfers({ profile, onConvertToRequisition }) {
       setSummaryLoading(false)
     })
     return function () { cancelled = true }
-  }, [showSummary, fromVenueFilter, toVenueFilter, dateFrom, dateTo, summaryRefreshKey])
+  }, [showSummary, fromVenueFilter, toVenueFilter, dateFrom, dateTo, categoryFilter, categoryItemIds, summaryRefreshKey])
 
   var totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE))
   var pageNow = Math.min(page, totalPages - 1)
@@ -227,7 +284,15 @@ function StoreTransfers({ profile, onConvertToRequisition }) {
 
       {filtersOpen && (
         <div className="bg-white border border-slate-200 rounded-xl p-3 sm:p-3.5">
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto] items-end">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto] items-end">
+            <div className="min-w-0">
+              <label className="block text-[12px] font-medium text-slate-500 mb-1.5">Category</label>
+              <select value={categoryFilter} onChange={function (e) { setCategoryFilter(e.target.value) }}
+                className="w-full h-10 px-3 border border-slate-300 rounded-lg bg-white text-slate-800 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20" style={{ fontSize: '15px' }}>
+                <option value="">Any</option>
+                {csCategories.map(function (c) { return <option key={c.id} value={c.id}>{c.name}</option> })}
+              </select>
+            </div>
             <div className="min-w-0">
               <label className="block text-[12px] font-medium text-slate-500 mb-1.5">From venue</label>
               <select value={fromVenueFilter} onChange={function (e) { setFromVenueFilter(e.target.value) }}
