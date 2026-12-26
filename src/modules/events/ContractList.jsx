@@ -446,6 +446,7 @@ function ContractList({ profile, deepLinkContractId }) {
       .select(CONTRACT_SELECT)
       .is('merged_into_id', null)
       .order('function_date', { ascending: false })
+      .order('id', { ascending: false })
     if (dateFrom) mainQuery = mainQuery.gte('function_date', dateFrom)
     var queries = [
       fetchAll(mainQuery),
@@ -902,11 +903,16 @@ function ContractList({ profile, deepLinkContractId }) {
     return matchSearch && matchVenue && matchDept && matchVenueType && matchSales && matchSession && matchTentative && matchDate
   }
 
-  // Entered-in-Tally filter is checked against the card's OWN function rows
-  // only (g.rows) -- never folded-in add-on/linked-venue rows -- so a card
-  // whose own function(s) are all entered drops out of "Not entered" even
-  // when a linked add-on still needs entry; the add-on badge (see addonRows
-  // below) is what surfaces that instead.
+  // Checked across every row folded into this card (own sibling functions,
+  // any Decor/Entertainment add-ons, any linked Venue) -- same "any row
+  // matches" rule rowMatchesFilters already uses below (see allRowsOf). A
+  // not-entered add-on folded under an already-entered Venue used to vanish
+  // entirely under "Not entered" (its parent card's own rows read as
+  // entered, so the whole card dropped out, and the add-on never got a
+  // top-level card of its own) -- confirmed live via a SQL count that matched
+  // the folding logic exactly (~566 of ~1362 not-entered rows were hidden
+  // this way). Now any unentered row anywhere in the family keeps the card
+  // in the list.
   function rowMatchesEntered(c) {
     return !enteredFilter || (enteredFilter === 'yes' ? !!c.tally_entered_by : !c.tally_entered_by)
   }
@@ -1061,7 +1067,7 @@ function ContractList({ profile, deepLinkContractId }) {
     if (g.linkedVenue) out = out.concat(g.linkedVenue.rows)
     return out
   }
-  groups = groups.filter(function (g) { return allRowsOf(g).some(rowMatchesFilters) && g.rows.some(rowMatchesEntered) })
+  groups = groups.filter(function (g) { return allRowsOf(g).some(rowMatchesFilters) && allRowsOf(g).some(rowMatchesEntered) })
 
   var totalPages = Math.ceil(groups.length / perPage)
   var pagedGroups = groups.slice((page - 1) * perPage, page * perPage)
