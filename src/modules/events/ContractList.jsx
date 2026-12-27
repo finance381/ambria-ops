@@ -1058,13 +1058,24 @@ function ContractList({ profile, deepLinkContractId }) {
   // add-ons, any linked Venue) -- a card shows if ANY of them matches, and
   // once shown it still carries every one of its own sibling functions
   // (see groupKeyOf above), not just whichever one happened to match.
+  // A resynced contract keeps its old row in g.rows under the same
+  // contract_no+department, marked _cancelled rather than removed (see the
+  // isCancelled/liveRows split below) -- so without this, a stale duplicate's
+  // own (possibly null/stale) tally_entered_by could satisfy a department +
+  // entered-state filter all by itself, surfacing a card whose live,
+  // currently-displayed row doesn't actually match either. Same live-first,
+  // all-as-fallback rule the display computation already uses.
+  function liveRowsOf(rows) {
+    var live = rows.filter(function (r) { return !r._cancelled })
+    return live.length > 0 ? live : rows
+  }
   function allRowsOf(g) {
-    var out = g.rows.slice()
+    var out = liveRowsOf(g.rows)
     if (g.addons) {
-      ;(g.addons.Decor || []).forEach(function (ag) { out = out.concat(ag.rows) })
-      ;(g.addons.Entertainment || []).forEach(function (ag) { out = out.concat(ag.rows) })
+      ;(g.addons.Decor || []).forEach(function (ag) { out = out.concat(liveRowsOf(ag.rows)) })
+      ;(g.addons.Entertainment || []).forEach(function (ag) { out = out.concat(liveRowsOf(ag.rows)) })
     }
-    if (g.linkedVenue) out = out.concat(g.linkedVenue.rows)
+    if (g.linkedVenue) out = out.concat(liveRowsOf(g.linkedVenue.rows))
     return out
   }
   // Both checks must hold on the SAME row -- checking them as two
