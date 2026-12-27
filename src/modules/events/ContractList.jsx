@@ -72,7 +72,7 @@ var CONTRACT_SELECT = 'id, lms_event_id, contract_no, contract_date, function_da
   'venue_name, location, contact_person, contact_number, secondary_contact, event_name, client_name, session, ' +
   'catering, total_plates, complementary_plates, extra_plates_charge, balance_received, balance_bank, ' +
   'balance_amount, status, synced_at, created_user_name, created_by_lms_id, ppt_link, pdf_link, enquiry_mode, priority, address, ' +
-  'is_tentative, pax, function_type, merged_into_id, tally_entered_by, tally_entered_at, ' +
+  'is_tentative, tentative_created_by, pax, function_type, merged_into_id, tally_entered_by, tally_entered_at, ' +
   'menu_rate_paise, venue_rental_paise, decor_amount_paise, entertainment_amount_paise, tentative_created_at, ' +
   'venue_menu_paise, addons_json, total_amount_paise, net_amount_paise, tax_amount_paise, lms_full_value, ' +
   'manual_addon_contract_no, manual_addon_department, manual_venue_link_contract_no'
@@ -523,9 +523,16 @@ function ContractList({ profile, deepLinkContractId }) {
     if (mySeq === loadSeq.current) setLoading(false)
   }
 
+  // Also resolves tentative_created_by (who created a still-tentative
+  // contract, no LMS user id to fall back on the way salespersonOf's chain
+  // does) -- reusing this same id->name cache rather than a second RPC
+  // round trip, since both are just arbitrary profile ids.
   function loadEnteredNames(rows) {
     var ids = []
-    rows.forEach(function (c) { if (c.tally_entered_by && ids.indexOf(c.tally_entered_by) === -1) ids.push(c.tally_entered_by) })
+    rows.forEach(function (c) {
+      if (c.tally_entered_by && ids.indexOf(c.tally_entered_by) === -1) ids.push(c.tally_entered_by)
+      if (c.tentative_created_by && ids.indexOf(c.tentative_created_by) === -1) ids.push(c.tentative_created_by)
+    })
     if (ids.length === 0) return
     // fn_profile_names, not a direct select -- RLS on profiles only lets a
     // user read their own row, and most entries here were entered by someone
@@ -1411,6 +1418,7 @@ function ContractList({ profile, deepLinkContractId }) {
           // tentative placeholder (no LMS contract yet) was itself created,
           // same precedence the card's own "Contracted"/"Created" labels use.
           contractCreatedOn: (a.contract_date || a.tentative_created_at || '').toString().slice(0, 10) || null,
+          tentativeUser: a.is_tentative ? (enteredNames[a.tentative_created_by] || '') : '',
           __tentative: g.rows.some(function (r) { return r.is_tentative }),
         }
       })
