@@ -1405,7 +1405,10 @@ function ContractList({ profile, deepLinkContractId }) {
         return {
           functionDate: functionDate, clientName: a.client_name || a.event_name || '', guestContact: a.contact_number || '',
           venue: venueLabel, subVenue: subVenueLabel,
-          salesPerson: salespersonOf(a) || '', pax: pax,
+          // A tentative contract has no LMS created_user_name/created_by_lms_id
+          // yet for salespersonOf's own chain to resolve, so it falls back to
+          // whoever in Ambria Ops actually created the tentative placeholder.
+          salesPerson: salespersonOf(a) || (a.is_tentative ? (enteredNames[a.tentative_created_by] || '') : ''), pax: pax,
           issuedPlates: issuedPlates, returnedPlates: returnedPlates, actualPlates: actualPlates,
           menuPackage: a.catering || '', session: a.session || '',
           totalDeal: totalDeal, venueAmt: venuePaise, menuAmt: menuPaise, addons: addonsOpsPaise + addonsLmsPaise,
@@ -1418,7 +1421,6 @@ function ContractList({ profile, deepLinkContractId }) {
           // tentative placeholder (no LMS contract yet) was itself created,
           // same precedence the card's own "Contracted"/"Created" labels use.
           contractCreatedOn: (a.contract_date || a.tentative_created_at || '').toString().slice(0, 10) || null,
-          tentativeUser: a.is_tentative ? (enteredNames[a.tentative_created_by] || '') : '',
           __tentative: g.rows.some(function (r) { return r.is_tentative }),
         }
       })

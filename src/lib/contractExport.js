@@ -123,11 +123,6 @@ export async function buildContractDetailsXlsx(rows) {
     { key: 'contractNo', header: 'Contract No.', width: 13 },
     { key: 'department', header: 'Department', width: 13 },
     { key: 'contractCreatedOn', header: 'Contract Created On', width: 16 },
-    // Only populated for a still-tentative contract (no LMS contract yet) --
-    // its salesPerson column is blank since it has no LMS-synced
-    // created_user_name/created_by_lms_id to resolve through, so this is the
-    // only place that says who in Ambria Ops actually created it.
-    { key: 'tentativeUser', header: 'Tentative Created By', width: 18 },
   ], rows)
 
   var buf = await wb.xlsx.writeBuffer()
