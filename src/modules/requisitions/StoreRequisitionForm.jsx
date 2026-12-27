@@ -416,17 +416,24 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId, prefill }) {
       .then(function (res) { setCasualRoster(res.data || []) })
   }, [])
 
-  // A transfer line's department_id is a snapshot -- it may since have gone
-  // inactive/hidden (not in fetchPickableDepartments()'s list) or had its own
-  // sub-departments change. Reconciles the prefilled rows once the live
-  // department/sub-department lists have actually loaded: blanks a department
-  // the picker can no longer show, and auto-picks a sub-department when the
-  // (still-valid) department has exactly one. Runs once -- restoreDraft()
+  // A dept row's department_id/sub_department_id is a snapshot -- it may since
+  // have gone inactive/hidden (not in fetchPickableDepartments()'s list), had
+  // its own sub-departments change, or (direct DB edits, an Ordering Sheet
+  // prefill resolving subDepartmentId/section server-independent, etc.) ended
+  // up with a `section` string that was never actually a member of that
+  // combination's own picklist (isKitchenRow/isVenueRow) -- the SmartSelect
+  // then has no option to match it against, so it can't be re-selected and
+  // the field is stuck showing a value nothing on screen can explain or clear.
+  // Reconciles every row (not just a prefill) once the live department/
+  // sub-department lists have actually loaded: blanks a department the picker
+  // can no longer show, auto-picks a sub-department when the (still-valid)
+  // department has exactly one, and drops a section/location value that isn't
+  // actually one of its own combination's options. Runs once -- restoreDraft()
   // marks it done too, so restoring an old draft afterward is never
   // subsequently mutated by this effect.
   var prefillReconciled = useRef(false)
   useEffect(function () {
-    if (!prefillSeed || prefillReconciled.current) return
+    if (prefillReconciled.current) return
     if (departments.length === 0 || subDepartments.length === 0) return
     prefillReconciled.current = true
     setDeptRows(function (prev) {
@@ -437,15 +444,16 @@ function StoreRequisitionForm({ profile, onDone, onCancel, editId, prefill }) {
         if (row.subDepartmentId) {
           var subOk = subDeptsFor(row.departmentId).some(function (sd) { return String(sd.id) === row.subDepartmentId })
           if (!subOk) return Object.assign({}, row, { subDepartmentId: '', section: '' })
-          // An Ordering Sheet prefill resolves subDepartmentId/section
-          // together, server-independent -- only keep the section if this
-          // (now-validated) department/sub-department combination actually
-          // has a section picklist at all (isKitchenRow/isVenueRow); a stray
-          // value here would never show in the UI and gets dropped at submit
-          // time anyway (sectionOptionsFor's own guard there), so clearing it
-          // up front keeps the collapsed-row summary from showing a section
-          // tag no field on screen still reflects.
-          if (row.section && !sectionOptionsFor(row)) return Object.assign({}, row, { section: '' })
+          // Only keep the section if this (now-validated) department/
+          // sub-department combination actually has a section picklist at all,
+          // and the saved value is actually one of its options -- a stray
+          // value here would never show as selectable in the field and gets
+          // dropped at submit time anyway (sectionOptionsFor's own guard
+          // there), so clearing it up front keeps the collapsed-row summary
+          // and the field itself from showing a section tag nothing on screen
+          // can actually select.
+          var secOpts = sectionOptionsFor(row)
+          if (row.section && (!secOpts || secOpts.indexOf(row.section) === -1)) return Object.assign({}, row, { section: '' })
           return row
         }
         var subs = subDeptsFor(row.departmentId)
