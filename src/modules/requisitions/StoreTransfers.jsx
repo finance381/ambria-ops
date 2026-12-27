@@ -370,32 +370,29 @@ function StoreTransfers({ profile, onConvertToRequisition }) {
                   className="w-full h-9 pl-8 pr-3 border border-slate-300 rounded-lg bg-white text-[13px] placeholder:text-slate-400 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
                   style={{ fontSize: '16px' }} />
               </div>
-              <div className="max-h-64 overflow-y-auto border border-slate-100 rounded-lg">
-                <table className="w-full text-[12.5px]">
-                  <thead className="sticky top-0 bg-slate-50">
-                    <tr>
-                      <th className="text-left font-semibold text-slate-500 px-2.5 py-1.5">Item</th>
-                      <th className="text-right font-semibold text-slate-500 px-2.5 py-1.5">Qty</th>
-                      <th className="text-right font-semibold text-slate-500 px-2.5 py-1.5">Value</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {summaryItems
-                      .filter(function (it) { return !itemSearch || it.name.toLowerCase().indexOf(itemSearch.toLowerCase()) !== -1 })
-                      .map(function (it) {
+              {(function () {
+                var shown = summaryItems.filter(function (it) { return !itemSearch || it.name.toLowerCase().indexOf(itemSearch.toLowerCase()) !== -1 })
+                if (shown.length === 0) return <p className="text-slate-400 text-[12px] py-4 text-center">No items match "{itemSearch}".</p>
+                return (
+                  <div className="max-h-80 overflow-y-auto pr-0.5 -mr-0.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2">
+                      {shown.map(function (it) {
                         return (
-                          <tr key={it.key} className="border-t border-slate-100">
-                            <td className="px-2.5 py-1.5 text-slate-700">{it.name}</td>
-                            <td className="px-2.5 py-1.5 text-right tabular-nums text-slate-600">
+                          <div key={it.key} className="relative min-w-0 bg-slate-50 border border-slate-200 rounded-lg pl-3 pr-3 py-2 before:content-[''] before:absolute before:left-0 before:top-0 before:bottom-0 before:w-[3px] before:rounded-l-lg before:bg-indigo-300">
+                            <div className="flex items-start justify-between gap-2">
+                              <p className="min-w-0 flex-1 text-[12.5px] font-semibold text-slate-800 truncate" title={it.name}>{it.name}</p>
+                              <p className="shrink-0 text-[13px] font-bold text-slate-900 tabular-nums">{formatPoints(it.value)}</p>
+                            </div>
+                            <p className="mt-0.5 text-[11px] font-medium text-slate-500 tabular-nums">
                               {Number(it.qty).toLocaleString('en-IN', { maximumFractionDigits: 2 })}{it.unit ? ' ' + it.unit : ''}
-                            </td>
-                            <td className="px-2.5 py-1.5 text-right tabular-nums font-semibold text-slate-800">{formatPoints(it.value)}</td>
-                          </tr>
+                            </p>
+                          </div>
                         )
                       })}
-                  </tbody>
-                </table>
-              </div>
+                    </div>
+                  </div>
+                )
+              })()}
             </>
           )}
         </div>

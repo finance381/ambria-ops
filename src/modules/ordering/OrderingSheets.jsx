@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react'
 import { supabase } from '../../lib/supabase'
 import { formatDate } from '../../lib/format'
 import { useRealtime } from '../../lib/useRealtime'
+import { useReferenceData } from '../../lib/referenceData.jsx'
 import OrderingSheetForm from './OrderingSheetForm'
 import OrderingSheetDetail from './OrderingSheetDetail'
 import Icon from '../../components/ui/Icon'
@@ -9,6 +10,56 @@ import Icon from '../../components/ui/Icon'
 var PAGE_SIZE = 20
 
 function sheetNo(id) { return 'OS-' + String(id).padStart(5, '0') }
+
+// Every filter (search, venue, converted/not, date range) runs here,
+// server-side, so paging and the count both reflect the whole table rather
+// than whatever page happened to already be loaded -- same shape as
+// StoreRequisitions.jsx's fetchRequisitionsPage.
+async function fetchOrderingSheetsPage(filters, range) {
+  // Vendor name lives on the linked expense, not this table -- resolved to
+  // an expense_id list first (same two-step convention as Store
+  // Requisitions' own dept-row slip-number search), so one search box finds
+  // a sheet by its own slip no./function label OR by who it was bought from.
+  var safeSearch = filters.search ? filters.search.replace(/[%_,()]/g, '') : ''
+  var vendorExpenseIds = null
+  if (safeSearch) {
+    var venRes = await supabase.from('expenses').select('id').ilike('vendor_name', '%' + safeSearch + '%')
+    if (venRes.error) return { error: venRes.error }
+    vendorExpenseIds = (venRes.data || []).map(function (r) { return r.id })
+  }
+
+  // Converted/Not converted reads off a separate link table -- a sheet has
+  // no "converted" column of its own -- resolved to the set of already-
+  // converted sheet ids up front, same two-step shape.
+  var convertedIds = null
+  if (filters.status) {
+    var osrRes = await supabase.from('ordering_sheet_requisitions').select('ordering_sheet_id')
+    if (osrRes.error) return { error: osrRes.error }
+    convertedIds = []
+    ;(osrRes.data || []).forEach(function (r) { if (convertedIds.indexOf(r.ordering_sheet_id) === -1) convertedIds.push(r.ordering_sheet_id) })
+  }
+  // Nothing has been converted yet -- "Converted" has no possible match at
+  // all, so short-circuit rather than ever send `.in('id', [])`, which
+  // PostgREST reads as "no filter" (matching everything) instead of nothing.
+  if (filters.status === 'converted' && convertedIds.length === 0) return { data: [], count: 0 }
+
+  var query = supabase.from('ordering_sheets')
+    .select('id, expense_id, venue_id, sheet_date, function_label, slip_no, created_at, venues(code, name), expenses(vendor_name), ordering_sheet_requisitions(store_requisition_id)', { count: 'exact' })
+    .order('sheet_date', { ascending: false })
+    .order('id', { ascending: false })
+  if (range) query = query.range(range.from, range.to)
+  if (filters.venueId) query = query.eq('venue_id', filters.venueId)
+  if (filters.dateFrom) query = query.gte('sheet_date', filters.dateFrom)
+  if (filters.dateTo) query = query.lte('sheet_date', filters.dateTo)
+  if (filters.status === 'converted') query = query.in('id', convertedIds)
+  else if (filters.status === 'unconverted' && convertedIds.length > 0) query = query.not('id', 'in', '(' + convertedIds.join(',') + ')')
+  if (safeSearch) {
+    var orParts = ['slip_no.ilike.%' + safeSearch + '%', 'function_label.ilike.%' + safeSearch + '%']
+    if (vendorExpenseIds && vendorExpenseIds.length > 0) orParts.push('expense_id.in.(' + vendorExpenseIds.join(',') + ')')
+    query = query.or(orParts.join(','))
+  }
+  return query
+}
 
 // No "+ New" here -- an Ordering Sheet only ever starts from its source
 // expense's own "Create Ordering Sheet" button (ExpenseDetail.jsx), per the
@@ -19,6 +70,9 @@ function sheetNo(id) { return 'OS-' + String(id).padStart(5, '0') }
 // yet. Unambiguous here: this screen has no other use for deepLinkExpense,
 // unlike Expenses.jsx's own (unrelated) use of the same shape.
 function OrderingSheets({ profile, onConvertToRequisition, deepLinkExpense, onDeepLinkHandled }) {
+  var refData = useReferenceData()
+  var venues = (refData.venues || []).filter(function (v) { return v.active !== false })
+
   var [view, setView] = useState('list')
   var [detailId, setDetailId] = useState(null)
   var [detailExpenseId, setDetailExpenseId] = useState(null)
@@ -32,20 +86,40 @@ function OrderingSheets({ profile, onConvertToRequisition, deepLinkExpense, onDe
   var [loading, setLoading] = useState(true)
   var [loadError, setLoadError] = useState(null)
 
+  // status: '' | 'converted' | 'unconverted'. Filters open/closed, same
+  // pattern as StoreRequisitions.jsx's own search+filters bar.
+  var [venueId, setVenueId] = useState('')
+  var [status, setStatus] = useState('')
+  var [dateFrom, setDateFrom] = useState('')
+  var [dateTo, setDateTo] = useState('')
+  var [filtersOpen, setFiltersOpen] = useState(false)
+  var [search, setSearch] = useState('')
+  var [searchDebounced, setSearchDebounced] = useState('')
+  useEffect(function () {
+    var t = setTimeout(function () { setSearchDebounced(search.trim()) }, 350)
+    return function () { clearTimeout(t) }
+  }, [search])
+
   var loadSeq = useRef(0)
 
   async function load() {
     var mySeq = ++loadSeq.current
     setLoading(true)
     var offset = page * PAGE_SIZE
-    var res = await supabase.from('ordering_sheets')
-      .select('id, expense_id, sheet_date, function_label, slip_no, created_at, venues(code, name), expenses(vendor_name), ordering_sheet_requisitions(store_requisition_id)', { count: 'exact' })
-      .order('sheet_date', { ascending: false })
-      .order('id', { ascending: false })
-      .range(offset, offset + PAGE_SIZE - 1)
+    var res = await fetchOrderingSheetsPage(
+      { search: searchDebounced, venueId: venueId, status: status, dateFrom: dateFrom, dateTo: dateTo },
+      { from: offset, to: offset + PAGE_SIZE - 1 }
+    )
     if (mySeq !== loadSeq.current) return
     if (res.error) { setLoadError(res.error.message || 'Failed to load'); setLoading(false); return }
     setLoadError(null)
+    // A row that was the last one on the last page (converted/deleted here,
+    // or by someone else via realtime) leaves `page` pointing past the new
+    // end -- step back to the new last page instead of showing "no sheets".
+    if ((res.data || []).length === 0 && res.count > 0 && page > 0) {
+      setPage(Math.max(0, Math.ceil(res.count / PAGE_SIZE) - 1))
+      return
+    }
     setRows(res.data || [])
     setTotalCount(res.count || 0)
     setLoading(false)
@@ -53,8 +127,16 @@ function OrderingSheets({ profile, onConvertToRequisition, deepLinkExpense, onDe
 
   var loadRef = useRef(load)
   loadRef.current = load
-  useEffect(function () { loadRef.current() }, [page])
-  useRealtime(['ordering_sheets'], function () { loadRef.current() })
+  useEffect(function () { loadRef.current() }, [page, venueId, status, dateFrom, dateTo, searchDebounced])
+  // A filter/search change can leave `page` pointing past the end of the
+  // now-smaller result set -- reset to page one whenever what's being
+  // filtered on changes.
+  useEffect(function () { setPage(0) }, [venueId, status, dateFrom, dateTo, searchDebounced])
+  // ordering_sheet_requisitions changes whenever a sheet is converted
+  // elsewhere -- the Converted badge and the Converted/Not-converted filter
+  // both read off it, so it needs the same realtime refresh as the sheets
+  // themselves.
+  useRealtime(['ordering_sheets', 'ordering_sheet_requisitions'], function () { loadRef.current() })
 
   // Resolves a deep link from the expense screen to either an existing
   // sheet's detail, or straight into a fresh one when the expense has none.
@@ -95,6 +177,9 @@ function OrderingSheets({ profile, onConvertToRequisition, deepLinkExpense, onDe
     )
   }
 
+  var filterCount = (venueId ? 1 : 0) + (status ? 1 : 0) + (dateFrom ? 1 : 0) + (dateTo ? 1 : 0)
+  function resetFilters() { setVenueId(''); setStatus(''); setDateFrom(''); setDateTo('') }
+
   return (
     <div className="space-y-4">
       <div className="min-w-0">
@@ -102,11 +187,95 @@ function OrderingSheets({ profile, onConvertToRequisition, deepLinkExpense, onDe
         <p className="text-xs text-slate-400">{totalCount} sheet{totalCount === 1 ? '' : 's'}</p>
       </div>
 
+      <div className="flex gap-2">
+        <div className="relative flex-1 min-w-0">
+          <Icon name="search" size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+          <input type="text" value={search} onChange={function (e) { setSearch(e.target.value) }}
+            placeholder="Search by slip no. / function / vendor…"
+            className="w-full h-10 pl-9 pr-8 border border-slate-300 rounded-lg bg-white text-sm placeholder:text-slate-400 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
+            style={{ fontSize: '16px' }} />
+          {search && (
+            <button onClick={function () { setSearch('') }} aria-label="Clear search"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600">
+              <Icon name="close" size={14} />
+            </button>
+          )}
+        </div>
+        <button type="button" onClick={function () { setFiltersOpen(!filtersOpen) }} aria-expanded={filtersOpen}
+          className={'shrink-0 inline-flex items-center gap-2 h-10 px-3.5 rounded-lg border text-[13px] font-semibold transition-colors ' + (filtersOpen || filterCount > 0 ? 'bg-indigo-50 border-indigo-300 text-indigo-700' : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50')}>
+          <Icon name="filter" size={15} />
+          Filters
+          {filterCount > 0 && <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-indigo-600 text-white text-[10.5px] font-bold tabular-nums">{filterCount}</span>}
+          <Icon name="chevronDown" size={14} className={'transition-transform ' + (filtersOpen ? 'rotate-180' : '')} />
+        </button>
+      </div>
+
+      <div className="space-y-2">
+        {filterCount > 0 && !filtersOpen && (
+          <button onClick={resetFilters} className="text-[11px] font-bold text-red-600 hover:text-red-700">
+            Reset filters
+          </button>
+        )}
+        {filtersOpen && (
+          <div className="bg-white border border-slate-200 rounded-xl p-3 sm:p-3.5 space-y-3">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-[auto_minmax(0,1fr)_minmax(0,1fr)_auto] items-end">
+              <div className="col-span-2 sm:col-span-1">
+                <label className="block text-[12px] font-medium text-slate-500 mb-1.5">Status</label>
+                <div className="grid grid-cols-3 sm:inline-grid h-10 p-1 rounded-lg bg-slate-100 border border-slate-200">
+                  {['', 'converted', 'unconverted'].map(function (f) {
+                    var label = f === '' ? 'All' : f === 'converted' ? 'Converted' : 'Not converted'
+                    var on = status === f
+                    return (
+                      <button key={f || 'all'} type="button" aria-pressed={on} onClick={function () { setStatus(f === status ? '' : f) }}
+                        className={'px-3.5 rounded-md text-[13px] font-semibold whitespace-nowrap transition-colors ' +
+                          (on ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800')}>
+                        {label}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+              <div className="min-w-0">
+                <label className="block text-[12px] font-medium text-slate-500 mb-1.5">From</label>
+                <input type="date" value={dateFrom} max={dateTo || undefined}
+                  onChange={function (e) { setDateFrom(e.target.value) }}
+                  className="w-full h-10 px-3 border border-slate-300 rounded-lg bg-white text-slate-800 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20" style={{ fontSize: '15px' }} />
+              </div>
+              <div className="min-w-0">
+                <label className="block text-[12px] font-medium text-slate-500 mb-1.5">To</label>
+                <input type="date" value={dateTo} min={dateFrom || undefined}
+                  onChange={function (e) { setDateTo(e.target.value) }}
+                  className="w-full h-10 px-3 border border-slate-300 rounded-lg bg-white text-slate-800 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20" style={{ fontSize: '15px' }} />
+              </div>
+              <button type="button" onClick={resetFilters} disabled={filterCount === 0}
+                className="col-span-2 sm:col-span-1 h-10 px-3.5 inline-flex items-center justify-center gap-1.5 rounded-lg text-[13px] font-semibold text-red-600 hover:bg-red-50 disabled:text-slate-400 disabled:hover:bg-transparent disabled:cursor-default transition-colors">
+                <Icon name="refresh" size={14} />Reset
+              </button>
+            </div>
+            <div>
+              <label className="block text-[12px] font-medium text-slate-500 mb-1.5">Venue</label>
+              <div className="flex flex-wrap gap-1 p-1 rounded-lg bg-slate-100 border border-slate-200 w-fit">
+                {[{ id: '', code: 'All' }].concat(venues).map(function (v) {
+                  var on = venueId === String(v.id || '')
+                  return (
+                    <button key={v.id || 'all'} type="button" aria-pressed={on} onClick={function () { setVenueId(v.id ? (venueId === String(v.id) ? '' : String(v.id)) : '') }}
+                      className={'h-8 px-3 rounded-md text-[13px] font-semibold whitespace-nowrap transition-colors ' +
+                        (on ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800')}>
+                      {v.code || v.name}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
       {loadError && <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">{loadError}</div>}
       {loading ? (
         <p className="text-sm text-gray-400 text-center py-8">Loading…</p>
       ) : rows.length === 0 ? (
-        <p className="text-sm text-gray-400 text-center py-8">No Ordering Sheets yet. Create one from an eligible expense.</p>
+        <p className="text-sm text-gray-400 text-center py-8">{totalCount === 0 ? 'No Ordering Sheets yet. Create one from an eligible expense.' : 'No Ordering Sheets match these filters.'}</p>
       ) : (
         <div className="space-y-2">
           {rows.map(function (r) {
