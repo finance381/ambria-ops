@@ -88,6 +88,15 @@ function venueTypeLabel(v) {
   return v === 'I' ? 'Indoor' : v === 'O' ? 'Outdoor' : v
 }
 
+// India's financial year, Apr 1 -> Mar 31, keyed by its start year (2026 for
+// FY 2026-27). Pure/module-level so the Filters dropdown's option list and
+// load()'s own query bound can both derive the same ranges from the same
+// start-year key without recomputing the "what's current" logic twice.
+function fyStartYearOf(d) { return d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1 }
+function currentFyStartYear() { return fyStartYearOf(new Date()) }
+function fyRange(startYear) { return { from: startYear + '-04-01', to: (startYear + 1) + '-03-31' } }
+function fyLabel(startYear) { return 'FY ' + startYear + '-' + String(startYear + 1).slice(-2) }
+
 // A flat, un-grouped list of every synced LMS contract — Events.jsx clusters
 // same-guest functions into one card and hides most contract fields behind
 // two levels of drill-down (group → function). This is the other view: one
@@ -117,6 +126,12 @@ function ContractList({ profile, deepLinkContractId }) {
   // every load() call; a response only gets applied if it's still the most
   // recent one requested.
   var loadSeq = useRef(0)
+  // '' means "All financial years"; otherwise a start-year key (see
+  // fyStartYearOf) -- defaults to the current FY so the list opens scoped to
+  // it rather than silently fetching the whole contract history, same intent
+  // as the date floor removed above but visible (counted in filterCount,
+  // clearable) instead of invisible.
+  var [fyFilter, setFyFilter] = useState(function () { return String(currentFyStartYear()) })
   var [dateFrom, setDateFrom] = useState('')
   var [dateTo, setDateTo] = useState('')
   var [filtersOpen, setFiltersOpen] = useState(false)
@@ -437,17 +452,27 @@ function ContractList({ profile, deepLinkContractId }) {
   // would itself have silently truncated a full, no-floor history). An
   // explicit "From" date in Filters still narrows what's fetched, same as
   // before, it's just no longer forced on by default.
-  useEffect(function () { load() }, [dateFrom, showCancelled])
+  useEffect(function () { load() }, [dateFrom, fyFilter, showCancelled])
 
   async function load() {
     var mySeq = ++loadSeq.current
     setLoading(true)
+    // Financial Year narrows the server fetch itself (same floor/ceiling
+    // idea the old always-on date floor used, just explicit and visible via
+    // the Filters dropdown) -- intersected with a manual "From" if the user
+    // also set one, taking whichever bound is tighter. "To" stays client-only
+    // (rowMatchesFilters/matchDate below), same as before this change.
+    var fyBounds = fyFilter ? fyRange(Number(fyFilter)) : null
+    var floorCandidates = [dateFrom, fyBounds ? fyBounds.from : ''].filter(Boolean)
+    var effectiveFrom = floorCandidates.length > 0 ? floorCandidates.reduce(function (a, b) { return a > b ? a : b }) : ''
+    var effectiveTo = fyBounds ? fyBounds.to : ''
     var mainQuery = supabase.from('events_safe')
       .select(CONTRACT_SELECT)
       .is('merged_into_id', null)
       .order('function_date', { ascending: false })
       .order('id', { ascending: false })
-    if (dateFrom) mainQuery = mainQuery.gte('function_date', dateFrom)
+    if (effectiveFrom) mainQuery = mainQuery.gte('function_date', effectiveFrom)
+    if (effectiveTo) mainQuery = mainQuery.lte('function_date', effectiveTo)
     var queries = [
       fetchAll(mainQuery),
       fetchPickableDepartments(),
@@ -465,7 +490,8 @@ function ContractList({ profile, deepLinkContractId }) {
           .not('lms_cancelled_at', 'is', null)
           .is('merged_into_id', null)
           .order('function_date', { ascending: false })
-      if (dateFrom) cancelledQuery = cancelledQuery.gte('function_date', dateFrom)
+      if (effectiveFrom) cancelledQuery = cancelledQuery.gte('function_date', effectiveFrom)
+      if (effectiveTo) cancelledQuery = cancelledQuery.lte('function_date', effectiveTo)
       queries.push(
         cancelledQuery
           .limit(500)
@@ -881,6 +907,7 @@ function ContractList({ profile, deepLinkContractId }) {
   var sessionNames = [...new Set(contracts.map(function (c) { return c.session }).filter(Boolean))].sort()
 
   var searchLower = search.toLowerCase()
+  var fyBounds = fyFilter ? fyRange(Number(fyFilter)) : null
   // Row-level filter predicate -- applied per-row AFTER grouping/folding
   // below, not here. Filtering rows before grouping used to mean a
   // multi-function contract (e.g. a Wedding on the 9th + a Haldi on the 8th,
@@ -906,7 +933,8 @@ function ContractList({ profile, deepLinkContractId }) {
     var matchSession = !sessionFilter || c.session === sessionFilter
     var matchTentative = !tentativeFilter || (tentativeFilter === 'yes' ? !!c.is_tentative : !c.is_tentative)
     var cDate = (c.function_date || c.contract_date || '').slice(0, 10)
-    var matchDate = (!dateFrom || !cDate || cDate >= dateFrom) && (!dateTo || !cDate || cDate <= dateTo)
+    var matchDate = (!dateFrom || !cDate || cDate >= dateFrom) && (!dateTo || !cDate || cDate <= dateTo) &&
+      (!fyBounds || !cDate || (cDate >= fyBounds.from && cDate <= fyBounds.to))
     return matchSearch && matchVenue && matchDept && matchVenueType && matchSales && matchSession && matchTentative && matchDate
   }
 
@@ -1092,6 +1120,26 @@ function ContractList({ profile, deepLinkContractId }) {
   // entered Decor card under a Department=Decor + Not-entered filter.
   function rowMatchesBoth(r) { return rowMatchesFilters(r) && rowMatchesEntered(r) }
   groups = groups.filter(function (g) { return allRowsOf(g).some(rowMatchesBoth) })
+
+  // Upcoming first: a card's own earliest live date (same dateStart the card
+  // itself goes on to display) decides its spot. Today or later sorts ahead
+  // of anything earlier, soonest-upcoming first; once into the past, most
+  // recently-passed first -- a plain descending sort would instead lead with
+  // whichever date is furthest in the future, pushing a function happening
+  // tomorrow below one six months out.
+  var todayStr = new Date().toISOString().slice(0, 10)
+  function groupSortDate(g) {
+    var live = g.rows.filter(function (r) { return !r._cancelled })
+    var rows = live.length > 0 ? live : g.rows
+    var dates = rows.map(function (r) { return r.function_date || r.contract_date }).filter(Boolean).sort()
+    return dates[0] || ''
+  }
+  groups.sort(function (a, b) {
+    var da = groupSortDate(a), db = groupSortDate(b)
+    var aUp = da >= todayStr, bUp = db >= todayStr
+    if (aUp !== bUp) return aUp ? -1 : 1
+    return aUp ? (da < db ? -1 : da > db ? 1 : 0) : (da < db ? 1 : da > db ? -1 : 0)
+  })
 
   var totalPages = Math.ceil(groups.length / perPage)
   var pagedGroups = groups.slice((page - 1) * perPage, page * perPage)
@@ -1768,7 +1816,17 @@ function ContractList({ profile, deepLinkContractId }) {
           "All ..." selects spread across the row said nothing useful most of
           the time — the button now says how many are actually narrowed. */}
       {!filterId && (function () {
+        // Newest-first: 1 upcoming FY, the current one (marked), then the 3
+        // before it -- current is the default, so it's what a fresh page load
+        // is actually scoped to even before anyone opens Filters.
+        var curFy = currentFyStartYear()
+        var FY_OPTIONS = [['', 'All financial years']].concat(
+          [curFy + 1, curFy, curFy - 1, curFy - 2, curFy - 3].map(function (y) {
+            return [String(y), fyLabel(y) + (y === curFy ? ' (current)' : '')]
+          })
+        )
         var FILTER_DROPDOWNS = [
+          [fyFilter, setFyFilter, 'calendar', 'Financial year', FY_OPTIONS],
           [venueFilter, setVenueFilter, 'mapPin', 'Venue', [['', 'All venues']].concat(venueNames.map(function (v) { return [v, venueMap[v] ? (venueMap[v] + ' — ' + v) : v] }))],
           [deptFilter, setDeptFilter, 'tag', 'Department', [['', 'All depts']].concat(departments.map(function (d) {
             // The "Department" master record (id 23) covers several sub-departments
@@ -1792,9 +1850,9 @@ function ContractList({ profile, deepLinkContractId }) {
           // just re-filtering what's already loaded.
           [showCancelled ? 'show' : '', function (v) { setShowCancelled(v === 'show') }, 'alert', 'Cancelled contracts', [['', 'Hide cancelled'], ['show', 'Show cancelled too']]],
         ]
-        var filterCount = [venueFilter, deptFilter, enteredFilter, venueTypeFilter, salesFilter, sessionFilter, tentativeFilter, dateFrom, dateTo].filter(Boolean).length + (showCancelled ? 1 : 0)
+        var filterCount = [fyFilter, venueFilter, deptFilter, enteredFilter, venueTypeFilter, salesFilter, sessionFilter, tentativeFilter, dateFrom, dateTo].filter(Boolean).length + (showCancelled ? 1 : 0)
         function clearAll() {
-          setSearch(''); setVenueFilter(''); setDeptFilter(''); setEnteredFilter(''); setVenueTypeFilter('')
+          setSearch(''); setFyFilter(''); setVenueFilter(''); setDeptFilter(''); setEnteredFilter(''); setVenueTypeFilter('')
           setSalesFilter(''); setSessionFilter(''); setTentativeFilter(''); setShowCancelled(false); setDateFrom(''); setDateTo(''); setPage(1)
         }
         return (

@@ -331,27 +331,28 @@ function StoreTransfers({ profile, onConvertToRequisition }) {
 
       {showSummary && (
         <div className="bg-white border border-indigo-200 rounded-xl p-4 space-y-3">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0">
-              <p className="text-[12px] font-semibold text-slate-500 flex items-center gap-1 flex-wrap">
-                <span className="font-bold text-slate-700">{fromVenueFilter ? venueCode(fromVenueFilter) : 'Any venue'}</span>
-                <Icon name="arrowRight" size={12} className="text-slate-400" />
-                <span className="font-bold text-indigo-700">{toVenueFilter ? venueCode(toVenueFilter) : 'Any venue'}</span>
-                <span className="text-slate-400">· Fulfilled transfers only{(dateFrom || dateTo) ? ' · ' + (dateFrom || '…') + ' to ' + (dateTo || '…') : ''}</span>
-              </p>
-              <p className="mt-1 text-2xl font-extrabold text-slate-900 tabular-nums">
-                {summaryLoading ? '…' : formatPoints(summaryTotals.value)}
-              </p>
+          <p className="text-[12px] font-semibold text-slate-500 flex items-center gap-1 flex-wrap">
+            <span className="font-bold text-slate-700">{fromVenueFilter ? venueCode(fromVenueFilter) : 'Any venue'}</span>
+            <Icon name="arrowRight" size={12} className="text-slate-400" />
+            <span className="font-bold text-indigo-700">{toVenueFilter ? venueCode(toVenueFilter) : 'Any venue'}</span>
+            <span className="text-slate-400">· Fulfilled transfers only{(dateFrom || dateTo) ? ' · ' + (dateFrom || '…') + ' to ' + (dateTo || '…') : ''}</span>
+          </p>
+          {/* The headline figure gets its own accent tile -- Transfers/Line
+              items are context for it, not peers of it, so they read as
+              lighter, secondary tiles beside it rather than three equal
+              lines of plain text. */}
+          <div className="grid grid-cols-2 sm:grid-cols-[1.4fr_1fr_1fr] gap-2.5">
+            <div className="col-span-2 sm:col-span-1 rounded-xl p-3.5 text-white bg-gradient-to-br from-indigo-500 to-indigo-600 shadow-[0_6px_16px_-6px_rgba(79,70,229,0.45)]">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-indigo-100">Value moved</p>
+              <p className="mt-0.5 text-2xl font-extrabold tabular-nums">{summaryLoading ? '…' : formatPoints(summaryTotals.value)}</p>
             </div>
-            <div className="flex gap-5 text-right shrink-0">
-              <div>
-                <p className="text-[11px] font-semibold text-slate-400">Transfers</p>
-                <p className="text-base font-bold text-slate-800 tabular-nums">{summaryLoading ? '…' : summaryTotals.transfers}</p>
-              </div>
-              <div>
-                <p className="text-[11px] font-semibold text-slate-400">Line items</p>
-                <p className="text-base font-bold text-slate-800 tabular-nums">{summaryLoading ? '…' : summaryTotals.lines}</p>
-              </div>
+            <div className="rounded-xl p-3.5 bg-slate-50 border border-slate-200">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Transfers</p>
+              <p className="mt-0.5 text-2xl font-extrabold text-slate-800 tabular-nums">{summaryLoading ? '…' : summaryTotals.transfers}</p>
+            </div>
+            <div className="rounded-xl p-3.5 bg-slate-50 border border-slate-200">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Line items</p>
+              <p className="mt-0.5 text-2xl font-extrabold text-slate-800 tabular-nums">{summaryLoading ? '…' : summaryTotals.lines}</p>
             </div>
           </div>
 
