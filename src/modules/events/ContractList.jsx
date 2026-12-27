@@ -1067,7 +1067,13 @@ function ContractList({ profile, deepLinkContractId }) {
     if (g.linkedVenue) out = out.concat(g.linkedVenue.rows)
     return out
   }
-  groups = groups.filter(function (g) { return allRowsOf(g).some(rowMatchesFilters) && allRowsOf(g).some(rowMatchesEntered) })
+  // Both checks must hold on the SAME row -- checking them as two
+  // independent .some() calls let a Decor-department row satisfy the
+  // department filter while an unrelated folded-in Entertainment add-on
+  // (different department) satisfied "not entered", surfacing an already-
+  // entered Decor card under a Department=Decor + Not-entered filter.
+  function rowMatchesBoth(r) { return rowMatchesFilters(r) && rowMatchesEntered(r) }
+  groups = groups.filter(function (g) { return allRowsOf(g).some(rowMatchesBoth) })
 
   var totalPages = Math.ceil(groups.length / perPage)
   var pagedGroups = groups.slice((page - 1) * perPage, page * perPage)
