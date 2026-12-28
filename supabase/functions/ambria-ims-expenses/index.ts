@@ -38,9 +38,8 @@
 // `category` and `remarks` into one field with fallback logic that made the
 // two indistinguishable; they're now separate, un-merged fields. `remarks`
 // is null when nothing was typed -- no fallback to the category name.
-// receipt_path/receipt_paths are passed through as raw storage paths (the
-// `receipts` bucket is private) -- signed URLs are a separate ask if IMS
-// needs to actually display/download them.
+// receipt_path/receipt_paths are passed through as raw storage paths, and
+// receiptFiles carries a signed 1h link for each of them, ready to show.
 //
 // A "Period" expense (ExpenseForm.jsx's Function Date -> Period toggle, a
 // bill spanning several days) never sets its own event_id/extra_event_ids --
@@ -385,6 +384,32 @@ serve(async (req) => {
 
   const toAmount = (paise: unknown) => (paise == null ? null : Math.round(Number(paise)) / 100)
 
+  // Receipt files as signed links (valid 1h) so IMS / Decor Studio can show
+  // the bill photo itself, not just a storage path. Same list ExpenseDetail
+  // shows: receipt_paths when set, else the single receipt_path. A signing
+  // failure only drops the links -- the rest of the answer still goes out.
+  const RECEIPT_URL_TTL = 60 * 60
+  const isUrl = (p: string) => /^https?:\/\//i.test(p)
+  const receiptListOf = (exp: any): string[] =>
+    ((Array.isArray(exp.receipt_paths) && exp.receipt_paths.length > 0)
+      ? exp.receipt_paths
+      : (exp.receipt_path ? [exp.receipt_path] : []))
+      .filter((p: any) => typeof p === "string" && p)
+  const usedExpenseIds = new Set(allocations.map((a: any) => a.expense_id))
+  const pathsToSign = [...new Set(
+    expenses.filter((e: any) => usedExpenseIds.has(e.id)).flatMap(receiptListOf).filter((p) => !isUrl(p)),
+  )]
+  const receiptUrlByPath: Record<string, string> = {}
+  if (pathsToSign.length > 0) {
+    const { data: signed } = await supa.storage.from("receipts").createSignedUrls(pathsToSign, RECEIPT_URL_TTL)
+    ;(signed || []).forEach((s: any) => { if (s && s.path && s.signedUrl) receiptUrlByPath[s.path] = s.signedUrl })
+  }
+  const receiptKind = (p: string) =>
+    /\.(webm|ogg|mp3|wav|m4a)$/i.test(p) ? "voice" : /\.pdf$/i.test(p) ? "pdf" : "image"
+  const receiptFilesOf = (exp: any) => receiptListOf(exp)
+    .map((p) => ({ url: isUrl(p) ? p : (receiptUrlByPath[p] || null), kind: receiptKind(p.split("?")[0]) }))
+    .filter((f) => f.url)
+
   const result = allocations.map((a: any) => {
     const exp = expenseById[a.expense_id] || {}
     const subTypeName = subTypeNameById[a.expense_sub_type_id] || ""
@@ -441,6 +466,8 @@ serve(async (req) => {
       itemReceiptStatus: exp.item_receipt_status,
       receiptPath: exp.receipt_path,
       receiptPaths: exp.receipt_paths,
+      // Ready-to-open links for the same files: [{ url, kind: "image" | "pdf" | "voice" }].
+      receiptFiles: receiptFilesOf(exp),
       deletedAt: exp.deleted_at,
       deletedBy: nameOf(exp.deleted_by),
       deleteReason: exp.delete_reason,
