@@ -524,7 +524,7 @@ function Events({ profile }) {
     var ticket = ++loadEventsReqRef.current
     var eventsQuery = supabase
       .from('events_safe')
-      .select('id, lms_event_id, contract_no, contract_date, function_date, department, contract_type, venue_name, location, contact_person, contact_number, event_name, client_name, session, catering, total_plates, complementary_plates, extra_plates_charge, balance_received, balance_bank, balance_amount, status, synced_at, created_user_name, is_tentative, pax, function_type, merged_into_id, lms_cancelled_at, total_amount_paise, net_amount_paise, agreed_cash_paise, lms_full_value')
+      .select('id, lms_event_id, contract_no, contract_date, function_date, department, contract_type, venue_name, location, contact_person, contact_number, event_name, client_name, session, catering, total_plates, complementary_plates, extra_plates_charge, balance_received, balance_bank, balance_amount, status, synced_at, created_user_name, is_tentative, pax, function_type, merged_into_id, total_amount_paise, net_amount_paise, lms_full_value')
       .is('merged_into_id', null)
       .order('function_date', { ascending: false })
     if (dateFrom) eventsQuery = eventsQuery.gte('function_date', dateFrom)
@@ -773,11 +773,14 @@ function Events({ profile }) {
           // object as the contract's only row, and deriving its agreed-cash
           // target needs total_amount_paise/net_amount_paise/lms_full_value
           // from it (a thin id-only object would silently derive Rs 0 owed).
+          // No lms_cancelled_at to pass through -- events_safe (this screen's
+          // own source) already filters WHERE lms_cancelled_at IS NULL, so
+          // every row reaching here is inherently live already.
           var primaries = contractsByGroupId[g.id].map(function (f) {
             return {
               id: f.id, contract_no: f.contract_no, department: f.department,
-              lms_cancelled_at: f.lms_cancelled_at, total_amount_paise: f.total_amount_paise,
-              net_amount_paise: f.net_amount_paise, agreed_cash_paise: f.agreed_cash_paise,
+              total_amount_paise: f.total_amount_paise,
+              net_amount_paise: f.net_amount_paise,
               lms_full_value: f.lms_full_value,
             }
           })
