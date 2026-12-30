@@ -107,7 +107,20 @@ function Events({ profile }) {
   var [venueFilter, setVenueFilter] = useState('')
   var [deptFilter, setDeptFilter] = useState('')
   var [salesFilter, setSalesFilter] = useState('')
-  var [dateFrom, setDateFrom] = useState('')
+  // Defaults to 2 days before today (not an empty, unbounded floor) so the
+  // list opens on what's actually relevant -- recent/upcoming -- rather than
+  // its entire history. Only an untouched default is allowed to silently
+  // narrow what's fetched: the moment the user searches or picks a date of
+  // their own, dateFromIsDefault flips false and this floor behaves exactly
+  // like any other explicit filter (visible, counted, clearable) -- never an
+  // invisible one a search can quietly come up empty against (the exact bug
+  // already fixed on this screen and on ContractList.jsx's own date floor).
+  var [dateFrom, setDateFrom] = useState(function () {
+    var d = new Date()
+    d.setDate(d.getDate() - 2)
+    return d.toISOString().slice(0, 10)
+  })
+  var [dateFromIsDefault, setDateFromIsDefault] = useState(true)
   var [dateTo, setDateTo] = useState('')
   var [tentativeFilter, setTentativeFilter] = useState('')
   var [showFunctionLedger, setShowFunctionLedger] = useState(false)
@@ -873,7 +886,15 @@ function Events({ profile }) {
           <div className="relative basis-full sm:basis-auto sm:flex-1 min-w-0 sm:min-w-[220px]">
             <Icon name="search" size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
             <input type="text" value={search}
-              onChange={function (e) { setSearch(e.target.value); setPage(1) }}
+              onChange={function (e) {
+                var v = e.target.value
+                setSearch(v)
+                setPage(1)
+                // A search means "find a specific thing, wherever it is" --
+                // the untouched default date floor must not silently keep it
+                // out of reach the way the old always-on floor once did.
+                if (v && dateFromIsDefault) { setDateFrom(''); setDateFromIsDefault(false) }
+              }}
               placeholder="Search client, event, contract, venue…"
               className={CTL + ' w-full pl-9 pr-3 placeholder:text-slate-400'}
               style={{ fontSize: '16px' }} />
@@ -957,7 +978,7 @@ function Events({ profile }) {
             <div className="flex items-stretch bg-white border border-slate-200 rounded-xl overflow-hidden">
               <div className="flex-1 min-w-0">
                 <EventDatePicker value={dateFrom} placeholder="From" collapsible includePast plain
-                  onChange={function (v) { setDateFrom(v); setPage(1) }} />
+                  onChange={function (v) { setDateFrom(v); setDateFromIsDefault(false); setPage(1) }} />
               </div>
               <span aria-hidden="true" className="shrink-0 self-stretch my-2 w-px bg-slate-200" />
               <div className="flex-1 min-w-0">
@@ -965,7 +986,7 @@ function Events({ profile }) {
                   onChange={function (v) { setDateTo(v); setPage(1) }} />
               </div>
               {(dateFrom || dateTo) && (
-                <button type="button" onClick={function () { setDateFrom(''); setDateTo(''); setPage(1) }}
+                <button type="button" onClick={function () { setDateFrom(''); setDateFromIsDefault(false); setDateTo(''); setPage(1) }}
                   aria-label="Clear dates"
                   className="shrink-0 px-2 text-slate-400 hover:text-slate-600">
                   <Icon name="close" size={14} />
@@ -973,7 +994,7 @@ function Events({ profile }) {
               )}
             </div>
             {eventsFilterCount > 0 && (
-              <button type="button" onClick={function () { setVenueFilter(''); setDeptFilter(''); setSalesFilter(''); setTentativeFilter(''); setDateFrom(''); setDateTo(''); setPage(1) }}
+              <button type="button" onClick={function () { setVenueFilter(''); setDeptFilter(''); setSalesFilter(''); setTentativeFilter(''); setDateFrom(''); setDateFromIsDefault(false); setDateTo(''); setPage(1) }}
                 className="sm:col-span-3 justify-self-start inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[12.5px] font-semibold text-slate-600 hover:bg-white hover:text-red-600 transition-colors">
                 <Icon name="refresh" size={13} />Clear filters
               </button>
