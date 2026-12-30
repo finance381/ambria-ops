@@ -515,22 +515,25 @@ export async function resolveContractPool(primaryId) {
 
   var primaries = await venueWithAddons(venueAnchor)
 
-  // A second Venue contract manually linked either direction (fn_link_venue_
-  // contracts) -- its own add-ons fold in too, same as ContractList.jsx's
-  // linkedVenue fold. Only one level deep, same as that fold -- a chain is
-  // refused at the RPC level (00227) and never expected here either.
-  // fn_link_venue_contracts only ever links two Venue contracts to each
-  // other, so this lookup is skipped entirely when the anchor itself isn't a
-  // Venue contract -- there's nothing for it to find, and contract_no is
-  // numbered independently per department, so matching on contract_no alone
-  // without this guard could coincidentally pick up an unrelated Venue
-  // contract that just happens to share the same number.
-  var linkedVenue = null
+  // Every OTHER Venue contract manually linked into this same star
+  // (fn_link_venue_contracts) -- a primary can now hold any number of
+  // secondaries (its old one-secondary-per-primary cap was removed), so this
+  // resolves the whole pool, not just a single match. Each one's own add-ons
+  // fold in too, same as ContractList.jsx's linkedVenues fold. Still only
+  // one level deep -- a chain (a secondary that's itself a primary of its
+  // own) is refused at the RPC level and never expected here either.
+  // fn_link_venue_contracts only ever links Venue contracts to each other,
+  // so this lookup is skipped entirely when the anchor itself isn't a Venue
+  // contract -- there's nothing for it to find, and contract_no is numbered
+  // independently per department, so matching on contract_no alone without
+  // this guard could coincidentally pick up an unrelated Venue contract that
+  // just happens to share the same number.
+  var otherLinkedVenues = []
   if (venueAnchor.department === 'Venue') {
     // Needs POOL_LINK_COLS specifically, not loadFullContractPool's plain
-    // FUNC_PICKER_COLS -- fn_link_venue_contracts (00227) only ever writes
-    // manual_venue_link_contract_no onto the SECONDARY contract's own rows, so
-    // when venueAnchor IS the secondary, this column has to come off its own
+    // FUNC_PICKER_COLS -- fn_link_venue_contracts only ever writes
+    // manual_venue_link_contract_no onto a SECONDARY contract's own rows, so
+    // when venueAnchor IS a secondary, this column has to come off its own
     // pool read, not off a column list that never carried it (which always
     // left linkNo undefined, silently skipping straight to the reverse lookup
     // below -- correct only when venueAnchor is the PRIMARY side).
@@ -538,18 +541,31 @@ export async function resolveContractPool(primaryId) {
       .eq('contract_no', venueAnchor.contract_no).eq('department', 'Venue').is('merged_into_id', null)
     var venuePool = venuePoolRes.data || []
     var linkNo = venuePool.map(function (r) { return r.manual_venue_link_contract_no }).filter(Boolean)[0]
-    if (linkNo && linkNo !== venueAnchor.contract_no) {
-      var linkedRes = await supabase.from('events').select(POOL_LINK_COLS)
-        .eq('contract_no', linkNo).eq('department', 'Venue').is('merged_into_id', null)
-      linkedVenue = (linkedRes.data || [])[0] || null
-    } else {
-      var reverseRes = await supabase.from('events').select(POOL_LINK_COLS)
-        .eq('department', 'Venue').eq('manual_venue_link_contract_no', venueAnchor.contract_no).is('merged_into_id', null)
-      linkedVenue = (reverseRes.data || [])[0] || null
+    // The primary contract_no of this whole star -- venueAnchor's own link
+    // if it's a secondary, else venueAnchor is the primary itself.
+    var primaryContractNo = (linkNo && linkNo !== venueAnchor.contract_no) ? linkNo : venueAnchor.contract_no
+    if (primaryContractNo !== venueAnchor.contract_no) {
+      var starPrimaryRes = await supabase.from('events').select(POOL_LINK_COLS)
+        .eq('contract_no', primaryContractNo).eq('department', 'Venue').is('merged_into_id', null)
+      otherLinkedVenues = otherLinkedVenues.concat((starPrimaryRes.data || []).slice(0, 1))
     }
+    // Every secondary sharing this same primary -- including siblings of
+    // venueAnchor when venueAnchor is itself a secondary, not just the case
+    // where venueAnchor is the primary looking for its one old single match.
+    // A multi-function secondary has one row per function here -- only its
+    // first is kept, same "one representative row per linked contract" shape
+    // venueWithAddons/loadFullContractPool already resolve the rest from.
+    var secondariesRes = await supabase.from('events').select(POOL_LINK_COLS)
+      .eq('department', 'Venue').eq('manual_venue_link_contract_no', primaryContractNo).is('merged_into_id', null)
+    var seenSecondaryContractNos = {}
+    ;(secondariesRes.data || []).forEach(function (r) {
+      if (r.contract_no === venueAnchor.contract_no || seenSecondaryContractNos[r.contract_no]) return
+      seenSecondaryContractNos[r.contract_no] = true
+      otherLinkedVenues.push(r)
+    })
   }
-  if (linkedVenue && linkedVenue.contract_no !== venueAnchor.contract_no) {
-    primaries = primaries.concat(await venueWithAddons(linkedVenue))
+  for (var oli = 0; oli < otherLinkedVenues.length; oli++) {
+    primaries = primaries.concat(await venueWithAddons(otherLinkedVenues[oli]))
   }
 
   // The original pick is always included, even if it somehow fell outside

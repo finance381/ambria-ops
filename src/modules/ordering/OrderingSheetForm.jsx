@@ -287,6 +287,11 @@ function OrderingSheetForm({ profile, expenseId, sheetId, onCancel, onSaved }) {
   }, [venueId, sheetDate, slipNo, remarks, eventId, functionDate, functionLabel, lines, loading, locked, saving, existingSheetId])
 
   function changeQty(idx, section, value) {
+    // A negative ordered qty makes no sense here (it would show as a bogus
+    // "Over" instead of the genuine over-allocation the chip is meant to
+    // flag) -- reject it outright rather than letting it land in state and
+    // silently skew Left/Over and the row/column totals.
+    if (value.indexOf('-') !== -1) return
     setLines(function (prev) {
       return prev.map(function (l, i) {
         if (i !== idx) return l
@@ -555,7 +560,7 @@ function OrderingSheetForm({ profile, expenseId, sheetId, onCancel, onSaved }) {
                           return (
                             <label key={s.key} className="flex items-center justify-between gap-2 bg-slate-50 rounded-lg px-2 py-1.5">
                               <span className="text-[11.5px] font-semibold text-slate-600">{s.label}</span>
-                              <input type="number" inputMode="decimal" value={l.qtys[s.key]} disabled={locked}
+                              <input type="number" inputMode="decimal" min="0" value={l.qtys[s.key]} disabled={locked}
                                 onChange={function (e) { changeQty(idx, s.key, e.target.value) }}
                                 className={NUM_IN} style={{ fontSize: '16px', width: '72px' }} />
                             </label>
@@ -573,7 +578,7 @@ function OrderingSheetForm({ profile, expenseId, sheetId, onCancel, onSaved }) {
                     <p className="text-[11px] text-slate-400">{l.unit} · Bought {l.purchased_qty}</p>
                   </div>
                   <div className="shrink-0 flex items-center gap-2">
-                    <input type="number" inputMode="decimal" value={l.qtys[sectionFilter]} disabled={locked}
+                    <input type="number" inputMode="decimal" min="0" value={l.qtys[sectionFilter]} disabled={locked}
                       onChange={function (e) { changeQty(idx, sectionFilter, e.target.value) }}
                       className={NUM_IN} style={{ fontSize: '16px', width: '76px' }} />
                     <span className={"text-[11px] font-bold rounded-full px-2 py-0.5 whitespace-nowrap " + chip.cls}>{chip.text}</span>
@@ -646,7 +651,7 @@ function OrderingSheetForm({ profile, expenseId, sheetId, onCancel, onSaved }) {
                         {ORDERING_SECTIONS.map(function (s, colIdx) {
                           return (
                             <td key={s.key} className="px-1 py-1.5">
-                              <input type="number" inputMode="decimal" value={l.qtys[s.key]} disabled={locked}
+                              <input type="number" inputMode="decimal" min="0" value={l.qtys[s.key]} disabled={locked}
                                 ref={function (el) { inputRefs.current[rowIdx + '_' + colIdx] = el }}
                                 onKeyDown={function (e) { onCellKeyDown(e, rowIdx, colIdx) }}
                                 onChange={function (e) { changeQty(idx, s.key, e.target.value) }}

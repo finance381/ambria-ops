@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
-import { supabase } from '../../lib/supabase'
-import { formatDate } from '../../lib/format'
+import { supabase, fetchAll } from '../../lib/supabase'
+import { formatDate, formatPoints } from '../../lib/format'
 import { useRealtime } from '../../lib/useRealtime'
 import { useReferenceData } from '../../lib/referenceData.jsx'
 import OrderingSheetForm from './OrderingSheetForm'
@@ -44,7 +44,7 @@ async function fetchOrderingSheetsPage(filters, range) {
   if (filters.status === 'converted' && convertedIds.length === 0) return { data: [], count: 0 }
 
   var query = supabase.from('ordering_sheets')
-    .select('id, expense_id, venue_id, sheet_date, function_label, slip_no, created_at, venues(code, name), expenses(vendor_name), ordering_sheet_requisitions(store_requisition_id)', { count: 'exact' })
+    .select('id, expense_id, venue_id, sheet_date, function_label, slip_no, remarks, created_at, venues(code, name), expenses(vendor_name), ordering_sheet_requisitions(store_requisition_id)', { count: 'exact' })
     .order('sheet_date', { ascending: false })
     .order('id', { ascending: false })
   if (range) query = query.range(range.from, range.to)
@@ -59,6 +59,32 @@ async function fetchOrderingSheetsPage(filters, range) {
     query = query.or(orParts.join(','))
   }
   return query
+}
+
+// Item count / purchase value / not-yet-received count for whatever page of
+// sheets is currently shown -- one batched query keyed by ordering_sheet_id,
+// not one query per row. isUnresolvedOrderingLine (kitchenSections.js) reads
+// off item_id specifically (item_source can be null for a merge-derived row
+// too) -- matched here rather than re-imported, since this is the only field
+// that definition actually needs.
+async function fetchLineStatsForSheets(sheetIds) {
+  if (sheetIds.length === 0) return {}
+  var byId = {}
+  try {
+    var data = await fetchAll(supabase.from('ordering_sheet_lines')
+      .select('ordering_sheet_id, purchased_qty, rate_paise, item_id')
+      .in('ordering_sheet_id', sheetIds))
+    data.forEach(function (l) {
+      var s = byId[l.ordering_sheet_id] || (byId[l.ordering_sheet_id] = { itemCount: 0, valuePaise: 0, unresolvedCount: 0 })
+      s.itemCount += 1
+      s.valuePaise += Number(l.purchased_qty || 0) * Number(l.rate_paise || 0)
+      if (!l.item_id) s.unresolvedCount += 1
+    })
+  } catch {
+    // Supplementary stats only -- a failure here shouldn't break the list;
+    // cards just keep showing "…" for whichever sheets didn't resolve.
+  }
+  return byId
 }
 
 // No "+ New" here -- an Ordering Sheet only ever starts from its source
@@ -81,6 +107,9 @@ function OrderingSheets({ profile, onConvertToRequisition, deepLinkExpense, onDe
   var [autoConvert, setAutoConvert] = useState(false)
 
   var [rows, setRows] = useState([])
+  // Keyed by ordering_sheet_id -- { itemCount, valuePaise, unresolvedCount }
+  // for whatever page of rows is currently shown (see fetchLineStatsForSheets).
+  var [lineStats, setLineStats] = useState({})
   var [totalCount, setTotalCount] = useState(0)
   var [page, setPage] = useState(0)
   var [loading, setLoading] = useState(true)
@@ -123,6 +152,9 @@ function OrderingSheets({ profile, onConvertToRequisition, deepLinkExpense, onDe
     setRows(res.data || [])
     setTotalCount(res.count || 0)
     setLoading(false)
+    var stats = await fetchLineStatsForSheets((res.data || []).map(function (r) { return r.id }))
+    if (mySeq !== loadSeq.current) return
+    setLineStats(stats)
   }
 
   var loadRef = useRef(load)
@@ -277,22 +309,42 @@ function OrderingSheets({ profile, onConvertToRequisition, deepLinkExpense, onDe
       ) : rows.length === 0 ? (
         <p className="text-sm text-gray-400 text-center py-8">{totalCount === 0 ? 'No Ordering Sheets yet. Create one from an eligible expense.' : 'No Ordering Sheets match these filters.'}</p>
       ) : (
-        <div className="space-y-2">
+        <div className="space-y-2.5">
           {rows.map(function (r) {
             var converted = (r.ordering_sheet_requisitions || []).length > 0
+            var stats = lineStats[r.id]
             return (
               <button key={r.id} type="button" onClick={function () { openDetail(r) }}
-                className="w-full text-left bg-white border border-slate-200 rounded-xl px-4 py-3 flex items-center justify-between gap-3 hover:border-indigo-300 transition-colors">
-                <div className="min-w-0">
-                  <p className="text-sm font-bold text-slate-900">{sheetNo(r.id)}{r.function_label ? ' · ' + r.function_label : ''}</p>
-                  <p className="text-[11.5px] text-slate-500">
-                    {formatDate(r.sheet_date)}{r.venues ? ' · ' + (r.venues.code || r.venues.name) : ''}{r.expenses && r.expenses.vendor_name ? ' · ' + r.expenses.vendor_name : ''}
-                  </p>
+                className="w-full text-left bg-white border border-slate-200 rounded-2xl px-4 py-4 flex gap-4 items-stretch hover:border-indigo-300 transition-colors">
+                <div className="min-w-0 flex-1 flex flex-col">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-[15px] font-extrabold text-slate-900 truncate">
+                        {sheetNo(r.id)}{r.function_label ? <span className="font-semibold text-slate-600"> · {r.function_label}</span> : null}
+                      </p>
+                      <p className="mt-0.5 text-[12.5px] text-slate-500 truncate">
+                        {formatDate(r.sheet_date)}{r.venues ? ' · ' + (r.venues.code || r.venues.name) : ''}{r.expenses && r.expenses.vendor_name ? ' · ' + r.expenses.vendor_name : ''}
+                      </p>
+                    </div>
+                    <Icon name="chevronRight" size={15} className="shrink-0 text-slate-300 mt-0.5" />
+                  </div>
+                  <div className="mt-auto pt-2.5 flex items-center gap-2.5 flex-wrap">
+                    <span className={'shrink-0 text-[10.5px] font-extrabold uppercase rounded-full px-2.5 py-0.5 ' + (converted ? 'text-emerald-700 bg-emerald-50' : 'text-slate-500 bg-slate-100')}>
+                      {converted ? 'Converted' : 'Not converted'}
+                    </span>
+                    {stats && <span className="text-[12px] text-slate-500">{stats.itemCount} item{stats.itemCount === 1 ? '' : 's'}</span>}
+                    {stats && stats.unresolvedCount > 0 && (
+                      <span className="text-[12px] font-bold text-amber-700">{stats.unresolvedCount} not received</span>
+                    )}
+                    {r.remarks && (
+                      <span className="text-[12px] text-slate-400 italic truncate" title={r.remarks}>&ldquo;{r.remarks}&rdquo;</span>
+                    )}
+                  </div>
                 </div>
-                {converted && (
-                  <span className="shrink-0 text-[10px] font-bold text-emerald-700 bg-emerald-50 rounded-full px-2 py-0.5">Converted</span>
-                )}
-                <Icon name="chevronRight" size={14} className="shrink-0 text-slate-300" />
+                <div className="shrink-0 w-[132px] rounded-xl px-3.5 py-3 text-white bg-gradient-to-br from-indigo-500 to-indigo-600 shadow-[0_6px_16px_-6px_rgba(79,70,229,0.45)] flex flex-col justify-center">
+                  <p className="text-[10px] font-bold uppercase tracking-wide text-indigo-100">Purchased</p>
+                  <p className="mt-0.5 text-lg font-extrabold tabular-nums">{stats ? formatPoints(stats.valuePaise) : '…'}</p>
+                </div>
               </button>
             )
           })}

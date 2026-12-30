@@ -152,14 +152,16 @@ function ContractList({ profile, deepLinkContractId }) {
   // group (see the consolidation pass above), or null for a standalone
   // contract / a non-Venue selection. { Decor: [group,...], Entertainment: [group,...] }
   var [selectedAddons, setSelectedAddons] = useState(null)
-  // The one other Venue group manually linked to this one (fn_link_venue_contracts,
-  // see the fold pass below) -- a genuinely separate real booking (its own
-  // contract_no, often its own venue entirely) for the same deal, not an
-  // add-on. Folded into Balance/plates/collections/print the same way an
-  // add-on is, under its own key so it never gets mixed into the
+  // Every OTHER Venue group manually linked to this one (fn_link_venue_contracts,
+  // see the fold pass below) -- each one a genuinely separate real booking
+  // (its own contract_no, often its own venue entirely) for the same deal,
+  // not an add-on. Folded into Balance/plates/collections/print the same way
+  // an add-on is, under its own key so it never gets mixed into the
   // Decor/Entertainment-specific UI (the "+N add-ons" chip, missingAddonDepts,
-  // etc). null for a contract with no linked sibling.
-  var [selectedLinkedVenue, setSelectedLinkedVenue] = useState(null)
+  // etc). A primary can now have any number of linked secondaries (the RPC's
+  // old one-secondary-per-primary cap was removed), so this is an array --
+  // empty for a contract with no linked sibling.
+  var [selectedLinkedVenues, setSelectedLinkedVenues] = useState([])
   // Every function row in selected's own group (see groupsMap above) -- just
   // selected itself for a single-function contract, but the full sibling set
   // for a multi-function one (e.g. Lunch+Dinner+Sagan under one contract_no),
@@ -247,7 +249,7 @@ function ContractList({ profile, deepLinkContractId }) {
     if (!selected) return
     var cancelled = false
     var addonGroupsList = [].concat(selectedAddons ? (selectedAddons.Decor || []) : [], selectedAddons ? (selectedAddons.Entertainment || []) : [])
-    if (selectedLinkedVenue) addonGroupsList = addonGroupsList.concat([selectedLinkedVenue])
+    addonGroupsList = addonGroupsList.concat(selectedLinkedVenues)
     Promise.all(
       [poolIdsFor(selected.contract_no, selected.department, selected.id)]
         .concat(addonGroupsList.map(function (g) { var a = g.rows[0]; return poolIdsFor(a.contract_no, a.department, a.id) }))
@@ -262,11 +264,11 @@ function ContractList({ profile, deepLinkContractId }) {
       setFunctionAddons(res.data || [])
     })
     return function () { cancelled = true }
-  }, [selected && selected.id, selectedAddons, selectedLinkedVenue])
+  }, [selected && selected.id, selectedAddons, selectedLinkedVenues])
 
   useEffect(function () {
     // last figure for this contract shown at once on reopen, then refreshed
-    var plateKey = selected ? selected.department + '|' + (selected.contract_no || selected.id) + (selectedLinkedVenue ? '+' + selectedLinkedVenue.rows[0].contract_no : '') : null
+    var plateKey = selected ? selected.department + '|' + (selected.contract_no || selected.id) + selectedLinkedVenues.map(function (lv) { return '+' + lv.rows[0].contract_no }).join('') : null
     setPlatesUsed(plateKey && PLATES_USED_CACHE[plateKey] != null ? PLATES_USED_CACHE[plateKey] : null)
     if (!selected) return
     var cancelled = false
@@ -278,7 +280,7 @@ function ContractList({ profile, deepLinkContractId }) {
     // A linked Venue sibling's own functions pool in here too, the same way
     // its Balance/collections already do.
     Promise.all([poolIdsFor(selected.contract_no, selected.department, selected.id)]
-      .concat(selectedLinkedVenue ? [poolIdsFor(selectedLinkedVenue.rows[0].contract_no, 'Venue', selectedLinkedVenue.rows[0].id)] : []))
+      .concat(selectedLinkedVenues.map(function (lv) { return poolIdsFor(lv.rows[0].contract_no, 'Venue', lv.rows[0].id) })))
       .then(function (idLists) {
         if (cancelled) return
         return computePlateSummary([].concat.apply([], idLists))
@@ -290,7 +292,7 @@ function ContractList({ profile, deepLinkContractId }) {
         setPlatesUsed(used)
       })
     return function () { cancelled = true }
-  }, [selected && selected.id, selectedLinkedVenue])
+  }, [selected && selected.id, selectedLinkedVenues])
 
   useEffect(function () {
     setExtraPlateCollected(null)
@@ -302,13 +304,13 @@ function ContractList({ profile, deepLinkContractId }) {
         var poolRes = await supabase.from('events').select('id').eq('contract_no', selected.contract_no).eq('department', selected.department)
         if (poolRes.data && poolRes.data.length > 0) ids = poolRes.data.map(function (r) { return r.id })
       }
-      // A linked Venue sibling's own Extra Plate Collect history pools in
+      // Every linked Venue sibling's own Extra Plate Collect history pools in
       // here too -- otherwise this breakdown quietly stops matching
       // "Advance received" above the moment it includes one (see the
-      // live-balance effect, which already pools the linked contract).
-      if (selectedLinkedVenue) {
-        var linkedId = selectedLinkedVenue.rows[0].id
-        var linkedContractNo = selectedLinkedVenue.rows[0].contract_no
+      // live-balance effect, which already pools every linked contract).
+      for (var lvi = 0; lvi < selectedLinkedVenues.length; lvi++) {
+        var linkedId = selectedLinkedVenues[lvi].rows[0].id
+        var linkedContractNo = selectedLinkedVenues[lvi].rows[0].contract_no
         var linkedPoolRes = linkedContractNo
           ? await supabase.from('events').select('id').eq('contract_no', linkedContractNo).eq('department', 'Venue')
           : null
@@ -331,7 +333,7 @@ function ContractList({ profile, deepLinkContractId }) {
       setExtraPlateCollected({ cash: cash, bank: bank })
     })()
     return function () { cancelled = true }
-  }, [selected && selected.id, selectedLinkedVenue])
+  }, [selected && selected.id, selectedLinkedVenues])
 
   // Reset the financials disclosure whenever a different contract is opened,
   // so it doesn't stay expanded (showing the previous contract's figures for
@@ -351,18 +353,18 @@ function ContractList({ profile, deepLinkContractId }) {
     // settlement): show it at once, and let the full read below replace it.
     // Only for a contract on its own -- add-ons / a linked Venue pool more in.
     var listFig = listBalances[selected.id]
-    if (listFig && !selectedAddons && !selectedLinkedVenue) {
+    if (listFig && !selectedAddons && selectedLinkedVenues.length === 0) {
       setLiveBalance(listFig)
       setLiveBalanceLoading(false)
     }
     var addonPrimaries = selectedAddons
       ? [].concat(selectedAddons.Decor || [], selectedAddons.Entertainment || []).map(function (g) { return g.rows[0] })
       : []
-    // A manually linked sibling Venue contract (fn_link_venue_contracts)
+    // Every manually linked sibling Venue contract (fn_link_venue_contracts)
     // pools into this same combined balance exactly like an add-on does --
     // fetchConsolidatedContractBalance doesn't care what department a
     // "primary" row belongs to.
-    if (selectedLinkedVenue) addonPrimaries = addonPrimaries.concat([selectedLinkedVenue.rows[0]])
+    addonPrimaries = addonPrimaries.concat(selectedLinkedVenues.map(function (lv) { return lv.rows[0] }))
     // fetchConsolidatedContractBalance already reconciles each add-on
     // contract on its own (byContract) on the way to the combined total --
     // keyed here by department|contract_no so each Add-on card's own mini
@@ -384,7 +386,7 @@ function ContractList({ profile, deepLinkContractId }) {
       setLiveBalance(b)
       setLiveBalanceLoading(false)
     })
-  }, [selected && selected.id, selectedAddons, selectedLinkedVenue])
+  }, [selected && selected.id, selectedAddons, selectedLinkedVenues])
 
   // Deep-link from a "new contract synced" notification — pins the view to
   // just that one contract regardless of the normal date-floor/search/filter
@@ -407,7 +409,7 @@ function ContractList({ profile, deepLinkContractId }) {
         setPinnedContract(res.data || null)
         setSelected(res.data || null)
         setSelectedAddons(null)
-        setSelectedLinkedVenue(null)
+        setSelectedLinkedVenues([])
         setSelectedGroupRows(null)
         if (res.data) loadEnteredNames([res.data])
         setPinnedLoading(false)
@@ -623,11 +625,18 @@ function ContractList({ profile, deepLinkContractId }) {
       var patchGroups = function (groups) { return (groups || []).map(function (g) { return Object.assign({}, g, { rows: patchRows(g.rows) }) }) }
       return { Decor: patchGroups(prev.Decor), Entertainment: patchGroups(prev.Entertainment) }
     })
-    // Same live-patch as selectedAddons above, for the linked Venue sibling's
-    // own card.
-    setSelectedLinkedVenue(function (prev) {
-      if (!prev || !prev.rows.some(function (r) { return r.id === id })) return prev
-      return Object.assign({}, prev, { rows: prev.rows.map(function (r) { return r.id === id ? Object.assign({}, r, patch) : r }) })
+    // Same live-patch as selectedAddons above, for every linked Venue
+    // sibling's own card.
+    setSelectedLinkedVenues(function (prev) {
+      // An unrelated contract's toggle must return the exact same `prev`
+      // reference -- selectedLinkedVenues is a dependency of four effects
+      // (balance, plates, extra-plate-collect, functionAddons), and .map()
+      // always returns a new array even when nothing actually changed.
+      if (!prev.some(function (lv) { return lv.rows.some(function (r) { return r.id === id }) })) return prev
+      return prev.map(function (lv) {
+        if (!lv.rows.some(function (r) { return r.id === id })) return lv
+        return Object.assign({}, lv, { rows: lv.rows.map(function (r) { return r.id === id ? Object.assign({}, r, patch) : r }) })
+      })
     })
     if (res.data && profile.name) setEnteredNames(function (prev) { return Object.assign({}, prev, { [profile.id]: profile.name }) })
   }
@@ -649,6 +658,29 @@ function ContractList({ profile, deepLinkContractId }) {
     return ids.length > 0 ? ids : [fallbackId]
   }
 
+  // Mirrors fn_link_venue_contracts' own min(function_date) ... WHERE
+  // contract_no = X AND department = 'Venue' AND lms_cancelled_at IS NULL
+  // AND merged_into_id IS NULL computation exactly, via one batched query
+  // across every selected contract. Used instead of earliestDate(g.rows) to
+  // pick the 3+-way merge's primary: g.rows only reflects whatever the
+  // list's current date-floor/FY filters happened to load, which can
+  // disagree with a contract's real, full pool and make the client elect a
+  // different primary than the RPC will -- for 3+ contracts that mismatch
+  // can flip primary/secondary roles mid-sequence and leave a confusing
+  // partial link.
+  async function trueEarliestVenueDates(contractNos) {
+    if (contractNos.length === 0) return {}
+    var res = await supabase.from('events').select('contract_no, function_date')
+      .in('contract_no', contractNos).eq('department', 'Venue')
+      .is('lms_cancelled_at', null).is('merged_into_id', null)
+    var byContract = {}
+    ;(res.data || []).forEach(function (r) {
+      if (!r.function_date) return
+      if (!byContract[r.contract_no] || r.function_date < byContract[r.contract_no]) byContract[r.contract_no] = r.function_date
+    })
+    return byContract
+  }
+
   async function unlinkAddon(addonEventId) {
     if (unlinkingAddon) return
     if (!(await appConfirm('Unlink this add-on contract? It goes back to showing its own separate balance.'))) return
@@ -656,7 +688,7 @@ function ContractList({ profile, deepLinkContractId }) {
     var res = await supabase.rpc('fn_unlink_addon_contract', { p_addon_event_id: addonEventId })
     setUnlinkingAddon(false)
     if (res.error) { alert('Unlink failed: ' + res.error.message); return }
-    setSelected(null); setSelectedAddons(null); setSelectedLinkedVenue(null); setSelectedGroupRows(null)
+    setSelected(null); setSelectedAddons(null); setSelectedLinkedVenues([]); setSelectedGroupRows(null)
     load()
   }
 
@@ -667,7 +699,7 @@ function ContractList({ profile, deepLinkContractId }) {
     var res = await supabase.rpc('fn_unlink_venue_contract', { p_event_id: venueEventId })
     setUnlinkingAddon(false)
     if (res.error) { alert('Unlink failed: ' + res.error.message); return }
-    setSelected(null); setSelectedAddons(null); setSelectedLinkedVenue(null); setSelectedGroupRows(null)
+    setSelected(null); setSelectedAddons(null); setSelectedLinkedVenues([]); setSelectedGroupRows(null)
     load()
   }
 
@@ -757,53 +789,64 @@ function ContractList({ profile, deepLinkContractId }) {
       return
     }
 
-    // Two separate real Venue contracts for the same deal -- a different
-    // case from the anchor+add-ons path below, so it's checked first.
-    // realGroups.length === 2 (not just venueGroups.length) so a
-    // Venue+Venue+Catering (or any other third) selection falls through to
-    // the ordinary error below instead of silently merging the two Venues
-    // and ignoring the rest.
-    if (venueGroups.length === 2 && addonGroups.length === 0 && otherGroups.length === 0 && tentativeGroups.length === 0 && realGroups.length === 2) {
-      var vA = venueGroups[0].rows[0], vB = venueGroups[1].rows[0]
+    // Two OR MORE separate real Venue contracts for the same deal -- a
+    // different case from the anchor+add-ons path below, so it's checked
+    // first. realGroups.length === venueGroups.length (not just
+    // venueGroups.length >= 2) so a Venue+Venue+Catering (or any other
+    // third non-Venue department) selection falls through to the ordinary
+    // error below instead of silently merging the Venues and ignoring the
+    // rest.
+    if (venueGroups.length >= 2 && addonGroups.length === 0 && otherGroups.length === 0 && tentativeGroups.length === 0 && realGroups.length === venueGroups.length) {
       // A fully-cancelled contract (showCancelled toggle) always folds into
-      // the live one, regardless of which has the earlier date -- the
-      // whole point of linking it is usually that LMS cancelled the wrong
-      // one and a corrected contract replaced it, which can easily land on
-      // an earlier or later date than the mistake it's replacing. The RPC
-      // itself enforces this same rule pool-wide; this just keeps the
-      // confirm text from saying the opposite of what will actually happen.
-      var vACancelled = venueGroups[0].rows.every(function (r) { return r._cancelled })
-      var vBCancelled = venueGroups[1].rows.every(function (r) { return r._cancelled })
-      var vADate = earliestDate(venueGroups[0].rows), vBDate = earliestDate(venueGroups[1].rows)
-      var earlier, later, earlierDate, laterDate
-      if (vACancelled && vBCancelled) {
-        alert('Both of these Venue contracts are cancelled in LMS -- nothing live to link them into.')
+      // the live one, regardless of date -- the whole point of linking it
+      // is usually that LMS cancelled the wrong one and a corrected
+      // contract replaced it, which can easily land on an earlier or later
+      // date than the mistake it's replacing. The RPC itself enforces this
+      // same rule pool-wide; this just keeps the confirm text and primary
+      // pick from saying the opposite of what will actually happen.
+      var liveVenueGroups = venueGroups.filter(function (g) { return !g.rows.every(function (r) { return r._cancelled }) })
+      if (liveVenueGroups.length === 0) {
+        alert('Every selected Venue contract is cancelled in LMS -- nothing live to link them into.')
         return
-      } else if (vACancelled || vBCancelled) {
-        earlier = vACancelled ? vB : vA
-        later = vACancelled ? vA : vB
-        earlierDate = vACancelled ? vBDate : vADate
-        laterDate = vACancelled ? vADate : vBDate
-      } else {
-        if (!vADate || !vBDate || vADate === vBDate) {
-          alert('Both Venue contracts need a function date, and they can\'t be the same date, so there\'s a clear earlier one to make primary.')
-          return
-        }
-        earlier = vADate < vBDate ? vA : vB
-        later = vADate < vBDate ? vB : vA
-        earlierDate = vADate < vBDate ? vADate : vBDate
-        laterDate = vADate < vBDate ? vBDate : vADate
       }
+      var venueContractNos = venueGroups.map(function (g) { return g.rows[0].contract_no }).filter(Boolean)
+      var trueDates = await trueEarliestVenueDates(venueContractNos)
+      var dated = liveVenueGroups.map(function (g) {
+        var cno = g.rows[0].contract_no
+        return { group: g, date: (cno && trueDates[cno]) || earliestDate(g.rows) }
+      })
+      if (dated.some(function (d) { return !d.date })) {
+        alert('Every live Venue contract needs a function date before it can be linked.')
+        return
+      }
+      dated.sort(function (a, b) { return a.date < b.date ? -1 : (a.date > b.date ? 1 : 0) })
+      if (dated.length > 1 && dated[0].date === dated[1].date) {
+        // fn_link_venue_contracts itself refuses to link two contracts that
+        // share the exact same function date, under any call order -- there
+        // is no merge sequence that works around this; the only real fix is
+        // correcting one of the two contracts' function dates in LMS first.
+        alert('Two of the selected Venue contracts share the same function date (' + formatDate(dated[0].date) + ') -- contracts with identical function dates can never be linked to each other, in any order. Correct one of their function dates in LMS first, then try the merge again.')
+        return
+      }
+      var primaryVenueGroup = dated[0].group
+      var primary = primaryVenueGroup.rows[0]
+      var secondaryGroups = venueGroups.filter(function (g) { return g.key !== primaryVenueGroup.key })
+      var secondaryList = secondaryGroups.map(function (g) { return '#' + g.rows[0].contract_no }).join(', ')
       // fn_link_venue_contracts makes the same pool-wide comparison
       // server-side and is the one that actually decides/enforces it; this
       // is only a pre-check so the confirm dialog itself doesn't say the
       // wrong thing.
-      if (!(await appConfirm('Merge #' + earlier.contract_no + ' (' + formatDate(earlierDate) + ') and #' + later.contract_no + ' (' + formatDate(laterDate) + ')? #' + earlier.contract_no + ' becomes primary -- their balance, plates and collections pool together, nothing is destroyed, and either can be unlinked again later.'))) return
+      if (!(await appConfirm('Merge ' + secondaryList + ' into #' + primary.contract_no + ' (' + formatDate(dated[0].date) + ')? #' + primary.contract_no + ' becomes primary -- their balance, plates and collections all pool together, nothing is destroyed, and each can be unlinked again later.'))) return
       setMerging(true)
-      var vRes = await supabase.rpc('fn_link_venue_contracts', { p_event_id_a: earlier.id, p_event_id_b: later.id })
+      var vErrors = []
+      for (var vi = 0; vi < secondaryGroups.length; vi++) {
+        var secondary = secondaryGroups[vi].rows[0]
+        var vRes = await supabase.rpc('fn_link_venue_contracts', { p_event_id_a: primary.id, p_event_id_b: secondary.id })
+        if (vRes.error) vErrors.push('#' + secondary.contract_no + ': ' + vRes.error.message)
+      }
       setMerging(false)
       setMergeSelectIds([])
-      if (vRes.error) alert('Could not merge: ' + vRes.error.message)
+      if (vErrors.length > 0) alert('Some contracts could not be merged:\n' + vErrors.join('\n'))
       load()
       return
     }
@@ -1035,9 +1078,10 @@ function ContractList({ profile, deepLinkContractId }) {
     matched.addons[dept].push(g)
     consumedKeys[g.key] = true
   })
-  // A second, separate Venue contract manually linked to this one (see
-  // fn_link_venue_contracts) -- a real booking in its own right, not an
-  // add-on, so it gets its own key (linkedVenue) rather than joining the
+  // Every OTHER, separate Venue contract manually linked to this one (see
+  // fn_link_venue_contracts) -- each a real booking in its own right, not an
+  // add-on, so they get their own key (linkedVenues, an array -- a primary
+  // can take any number of secondaries) rather than joining the
   // Decor/Entertainment addons bucket above. Always manual (there's no
   // automatic guest+venue+date match here the way there is for add-ons --
   // two Venue contracts for the same deal are often two different venues
@@ -1047,21 +1091,20 @@ function ContractList({ profile, deepLinkContractId }) {
     var linkNo = g.rows[0].manual_venue_link_contract_no
     if (!linkNo) return
     var primaryGroup = venueGroupsByContractKey['Venue|' + linkNo]
-    // Guard against more than one secondary ever landing on the same
-    // primary (the RPC itself now refuses to create that state, but this
-    // is the difference between a confusing display and one contract
-    // silently vanishing if a bad row ever existed) -- first one in wins,
-    // same "first match sticks" rule the add-on fold above already uses.
-    if (!primaryGroup || primaryGroup.key === g.key || primaryGroup.linkedVenue || consumedKeys[primaryGroup.key]) return
-    // A chain (C linked to B, B linked to A) rather than a straight pair --
+    // A primary can now take any number of secondaries (fn_link_venue_
+    // contracts' own one-secondary-per-primary cap was removed) -- so no
+    // "already has one" guard here anymore, every matching secondary folds
+    // in.
+    if (!primaryGroup || primaryGroup.key === g.key || consumedKeys[primaryGroup.key]) return
+    // A chain (C linked to B, B linked to A) rather than a flat star --
     // the RPC itself refuses to create this, but if a chain ever existed
     // (bad/hand-edited data) folding B into A here, before this loop also
-    // reaches C, would leave C reachable only through B.linkedVenue, which
+    // reaches C, would leave C reachable only through B.linkedVenues, which
     // nothing renders -- so C would vanish instead of just showing as its
     // own group. Skipping it here means it stays visible as its own
     // top-level card instead, rather than disappearing silently.
-    if (g.linkedVenue) return
-    primaryGroup.linkedVenue = g
+    if (g.linkedVenues && g.linkedVenues.length > 0) return
+    primaryGroup.linkedVenues = (primaryGroup.linkedVenues || []).concat([g])
     // The secondary's OWN Decor/Entertainment add-ons (automatic match or
     // their own manual link) would otherwise vanish entirely -- folded
     // away here, but with nothing left to show them -- so they're carried
@@ -1110,7 +1153,7 @@ function ContractList({ profile, deepLinkContractId }) {
       ;(g.addons.Decor || []).forEach(function (ag) { out = out.concat(liveRowsOf(ag.rows)) })
       ;(g.addons.Entertainment || []).forEach(function (ag) { out = out.concat(liveRowsOf(ag.rows)) })
     }
-    if (g.linkedVenue) out = out.concat(liveRowsOf(g.linkedVenue.rows))
+    ;(g.linkedVenues || []).forEach(function (lv) { out = out.concat(liveRowsOf(lv.rows)) })
     return out
   }
   // Both checks must hold on the SAME row -- checking them as two
@@ -1192,7 +1235,7 @@ function ContractList({ profile, deepLinkContractId }) {
     var out = []
     ;((g.addons && g.addons.Decor) || []).forEach(function (ag) { out.push(ag.rows[0]) })
     ;((g.addons && g.addons.Entertainment) || []).forEach(function (ag) { out.push(ag.rows[0]) })
-    if (g.linkedVenue) out.push(g.linkedVenue.rows[0])
+    ;(g.linkedVenues || []).forEach(function (lv) { out.push(lv.rows[0]) })
     return out
   }
   async function exportContractDetails() {
@@ -1252,7 +1295,7 @@ function ContractList({ profile, deepLinkContractId }) {
       // A row's own addons_json residual is only reliable when it's truly
       // the only function on its contract -- checked against this fresh
       // pool (every function LMS itself has for that contract_no+department),
-      // not g.rows/g.linkedVenue.rows, which only hold whatever the current
+      // not g.rows/g.linkedVenues[].rows, which only hold whatever the current
       // session/date/cancelled filters happened to load (confirmed live:
       // with "From" set, an earlier sibling function goes unloaded, g.rows
       // drops to 1, and the gate would otherwise wave the sibling's entire
@@ -1289,9 +1332,9 @@ function ContractList({ profile, deepLinkContractId }) {
         if (a0.department === 'Venue' || a0.department === 'Catering') {
           poolIdsOf(a0).forEach(function (id) { if (ids.indexOf(id) === -1) ids.push(id) })
         }
-        if (g.linkedVenue) {
-          poolIdsOf(g.linkedVenue.rows[0]).forEach(function (id) { if (ids.indexOf(id) === -1) ids.push(id) })
-        }
+        ;(g.linkedVenues || []).forEach(function (lv) {
+          poolIdsOf(lv.rows[0]).forEach(function (id) { if (ids.indexOf(id) === -1) ids.push(id) })
+        })
         return ids
       }
       var plateEventIds = []
@@ -1339,7 +1382,7 @@ function ContractList({ profile, deepLinkContractId }) {
 
       var rows = groups.map(function (g) {
         var a = g.rows[0]
-        var linkedRows = g.linkedVenue ? g.linkedVenue.rows : []
+        var linkedRows = [].concat.apply([], (g.linkedVenues || []).map(function (lv) { return lv.rows }))
         var allFnRows = g.rows.concat(linkedRows)
 
         var dates = allFnRows.map(function (r) { return r.function_date }).filter(Boolean).sort()
@@ -1387,12 +1430,12 @@ function ContractList({ profile, deepLinkContractId }) {
             taxTotal += p.tax
           })
         })
-        if (g.linkedVenue) {
-          var lp = packageOf(g.linkedVenue.rows[0])
+        ;(g.linkedVenues || []).forEach(function (lv) {
+          var lp = packageOf(lv.rows[0])
           venuePaise += lp.pkg
           totalDeal += lp.pkg
           taxTotal += lp.tax
-        }
+        })
 
         // Function Add-ons -- Ops app's own event_addons (pooled across
         // every function under the whole deal, see above) are a real
@@ -1414,10 +1457,12 @@ function ContractList({ profile, deepLinkContractId }) {
         if (singleFunctionPool(a) && Array.isArray(a.addons_json)) {
           addonsLmsPaise += a.addons_json.reduce(function (s, it) { return s + (Number(it.amount_paise) || 0) }, 0) * scaleOf(a)
         }
-        if (g.linkedVenue && singleFunctionPool(g.linkedVenue.rows[0]) && Array.isArray(g.linkedVenue.rows[0].addons_json)) {
-          var lv = g.linkedVenue.rows[0]
-          addonsLmsPaise += lv.addons_json.reduce(function (s, it) { return s + (Number(it.amount_paise) || 0) }, 0) * scaleOf(lv)
-        }
+        ;(g.linkedVenues || []).forEach(function (linkedVenue) {
+          var lv = linkedVenue.rows[0]
+          if (singleFunctionPool(lv) && Array.isArray(lv.addons_json)) {
+            addonsLmsPaise += lv.addons_json.reduce(function (s, it) { return s + (Number(it.amount_paise) || 0) }, 0) * scaleOf(lv)
+          }
+        })
         totalDeal += addonsOpsPaise
         totalDeal += taxTotal
 
@@ -1544,7 +1589,7 @@ function ContractList({ profile, deepLinkContractId }) {
       var out = []
       ;((g.addons && g.addons.Decor) || []).forEach(function (ag) { out.push(ag.rows[0]) })
       ;((g.addons && g.addons.Entertainment) || []).forEach(function (ag) { out.push(ag.rows[0]) })
-      if (g.linkedVenue) out.push(g.linkedVenue.rows[0])
+      ;(g.linkedVenues || []).forEach(function (lv) { out.push(lv.rows[0]) })
       return out
     }
     var consolidatedGroups = groupsToShow.filter(function (g) { return linkedRowsOf(g).length > 0 })
@@ -2051,8 +2096,8 @@ function ContractList({ profile, deepLinkContractId }) {
             return (
               <div key={g.key}
                 role="button" tabIndex={0}
-                onClick={function () { setSelected(c); setSelectedAddons(g.addons || null); setSelectedLinkedVenue(g.linkedVenue || null); setSelectedGroupRows(rows) }}
-                onKeyDown={function (e) { if (e.key === 'Enter') { setSelected(c); setSelectedAddons(g.addons || null); setSelectedLinkedVenue(g.linkedVenue || null); setSelectedGroupRows(rows) } }}
+                onClick={function () { setSelected(c); setSelectedAddons(g.addons || null); setSelectedLinkedVenues(g.linkedVenues || []); setSelectedGroupRows(rows) }}
+                onKeyDown={function (e) { if (e.key === 'Enter') { setSelected(c); setSelectedAddons(g.addons || null); setSelectedLinkedVenues(g.linkedVenues || []); setSelectedGroupRows(rows) } }}
                 className={'group relative overflow-hidden bg-white border border-slate-200/80 rounded-2xl pl-4 pr-3 py-3 xl:pl-5 xl:pr-4 xl:py-4 flex flex-wrap gap-x-3 xl:grid ' + COLS + ' xl:gap-3 xl:items-center cursor-pointer ' +
                   'shadow-[0_1px_3px_rgba(15,23,42,0.06),0_6px_18px_rgba(15,23,42,0.06)] transition-[translate,box-shadow,border-color] duration-200 ' +
                   'hover:-translate-y-0.5 hover:border-indigo-200 hover:shadow-[0_4px_10px_rgba(15,23,42,0.08),0_16px_32px_rgba(15,23,42,0.12)] ' +
@@ -2080,12 +2125,14 @@ function ContractList({ profile, deepLinkContractId }) {
                         +{addonRows.length} add-on{addonRows.length === 1 ? '' : 's'}{addonNotEntered > 0 ? ' · ' + addonNotEntered + ' not entered' : ''}
                       </span>
                     )}
-                    {g.linkedVenue && (
-                      <span className="shrink-0 text-[10.5px] font-bold px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700"
-                        title={'Linked Venue contract #' + g.linkedVenue.rows[0].contract_no + ' (' + (g.linkedVenue.rows[0].event_name || '—') + ') — balance, plates and collections pool together'}>
-                        linked #{g.linkedVenue.rows[0].contract_no}
-                      </span>
-                    )}
+                    {(g.linkedVenues || []).map(function (lv) {
+                      return (
+                        <span key={lv.key} className="shrink-0 text-[10.5px] font-bold px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700"
+                          title={'Linked Venue contract #' + lv.rows[0].contract_no + ' (' + (lv.rows[0].event_name || '—') + ') — balance, plates and collections pool together'}>
+                          linked #{lv.rows[0].contract_no}
+                        </span>
+                      )
+                    })}
                   </div>
                   {/* the department and tags sit above; the client's name gets
                       its own full line and wraps rather than being cut off */}
@@ -2242,8 +2289,8 @@ function ContractList({ profile, deepLinkContractId }) {
                         var chip = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-slate-200 font-semibold text-slate-500'
                         return (
                           <div key={r.id} role="button" tabIndex={0}
-                            onClick={function (ev) { ev.stopPropagation(); setSelected(r); setSelectedAddons(g.addons || null); setSelectedLinkedVenue(g.linkedVenue || null); setSelectedGroupRows(rows) }}
-                            onKeyDown={function (ev) { if (ev.key === 'Enter') { setSelected(r); setSelectedAddons(g.addons || null); setSelectedLinkedVenue(g.linkedVenue || null); setSelectedGroupRows(rows) } }}
+                            onClick={function (ev) { ev.stopPropagation(); setSelected(r); setSelectedAddons(g.addons || null); setSelectedLinkedVenues(g.linkedVenues || []); setSelectedGroupRows(rows) }}
+                            onKeyDown={function (ev) { if (ev.key === 'Enter') { setSelected(r); setSelectedAddons(g.addons || null); setSelectedLinkedVenues(g.linkedVenues || []); setSelectedGroupRows(rows) } }}
                             className="rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2.5 hover:bg-white hover:border-indigo-200 cursor-pointer transition-colors">
                             {/* function name, with its own Tally mark on the right */}
                             <div className="flex items-start justify-between gap-2">
@@ -2370,38 +2417,38 @@ function ContractList({ profile, deepLinkContractId }) {
       )}
 
       {/* ═══ CONTRACT DETAIL MODAL — every events_safe field ═══ */}
-      <Modal open={!!selected} onClose={function () { setSelected(null); setSelectedAddons(null); setSelectedLinkedVenue(null); setSelectedGroupRows(null) }}
+      <Modal open={!!selected} onClose={function () { setSelected(null); setSelectedAddons(null); setSelectedLinkedVenues([]); setSelectedGroupRows(null) }}
         title={selected ? (selected.event_name || '—') : ''} wide>
         {selected && (function () {
           var addonEventIds = selectedAddons
             ? [].concat(selectedAddons.Decor || [], selectedAddons.Entertainment || []).map(function (g) { return g.rows[0].id })
             : []
           var hasAddons = addonEventIds.length > 0
-          // EventLedger's own "Show financials" pool needs the linked Venue
-          // sibling too, or it stops agreeing with the Balance box above
-          // (which already pools it, see the live-balance effect) the
-          // moment one is linked.
-          var extraEventIdsForLedger = selectedLinkedVenue ? addonEventIds.concat([selectedLinkedVenue.rows[0].id]) : addonEventIds
+          // EventLedger's own "Show financials" pool needs every linked
+          // Venue sibling too, or it stops agreeing with the Balance box
+          // above (which already pools them, see the live-balance effect)
+          // the moment one is linked.
+          var extraEventIdsForLedger = addonEventIds.concat(selectedLinkedVenues.map(function (lv) { return lv.rows[0].id }))
 
-          // The linked Venue sibling's own plate/package figures, ADDED to
+          // Every linked Venue sibling's own plate/package figures, ADDED to
           // this contract's own -- a real combined deal (e.g. a Sagan +
           // a Wedding the same weekend) really does have 310 Sagan plates
           // plus 600 Wedding plates, one deal with 910 plates total, not two
-          // numbers sitting side by side. null+null stays null (nothing to
-          // show); either side alone is just that side's own figure.
-          var linkedRow = selectedLinkedVenue ? selectedLinkedVenue.rows[0] : null
+          // numbers sitting side by side. null across every side stays null
+          // (nothing to show); any side alone is just that side's own figure.
+          var linkedRows = selectedLinkedVenues.map(function (lv) { return lv.rows[0] })
           function mergedSum(key) {
-            var a = selected[key], b = linkedRow ? linkedRow[key] : null
-            if (a == null && b == null) return null
-            return (a || 0) + (b || 0)
+            var vals = [selected[key]].concat(linkedRows.map(function (r) { return r[key] }))
+            if (vals.every(function (v) { return v == null })) return null
+            return vals.reduce(function (s, v) { return s + (v || 0) }, 0)
           }
           function paxOf(row) {
             return row.pax != null ? row.pax : (row.total_plates != null && row.complementary_plates != null ? row.total_plates - row.complementary_plates : null)
           }
           var mergedPax = (function () {
-            var a = paxOf(selected), b = linkedRow ? paxOf(linkedRow) : null
-            if (a == null && b == null) return null
-            return (a || 0) + (b || 0)
+            var vals = [paxOf(selected)].concat(linkedRows.map(paxOf))
+            if (vals.every(function (v) { return v == null })) return null
+            return vals.reduce(function (s, v) { return s + (v || 0) }, 0)
           })()
           var mergedTotalPlates = mergedSum('total_plates')
           // Whole-contract plate quota for the print statement specifically --
@@ -2419,7 +2466,7 @@ function ContractList({ profile, deepLinkContractId }) {
             var rowsForQuota = (selectedGroupRows && selectedGroupRows.length > 0) ? selectedGroupRows : [selected]
             var sum = null
             rowsForQuota.forEach(function (r) { if (r.total_plates != null) sum = (sum || 0) + Number(r.total_plates) })
-            if (linkedRow && linkedRow.total_plates != null) sum = (sum || 0) + Number(linkedRow.total_plates)
+            linkedRows.forEach(function (r) { if (r.total_plates != null) sum = (sum || 0) + Number(r.total_plates) })
             return sum
           })()
           var mergedComplementary = mergedSum('complementary_plates')
@@ -2458,10 +2505,10 @@ function ContractList({ profile, deepLinkContractId }) {
               // filters happened to have loaded) so it's never short a
               // function the same way the Balance box above isn't.
               var addonGroupsList = [].concat(selectedAddons ? (selectedAddons.Decor || []) : [], selectedAddons ? (selectedAddons.Entertainment || []) : [])
-              // A linked Venue sibling pools its own collections in here the
-              // exact same way an add-on contract does -- poolIdsFor doesn't
-              // care what department it's given.
-              if (selectedLinkedVenue) addonGroupsList = addonGroupsList.concat([selectedLinkedVenue])
+              // Every linked Venue sibling pools its own collections in here
+              // the exact same way an add-on contract does -- poolIdsFor
+              // doesn't care what department it's given.
+              addonGroupsList = addonGroupsList.concat(selectedLinkedVenues)
               var poolIdsNested = await Promise.all(
                 [poolIdsFor(selected.contract_no, selected.department, selected.id)]
                   .concat(addonGroupsList.map(function (g) { var a = g.rows[0]; return poolIdsFor(a.contract_no, a.department, a.id) }))
@@ -2550,7 +2597,7 @@ function ContractList({ profile, deepLinkContractId }) {
               // showed Settled: the gap matched a cash collection landing
               // between the two reads almost paisa-for-paisa).
               var addonPrimariesForBalance = [].concat(selectedAddons ? (selectedAddons.Decor || []) : [], selectedAddons ? (selectedAddons.Entertainment || []) : []).map(function (g) { return g.rows[0] })
-              if (selectedLinkedVenue) addonPrimariesForBalance = addonPrimariesForBalance.concat([selectedLinkedVenue.rows[0]])
+              addonPrimariesForBalance = addonPrimariesForBalance.concat(selectedLinkedVenues.map(function (lv) { return lv.rows[0] }))
               var balance = (addonPrimariesForBalance.length > 0
                 ? await fetchConsolidatedContractBalance([selected].concat(addonPrimariesForBalance)).then(function (r) { return r && r.total })
                 : await fetchContractBalanceSummary(selected.id)) || liveBalance
@@ -2559,15 +2606,20 @@ function ContractList({ profile, deepLinkContractId }) {
               var venueTax = Number(selected.tax_amount_paise || 0)
               var decor = addonPkgTax('Decor')
               var ent = addonPkgTax('Entertainment')
-              var linkedVenueRow = selectedLinkedVenue ? selectedLinkedVenue.rows[0] : null
               // Same net_amount_paise-fallback / tax-only-when-total rule as
               // the on-screen linkedTrue (and decor/ent above) -- so a
               // linked contract with no Deal Amount entered at all agrees
               // between print and screen instead of the print alone showing
-              // a bare 0 + its tax.
-              var linkedPkgFromTotal = linkedVenueRow && linkedVenueRow.total_amount_paise > 0
-              var linkedPkg = linkedVenueRow ? (linkedPkgFromTotal ? linkedVenueRow.total_amount_paise : (linkedVenueRow.net_amount_paise || 0)) * (linkedVenueRow.lms_full_value ? 1 : 2) : 0
-              var linkedTax = linkedPkgFromTotal ? Number(linkedVenueRow.tax_amount_paise || 0) : 0
+              // a bare 0 + its tax. One entry per linked Venue sibling.
+              var linkedVenueCalcs = selectedLinkedVenues.map(function (lv) {
+                var row = lv.rows[0]
+                var pkgFromTotal = row.total_amount_paise > 0
+                var pkg = (pkgFromTotal ? row.total_amount_paise : (row.net_amount_paise || 0)) * (row.lms_full_value ? 1 : 2)
+                var tax = pkgFromTotal ? Number(row.tax_amount_paise || 0) : 0
+                return { row: row, pkg: pkg, tax: tax }
+              })
+              var linkedPkg = linkedVenueCalcs.reduce(function (s, c) { return s + c.pkg }, 0)
+              var linkedTax = linkedVenueCalcs.reduce(function (s, c) { return s + c.tax }, 0)
               // decor.pkg/ent.pkg are already scaled per row inside
               // addonPkgTax -- no second *2 here.
               var totalDealPaise = venuePkg + venueTax + decor.pkg + decor.tax + ent.pkg + ent.tax + linkedPkg + linkedTax + functionAddonsTotalPaise
@@ -2599,7 +2651,9 @@ function ContractList({ profile, deepLinkContractId }) {
               }]
               if (decor.pkg > 0) packageLines.push({ label: 'Add-on Decor package', pkgPaise: decor.pkg, taxPaise: decor.tax })
               if (ent.pkg > 0) packageLines.push({ label: 'Add-on Entertainment package', pkgPaise: ent.pkg, taxPaise: ent.tax })
-              if (linkedVenueRow) packageLines.push({ label: 'Linked Venue contract #' + linkedVenueRow.contract_no + ' package', pkgPaise: linkedPkg, taxPaise: linkedTax })
+              linkedVenueCalcs.forEach(function (c) {
+                packageLines.push({ label: 'Linked Venue contract #' + c.row.contract_no + ' package', pkgPaise: c.pkg, taxPaise: c.tax })
+              })
 
               // LMS's own per-department split of this Venue contract's total
               // (Menu rate/Venue rental/Venue+Menu/Decor amount/Entertainment
@@ -2610,13 +2664,14 @@ function ContractList({ profile, deepLinkContractId }) {
               // scale (see the comment above this block), so doubled here,
               // UNLESS lms_full_value says otherwise. mergedVenueRental/etc.
               // (mergedSum, above) are the RAW merged sum of selected's and
-              // the linked Venue sibling's own figures -- each side needs its
-              // OWN row's lms_full_value applied before summing, since the
-              // two linked contracts can disagree on it.
+              // every linked Venue sibling's own figures -- each side needs
+              // its OWN row's lms_full_value applied before summing, since
+              // the linked contracts can disagree on it.
               function mergedMoneyTrue(key) {
-                var a = selected[key], b = linkedRow ? linkedRow[key] : null
-                if (a == null && b == null) return null
-                return (a || 0) * (selected.lms_full_value ? 1 : 2) + (linkedRow ? (b || 0) * (linkedRow.lms_full_value ? 1 : 2) : 0)
+                var vals = [selected[key]].concat(linkedRows.map(function (r) { return r[key] }))
+                if (vals.every(function (v) { return v == null })) return null
+                return (selected[key] || 0) * (selected.lms_full_value ? 1 : 2)
+                  + linkedRows.reduce(function (s, r) { return s + (r[key] || 0) * (r.lms_full_value ? 1 : 2) }, 0)
               }
               var packageBreakdown = [
                 ['Menu rate', selected.menu_rate_paise > 0 ? selected.menu_rate_paise * (selected.lms_full_value ? 1 : 2) : null],
@@ -2685,24 +2740,25 @@ function ContractList({ profile, deepLinkContractId }) {
                   })
                 })
               })
-              // A linked Venue sibling prints on this same page, the same
-              // card shape as an add-on -- it's a real contract in its own
-              // right (own package, own functions), not folded line-by-line
-              // into the primary's own package breakdown above.
-              if (linkedVenueRow) {
+              // Every linked Venue sibling prints on this same page, the
+              // same card shape as an add-on -- each is a real contract in
+              // its own right (own package, own functions), not folded
+              // line-by-line into the primary's own package breakdown above.
+              linkedVenueCalcs.forEach(function (c, ci) {
+                var lvRows = selectedLinkedVenues[ci].rows
                 addonContracts.push({
                   chipLabel: 'Linked Venue',
                   department: 'Venue',
-                  contractNo: linkedVenueRow.contract_no || '—',
-                  contractDate: linkedVenueRow.contract_date ? formatDate(linkedVenueRow.contract_date) : '—',
-                  functionDate: linkedVenueRow.function_date ? formatDate(linkedVenueRow.function_date) : '—',
-                  session: linkedVenueRow.session || '—',
-                  pkgPaise: linkedPkg,
-                  taxPaise: linkedTax,
-                  functions: selectedLinkedVenue.rows.length > 1 ? rowsToFunctions(selectedLinkedVenue.rows) : null,
-                  salesperson: salespersonOf(linkedVenueRow),
+                  contractNo: c.row.contract_no || '—',
+                  contractDate: c.row.contract_date ? formatDate(c.row.contract_date) : '—',
+                  functionDate: c.row.function_date ? formatDate(c.row.function_date) : '—',
+                  session: c.row.session || '—',
+                  pkgPaise: c.pkg,
+                  taxPaise: c.tax,
+                  functions: lvRows.length > 1 ? rowsToFunctions(lvRows) : null,
+                  salesperson: salespersonOf(c.row),
                 })
-              }
+              })
               // Decor/Entertainment are the only real "add-on contract" types
               // this app folds under a Venue (or, for outdoor work with no
               // Venue contract, a Decor/Entertainment anchor) -- Catering is
@@ -2811,7 +2867,7 @@ function ContractList({ profile, deepLinkContractId }) {
                   if (a.contract_no) lmsTargets.push({ contractNo: a.contract_no, department: dept })
                 })
               })
-              if (linkedVenueRow && linkedVenueRow.contract_no) lmsTargets.push({ contractNo: linkedVenueRow.contract_no, department: 'Venue' })
+              linkedVenueCalcs.forEach(function (c) { if (c.row.contract_no) lmsTargets.push({ contractNo: c.row.contract_no, department: 'Venue' }) })
               var lmsRowsNested = await Promise.all(lmsTargets.map(function (t) { return fetchLmsRows(t.contractNo, t.department) }))
               var lmsRows = [].concat.apply([], lmsRowsNested)
               // LMS reports cash at the same hidden ÷10 scale as everywhere
@@ -3246,19 +3302,20 @@ function ContractList({ profile, deepLinkContractId }) {
               })
             })}
 
-            {/* Linked Venue — a second, genuinely separate real Venue
+            {/* Linked Venue — every OTHER genuinely separate real Venue
                 contract manually linked to this one (fn_link_venue_contracts,
                 see the fold pass in ContractList.jsx), not an add-on under
                 it. Same card shape as the Add-on Decor/Ent cards above, with
                 that contract's own Venue fields instead (it can be, and
-                often is, an entirely different venue). */}
-            {selectedLinkedVenue && (function () {
-              var a = selectedLinkedVenue.rows[0]
+                often is, an entirely different venue). One card per linked
+                secondary -- a primary can now have any number of them. */}
+            {selectedLinkedVenues.map(function (linkedVenue) { return (function () {
+              var a = linkedVenue.rows[0]
               var pkgFromTotal = a.total_amount_paise > 0
               var pkgRaw = pkgFromTotal ? a.total_amount_paise : a.net_amount_paise
               var pkg = pkgFromTotal && pkgX2 && !a.lms_full_value ? pkgRaw * 2 : pkgRaw
               return (
-                <div className="rounded-lg border border-slate-200 overflow-hidden">
+                <div key={linkedVenue.key} className="rounded-lg border border-slate-200 overflow-hidden">
                   <div className="flex items-center justify-between gap-3 px-3 py-2 bg-slate-50 border-b border-slate-200">
                     <span className="inline-flex items-center gap-2">
                       <Badge color="blue">Linked Venue</Badge>
@@ -3342,7 +3399,7 @@ function ContractList({ profile, deepLinkContractId }) {
                   </div>
                 </div>
               )
-            })()}
+            })() })}
 
             {/* Function Add-ons — simple line-item charges tagged to one
                 specific function via Events.jsx (not a whole separate Decor/
@@ -3433,17 +3490,18 @@ function ContractList({ profile, deepLinkContractId }) {
                   var ent = addonPkgTax('Entertainment')
                   var hasDecorAddon = ((selectedAddons && selectedAddons.Decor) || []).length > 0
                   var hasEntAddon = ((selectedAddons && selectedAddons.Entertainment) || []).length > 0
-                  // Same masked/pkgX2-aware shape as decor/ent above, for the
-                  // linked Venue sibling's own package -- distinct from
+                  // Same masked/pkgX2-aware shape as decor/ent above, for
+                  // every linked Venue sibling's own package -- distinct from
                   // linkedTrue below, which is always fully revealed and
-                  // only ever feeds the Surplus math.
-                  var linkedDisp = selectedLinkedVenue ? (function () {
-                    var a = selectedLinkedVenue.rows[0]
+                  // only ever feeds the Surplus math. One entry per linked
+                  // secondary.
+                  var linkedDispList = selectedLinkedVenues.map(function (lv) {
+                    var a = lv.rows[0]
                     var pkgFromTotal = a.total_amount_paise > 0
                     var pkgRaw = pkgFromTotal ? a.total_amount_paise : (a.net_amount_paise || 0)
                     var pkg = pkgFromTotal && pkgX2 && !a.lms_full_value ? pkgRaw * 2 : pkgRaw
-                    return { pkg: pkg, tax: pkgFromTotal ? Number(a.tax_amount_paise || 0) : 0 }
-                  })() : null
+                    return { contractNo: a.contract_no, pkg: pkg, tax: pkgFromTotal ? Number(a.tax_amount_paise || 0) : 0 }
+                  })
                   // Tax is an agreed-bank item, not its own collection channel
                   // -- clubbed into Pending bank here rather than shown as a
                   // separate Pending tax line (effective agreed bank = agreed
@@ -3501,20 +3559,20 @@ function ContractList({ profile, deepLinkContractId }) {
                     })
                     return { pkg: pkg, tax: tax }
                   })()
-                  // A linked Venue sibling's own package pools into the
+                  // Every linked Venue sibling's own package pools into the
                   // deal total the same way the print export already does
                   // (totalDealPaise there) -- without this, liveBalance
                   // above (which DOES already pool its collections, see the
                   // balance effect) made it look like money had been
                   // collected with nothing to show for it, a false "Surplus"
-                  // warning the moment the linked contract had any money in.
-                  var linkedTrue = selectedLinkedVenue ? (function () {
-                    var a = selectedLinkedVenue.rows[0]
+                  // warning the moment a linked contract had any money in.
+                  var linkedTrue = selectedLinkedVenues.reduce(function (acc, lv) {
+                    var a = lv.rows[0]
                     var pkgFromTotal = a.total_amount_paise > 0
                     var pkg = (pkgFromTotal ? a.total_amount_paise : (a.net_amount_paise || 0)) * (a.lms_full_value ? 1 : 2)
                     var tax = pkgFromTotal ? Number(a.tax_amount_paise || 0) : 0
-                    return { pkg: pkg, tax: tax }
-                  })() : { pkg: 0, tax: 0 }
+                    return { pkg: acc.pkg + pkg, tax: acc.tax + tax }
+                  }, { pkg: 0, tax: 0 })
                   var trueTotalDealPaise = (venuePkg * (selected.lms_full_value ? 1 : 2)) + venueTax + decorTrue.pkg + decorTrue.tax + entTrue.pkg + entTrue.tax + linkedTrue.pkg + linkedTrue.tax + functionAddonsTotalPaise
                   var trueTotalCollectedPaise = Number(liveBalance.collected_cash_paise || 0) * 10 + Number(liveBalance.collected_bank_paise || 0)
                   var surplusVsPackage = trueTotalCollectedPaise > trueTotalDealPaise ? trueTotalCollectedPaise - trueTotalDealPaise : 0
@@ -3543,16 +3601,18 @@ function ContractList({ profile, deepLinkContractId }) {
                       {hasEntAddon && (
                         <div className="flex justify-between"><span className="text-gray-500">Add-on Entertainment package</span>{pkgCell(ent.pkg, ent.tax)}</div>
                       )}
-                      {linkedDisp && (
-                        <div className="flex justify-between"><span className="text-gray-500">Linked Venue package (#{selectedLinkedVenue.rows[0].contract_no})</span>{pkgCell(linkedDisp.pkg, linkedDisp.tax)}</div>
-                      )}
+                      {linkedDispList.map(function (ld) {
+                        return (
+                          <div key={ld.contractNo} className="flex justify-between"><span className="text-gray-500">Linked Venue package (#{ld.contractNo})</span>{pkgCell(ld.pkg, ld.tax)}</div>
+                        )
+                      })}
                       {functionAddonsTotalPaise !== 0 && (
                         <div className="flex justify-between"><span className="text-gray-500">Function Add-ons ({functionAddons.length})</span><span className="font-medium text-gray-800">{formatPaise(functionAddonsTotalPaise)}</span></div>
                       )}
-                      {(hasDecorAddon || hasEntAddon || linkedDisp || functionAddonsTotalPaise !== 0) && (
+                      {(hasDecorAddon || hasEntAddon || linkedDispList.length > 0 || functionAddonsTotalPaise !== 0) && (
                         <div className="flex justify-between pt-1 border-t border-gray-200">
                           <span className="text-gray-700 font-semibold">Total Deal</span>
-                          <span className="font-bold text-gray-900">{formatPaise(venuePkg + venueTax + decor.pkg + decor.tax + ent.pkg + ent.tax + (linkedDisp ? linkedDisp.pkg + linkedDisp.tax : 0) + functionAddonsTotalPaise)}</span>
+                          <span className="font-bold text-gray-900">{formatPaise(venuePkg + venueTax + decor.pkg + decor.tax + ent.pkg + ent.tax + linkedDispList.reduce(function (s, ld) { return s + ld.pkg + ld.tax }, 0) + functionAddonsTotalPaise)}</span>
                         </div>
                       )}
                       <div className="flex justify-between pt-1 border-t border-gray-200"><span className="text-gray-500">Advance received — cash</span><span className="font-medium text-gray-800">{formatPaise(liveBalance.collected_cash_paise)}</span></div>
