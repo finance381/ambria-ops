@@ -12,7 +12,7 @@ import EnteredMark from '../../components/ui/EnteredMark'
 import Icon from '../../components/ui/Icon'
 import EventLedger from '../expenses/EventLedger'
 import EventDatePicker from '../../components/ui/EventDatePicker'
-import { fetchContractBalanceSummary, fetchConsolidatedContractBalance, fetchContractBalancesBatch, fetchLmsCollected, fetchLmsCollectedCached, fetchLmsCollectedBulkMap, lmsBulkLookup, settleAcrossChannels, isLmsRowCancelled, reconcileFunctionAddons } from '../../lib/contractBalance'
+import { fetchContractBalanceSummary, fetchConsolidatedContractBalance, fetchContractBalancesBatch, fetchLmsCollected, fetchLmsCollectedCached, fetchLmsCollectedBulkMap, lmsBulkLookup, settleAcrossChannels, isLmsRowCancelled, reconcileFunctionAddons, reconciledDueDisplay } from '../../lib/contractBalance'
 // LMS answers: the shared 30-min cache in lib/contractBalance (the detail
 // view reads the same one, so a contract checked here opens instantly)
 var cachedLmsCollected = fetchLmsCollectedCached
@@ -50,22 +50,6 @@ var DEPT_BADGE = {
   Decor: 'bg-purple-100 text-purple-700',
   Catering: 'bg-amber-100 text-amber-700',
   Entertainment: 'bg-pink-100 text-pink-700',
-}
-
-// A live, reconciled balance (fn_event_group_balance-backed, same shape
-// fetchContractBalanceSummary/fetchContractBalancesBatch return) turned into
-// one true-scale settled/due/surplus figure for the list's own Balance
-// column. Thin wrapper around reconcileFunctionAddons (lib/contractBalance.js)
-// -- the one shared place this math lives now, used by the list here, the
-// detail view's Settled badge, its own Balance box breakdown, and the print
-// statement, after those each grew their own near-duplicate copy of it (see
-// reconcileFunctionAddons' own comment for the live mismatches that caused).
-function reconciledDueDisplay(lb, functionAddonsTotalPaise) {
-  var r = reconcileFunctionAddons(lb, functionAddonsTotalPaise)
-  if (!r) return null
-  if (r.totalPendingPaise > 0) return { settled: false, amountPaise: r.totalPendingPaise, label: 'due' }
-  if (r.pendingBankPaise <= 0 && r.surplusPaise > 0) return { settled: false, amountPaise: r.surplusPaise, label: 'surplus' }
-  return { settled: true }
 }
 
 var CONTRACT_SELECT = 'id, lms_event_id, contract_no, contract_date, function_date, department, contract_type, ' +

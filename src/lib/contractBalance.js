@@ -204,6 +204,21 @@ export function reconcileFunctionAddons(lb, functionAddonsTotalPaise) {
   }
 }
 
+// A live, reconciled balance (fetchContractBalanceSummary/
+// fetchContractBalancesBatch/fetchConsolidatedContractBalance's own `total`
+// all share this shape) turned into one true-scale settled/due/surplus
+// figure -- one place every screen that shows a quick settled/due/surplus
+// read calls, instead of each growing its own near-duplicate copy of this
+// same three-way split (see reconcileFunctionAddons' own comment for the
+// live mismatches that caused, the first time around).
+export function reconciledDueDisplay(lb, functionAddonsTotalPaise) {
+  var r = reconcileFunctionAddons(lb, functionAddonsTotalPaise)
+  if (!r) return null
+  if (r.totalPendingPaise > 0) return { settled: false, amountPaise: r.totalPendingPaise, label: 'due' }
+  if (r.pendingBankPaise <= 0 && r.surplusPaise > 0) return { settled: false, amountPaise: r.surplusPaise, label: 'surplus' }
+  return { settled: true }
+}
+
 // What LMS itself has collected on one contract (payments made outside
 // Ambria Ops' wallet). Cash comes back on the hidden ÷10 scale already (the
 // edge function converts it), bank in full. null when LMS can't be reached.
@@ -431,7 +446,7 @@ function reconcileOneContract(loaded) {
   }
 }
 
-function sumBalances(list) {
+export function sumBalances(list) {
   var keys = ['agreed_cash_paise', 'agreed_bank_paise', 'tax_amount_paise', 'collected_cash_paise',
     'collected_bank_paise', 'pending_cash_paise', 'pending_bank_paise', 'pending_tax_paise', 'spent_paise']
   var out = {}

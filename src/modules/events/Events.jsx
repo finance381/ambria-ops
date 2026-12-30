@@ -1,6 +1,7 @@
 import SmartSelect from '../../components/ui/SmartSelect'
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { supabase, getImageUrl, fetchAll } from '../../lib/supabase'
+import { fetchContractBalancesBatch, fetchConsolidatedContractBalance, fetchLmsCollectedCached, settleAcrossChannels, sumBalances, reconciledDueDisplay } from '../../lib/contractBalance'
 import { prepUpload, uploadWithRetry } from '../../lib/uploadHelper'
 import ImageLightbox from '../../components/ui/ImageLightbox'
 import { fetchPickableDepartments } from '../../lib/departments'
@@ -116,6 +117,18 @@ function Events({ profile }) {
   var [filtersOpen, setFiltersOpen] = useState(false)
   var [extraPlateSummary, setExtraPlateSummary] = useState(null)
   var [linkedProjects, setLinkedProjects] = useState([])
+  // Past Events' own Balance status chip -- group.id -> reconciledDueDisplay
+  // result (ContractList.jsx's own live-reconciled settled/due/surplus read,
+  // same function, not a re-implementation). Absent or null both mean
+  // "nothing to show yet" (still loading, or a contract in the group
+  // couldn't be read) -- the chip stays hidden either way rather than ever
+  // guessing.
+  var [groupBalances, setGroupBalances] = useState({})
+  // Bumped whenever the underlying money could have changed -- a fresh
+  // loadEvents (including the silent post-sync one on mount) or a Function
+  // Add-on save/delete -- so the balance effect below re-runs even when
+  // pagedIdsKey itself (just the visible groups' ids) hasn't changed.
+  var [balanceRefresh, setBalanceRefresh] = useState(0)
   // Function Add-on: a simple line-item charge tagged to one function (not a
   // whole separate Decor/Entertainment contract) -- ContractList.jsx folds
   // these into that contract's Total Deal/collection needed the same way it
@@ -398,6 +411,7 @@ function Events({ profile }) {
       setAddonModalOpen(false)
       resetAddonForm()
       loadFunctionAddons(selectedFunction.id)
+      setBalanceRefresh(function (n) { return n + 1 })
       return
     }
 
@@ -437,6 +451,7 @@ function Events({ profile }) {
     }
     setAddonSaving(false)
     loadFunctionAddons(selectedFunction.id)
+    setBalanceRefresh(function (n) { return n + 1 })
     if (failed.length > 0) {
       setPendingAddons(failed.map(function (f) { return f.item }))
       setAddonName(''); setAddonQty(''); setAddonRate(''); setAddonAmount(''); setAddonDesc('')
@@ -464,6 +479,7 @@ function Events({ profile }) {
     if (res.error) { setDeleteAddonError(res.error.message || 'Could not remove'); return }
     setFunctionAddons(function (prev) { return prev.filter(function (x) { return x.id !== deletingAddon.id }) })
     setDeletingAddon(null)
+    setBalanceRefresh(function (n) { return n + 1 })
   }
 
   useEffect(function () {
@@ -508,7 +524,7 @@ function Events({ profile }) {
     var ticket = ++loadEventsReqRef.current
     var eventsQuery = supabase
       .from('events_safe')
-      .select('id, lms_event_id, contract_no, contract_date, function_date, department, contract_type, venue_name, location, contact_person, contact_number, event_name, client_name, session, catering, total_plates, complementary_plates, extra_plates_charge, balance_received, balance_bank, balance_amount, status, synced_at, created_user_name, is_tentative, pax, function_type, merged_into_id')
+      .select('id, lms_event_id, contract_no, contract_date, function_date, department, contract_type, venue_name, location, contact_person, contact_number, event_name, client_name, session, catering, total_plates, complementary_plates, extra_plates_charge, balance_received, balance_bank, balance_amount, status, synced_at, created_user_name, is_tentative, pax, function_type, merged_into_id, lms_cancelled_at, total_amount_paise, net_amount_paise, agreed_cash_paise, lms_full_value')
       .is('merged_into_id', null)
       .order('function_date', { ascending: false })
     if (dateFrom) eventsQuery = eventsQuery.gte('function_date', dateFrom)
@@ -520,6 +536,7 @@ function Events({ profile }) {
       if (loadEventsReqRef.current !== ticket) return
       setDepartments(deptRes.data || [])
       setEvents(eventsRows || [])
+      setBalanceRefresh(function (n) { return n + 1 })
     } catch (e) {
       console.error('EVENTS_LOAD_FAIL', e)
       if (loadEventsReqRef.current === ticket) setEvents([])
@@ -634,6 +651,191 @@ function Events({ profile }) {
   var totalPages = Math.ceil(filtered.length / perPage)
   var paged = filtered.slice((page - 1) * perPage, page * perPage)
   var eventsFilterCount = [venueFilter, deptFilter, salesFilter, tentativeFilter, dateFrom, dateTo].filter(Boolean).length
+
+  // The Balance chip's live-reconciled figure, same three stages and same
+  // functions ContractList.jsx's own listBalances effect uses for its
+  // Balance column -- not a re-implementation, just applied over a group
+  // here instead of a single contract row there:
+  //   1. fetchContractBalancesBatch (Ops-only, cheap -- one round trip for
+  //      every distinct contract on the page) paints every group right away.
+  //   2. A group spanning 2+ distinct contracts (e.g. Venue + Decor under
+  //      the same client/date) gets fetchConsolidatedContractBalance instead
+  //      -- stage 1 nets each contract SEPARATELY and would miss a real
+  //      surplus on one contract covering a shortfall on another in the
+  //      same deal (and folds in LMS's own payment history for free, same
+  //      as stage 3 below does explicitly).
+  //   3. Every other group stage 1 still called due gets topped up with
+  //      LMS's own payment history before the status is treated as final --
+  //      stage 1 is Ambria Ops' own money only, so a contract collected
+  //      straight through LMS would otherwise show Pending forever.
+  // Tentative/not-yet-synced contracts are excluded from all of this (see
+  // distinctContractsOf) -- they have no real balance to reconcile yet, and
+  // treating a missing figure as 0 would falsely read as Settled.
+  var pagedIdsKey = paged.map(function (g) { return g.id }).join(',')
+  useEffect(function () {
+    if (!isAdmin) return
+    var cancelled = false
+
+    function distinctContractsOf(g) {
+      var seen = {}
+      var out = []
+      g.functions.forEach(function (f) {
+        if (f.is_tentative) return
+        var key = (f.department || '') + '|' + (f.contract_no || f.id)
+        if (seen[key]) return
+        seen[key] = true
+        out.push(f)
+      })
+      return out
+    }
+
+    var contractsByGroupId = {}
+    var groupsToShow = paged.filter(function (g) {
+      var list = distinctContractsOf(g)
+      if (list.length === 0) return false
+      contractsByGroupId[g.id] = list
+      return true
+    })
+    if (groupsToShow.length === 0) { setGroupBalances({}); return }
+
+    var allContracts = []
+    groupsToShow.forEach(function (g) {
+      contractsByGroupId[g.id].forEach(function (f) { allContracts.push({ id: f.id, contract_no: f.contract_no, department: f.department }) })
+    })
+
+    // Function Add-ons pool -- every function under each distinct contract,
+    // fetched fresh by contract_no (not read off group.functions, which only
+    // ever holds whatever the list's own search/date/dept filters happened
+    // to load) -- same reasoning ContractList.jsx's own listBalances effect
+    // already follows.
+    var nos = []
+    allContracts.forEach(function (c) { if (c.contract_no && nos.indexOf(c.contract_no) === -1) nos.push(c.contract_no) })
+    var poolP = nos.length === 0 ? Promise.resolve({ data: [] })
+      : supabase.from('events').select('id, contract_no, department').in('contract_no', nos).is('merged_into_id', null)
+
+    Promise.all([fetchContractBalancesBatch(allContracts), poolP]).then(function (res) {
+      if (cancelled) return
+      var batchResults = res[0]
+      var balByContractId = {}
+      allContracts.forEach(function (c, i) { balByContractId[c.id] = batchResults[i] })
+
+      var poolByKey = {}
+      ;(res[1].data || []).forEach(function (e) {
+        var key = e.contract_no + '|' + e.department
+        ;(poolByKey[key] = poolByKey[key] || []).push(e.id)
+      })
+      var poolIdsByContractId = {}
+      var addonEventIds = []
+      allContracts.forEach(function (c) {
+        var key = c.contract_no + '|' + c.department
+        var ids = (c.contract_no && poolByKey[key] && poolByKey[key].length > 0) ? poolByKey[key] : [c.id]
+        poolIdsByContractId[c.id] = ids
+        ids.forEach(function (id) { if (addonEventIds.indexOf(id) === -1) addonEventIds.push(id) })
+      })
+
+      var addonsP = addonEventIds.length === 0 ? Promise.resolve({ data: [] })
+        : supabase.from('event_addons').select('event_id, amount_paise').in('event_id', addonEventIds).is('deleted_at', null)
+
+      addonsP.then(function (addonRes) {
+        if (cancelled) return
+        var addonTotalByEventId = {}
+        ;(addonRes.data || []).forEach(function (a) { addonTotalByEventId[a.event_id] = (addonTotalByEventId[a.event_id] || 0) + Number(a.amount_paise || 0) })
+
+        // Stage 1 -- cheap Ops-only balance, summed across each group's own
+        // distinct contracts, painted right away. A contract the batch
+        // couldn't read at all leaves the whole group unknown (hidden)
+        // rather than silently treating a missing figure as 0.
+        var next = {}
+        var groupAddonsTotal = {}
+        groupsToShow.forEach(function (g) {
+          var list = contractsByGroupId[g.id]
+          var bals = list.map(function (f) { return balByContractId[f.id] })
+          // Computed before the missing-balance check below -- stage 2/3 both
+          // read groupAddonsTotal even for a group stage 1 couldn't fully
+          // resolve, and a group with an add-on due but an unreadable
+          // contract balance must not silently net the add-on against 0.
+          var addonsTotal = 0
+          list.forEach(function (f) { (poolIdsByContractId[f.id] || [f.id]).forEach(function (eid) { addonsTotal += addonTotalByEventId[eid] || 0 }) })
+          groupAddonsTotal[g.id] = addonsTotal
+          if (bals.some(function (b) { return !b })) { next[g.id] = null; return }
+          next[g.id] = reconciledDueDisplay(sumBalances(bals), addonsTotal)
+        })
+        setGroupBalances(function (prev) { return Object.assign({}, prev, next) })
+
+        // Stage 2 -- multi-contract groups get the fully consolidated (and
+        // LMS-reconciled) figure instead of stage 1's per-contract netting.
+        var multiContractGroups = groupsToShow.filter(function (g) { return contractsByGroupId[g.id].length > 1 })
+        var consolidatedOkIds = {}
+        var consolidatedReady = multiContractGroups.length === 0 ? Promise.resolve() : Promise.all(multiContractGroups.map(function (g) {
+          // Pass the full row, not just id/contract_no/department -- when a
+          // contract's own pool re-query inside fetchConsolidatedContractBalance
+          // errors or comes back empty, it falls back to treating this very
+          // object as the contract's only row, and deriving its agreed-cash
+          // target needs total_amount_paise/net_amount_paise/lms_full_value
+          // from it (a thin id-only object would silently derive Rs 0 owed).
+          var primaries = contractsByGroupId[g.id].map(function (f) {
+            return {
+              id: f.id, contract_no: f.contract_no, department: f.department,
+              lms_cancelled_at: f.lms_cancelled_at, total_amount_paise: f.total_amount_paise,
+              net_amount_paise: f.net_amount_paise, agreed_cash_paise: f.agreed_cash_paise,
+              lms_full_value: f.lms_full_value,
+            }
+          })
+          return fetchConsolidatedContractBalance(primaries).then(function (r) {
+            // A result missing even one of this group's contracts is worse
+            // than stage 1's own figure (which already hides the group
+            // entirely when a contract can't be read) -- better to keep
+            // stage 1's figure than show a confidently wrong partial total.
+            if (cancelled || !r || r.byContract.length !== primaries.length) return
+            consolidatedOkIds[g.id] = true
+            var d = reconciledDueDisplay(r.total, groupAddonsTotal[g.id] || 0)
+            next[g.id] = d
+            setGroupBalances(function (prev) { var row = {}; row[g.id] = d; return Object.assign({}, prev, row) })
+          }).catch(function () { /* network/LMS hiccup -- this group just keeps its stage-1 figure */ })
+        }))
+
+        // Stage 3 -- every remaining (single-contract) group stage 1 still
+        // called due gets LMS's own payment history folded in before the
+        // status is treated as final.
+        consolidatedReady.then(function () {
+          if (cancelled) return
+          var dueGroups = groupsToShow.filter(function (g) {
+            if (consolidatedOkIds[g.id]) return false
+            var d = next[g.id]
+            return d && !d.settled
+          })
+          if (dueGroups.length === 0) return
+          Promise.all(dueGroups.map(function (g) {
+            var list = contractsByGroupId[g.id]
+            return Promise.all(list.map(function (f) {
+              return f.contract_no ? fetchLmsCollectedCached(f.contract_no, f.department) : Promise.resolve(null)
+            })).then(function (lmsResults) {
+              if (cancelled) return
+              var bals = list.map(function (f, i) {
+                var b = balByContractId[f.id]
+                var lms = lmsResults[i]
+                if (!b || !lms) return b
+                var collCash = Number(b.collected_cash_paise || 0) + Number(lms.cash || 0)
+                var collBank = Number(b.collected_bank_paise || 0) + Number(lms.bank || 0)
+                var pending = settleAcrossChannels(Number(b.agreed_cash_paise || 0), collCash, Number(b.agreed_bank_paise || 0), collBank, Number(b.tax_amount_paise || 0))
+                return Object.assign({}, b, {
+                  collected_cash_paise: collCash, collected_bank_paise: collBank,
+                  pending_cash_paise: pending.pending_cash_paise,
+                  pending_bank_paise: pending.pending_bank_paise,
+                  pending_tax_paise: pending.pending_tax_paise,
+                })
+              })
+              var d = reconciledDueDisplay(sumBalances(bals), groupAddonsTotal[g.id] || 0)
+              setGroupBalances(function (prev) { var row = {}; row[g.id] = d; return Object.assign({}, prev, row) })
+            })
+          }))
+        })
+      })
+    })
+
+    return function () { cancelled = true }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pagedIdsKey, isAdmin, balanceRefresh])
 
   if (loading) {
     return <p className="text-slate-500 text-[13px] text-center py-10">Loading events…</p>
@@ -839,39 +1041,16 @@ function Events({ profile }) {
               </div>
 
               {isAdmin && (function () {
-                // balance_amount is a per-CONTRACT figure, not per-function —
-                // sync-events now correctly keeps a multi-function contract
-                // as separate rows (one per function), but every sibling
-                // still carries the identical contract-level balance. Naively
-                // summing across group.functions would count that one real
-                // balance once per sibling function. Dedupe by department +
-                // contract_no first so distinct contracts (e.g. Venue's and
-                // Catering's own separate balances for the same client) still
-                // add up, but a contract's own balance counts only once.
-                var seenContracts = {}
-                var hasUnknownBalance = false
-                var totalBalance = group.functions.reduce(function (s, f) {
-                  var key = (f.department || '') + '|' + (f.contract_no || f.id)
-                  if (seenContracts[key]) return s
-                  seenContracts[key] = true
-                  // A tentative or not-yet-synced contract has no real
-                  // balance_amount at all (never null-coalesced to 0 here --
-                  // sync-events only ever sets it once LMS has actually
-                  // synced a real figure) -- summing it in as 0 would
-                  // falsely call the whole group "Settled" when it's really
-                  // just unknown.
-                  if (f.balance_amount == null) { hasUnknownBalance = true; return s }
-                  return s + f.balance_amount
-                }, 0)
-                if (hasUnknownBalance) return null
-                // A quick-glance status only -- this reads the same
-                // LMS-synced balance_amount ContractList.jsx stopped
-                // trusting for its own balance display (it can lag a real
-                // collection or a resync by days); see that file's own
-                // comment on reconciledDueDisplay for two confirmed cases
-                // where this field was wrong. Good enough for "does this
-                // need attention," not a figure to collect against.
-                var status = totalBalance === 0 ? 'settled' : totalBalance < 0 ? 'pending' : 'surplus'
+                // Live-reconciled -- same reconciledDueDisplay ContractList.jsx's
+                // own Balance column calls, fed by the pagedIdsKey effect above
+                // (fn_event_group_balance + Function Add-ons + LMS's own payment
+                // history, not the stale LMS-synced balance_amount snapshot this
+                // used to read). Absent or null -- still loading, or a contract
+                // in this group couldn't be read -- shows nothing rather than
+                // guessing.
+                var d = groupBalances[group.id]
+                if (!d) return null
+                var status = d.settled ? 'settled' : d.label === 'surplus' ? 'surplus' : 'pending'
                 var STATUS_STYLE = {
                   settled: 'bg-slate-100 text-slate-600',
                   pending: 'bg-red-50 text-red-600',
