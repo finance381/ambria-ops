@@ -89,18 +89,39 @@ function sectionLabel(doc, FONT, y, text) {
   return y + 5
 }
 
+// A label this wide or past it wraps instead of overflowing the sheet --
+// leaves room for the widest value this statement ever prints (a 7-figure
+// rupee amount + " tax" suffix) right-aligned at PAGE_RIGHT.
+var ROW_LABEL_MAX_WIDTH = PAGE_RIGHT - MARGIN - 44
+var ROW_LINE_HEIGHT = 4.2
+
+// How many lines `label` will wrap to in row() below -- a caller with a
+// free-text label (a Function Add-on's own typed description, unbounded)
+// needs this BEFORE drawing, to reserve enough vertical space via
+// ensureSpace instead of letting a long remark run into whatever's next.
+function rowLineCount(doc, FONT, label) {
+  doc.setFont(FONT, 'normal'); doc.setFontSize(10)
+  return doc.splitTextToSize(String(label), ROW_LABEL_MAX_WIDTH).length
+}
+
 function row(doc, FONT, y, label, value, opts) {
   opts = opts || {}
   doc.setFont(FONT, 'normal'); doc.setFontSize(10); doc.setTextColor(GRAY[0], GRAY[1], GRAY[2])
-  doc.text(label, MARGIN, y)
+  // Wrapped to the space left of the right-aligned value column -- an
+  // unbounded label (a Function Add-on's own typed description, see
+  // confirmed-live "Adjustment for client billing..." remark) used to run
+  // the full page width and print straight through/behind the amount.
+  var lines = doc.splitTextToSize(String(label), ROW_LABEL_MAX_WIDTH)
+  doc.text(lines, MARGIN, y)
   doc.setFont(FONT, opts.bold ? 'bold' : 'normal')
   doc.setFontSize(opts.big ? 12 : 10)
   var color = opts.color || DARK
   doc.setTextColor(color[0], color[1], color[2])
   doc.text(value == null ? '—' : String(value), PAGE_RIGHT, y, { align: 'right' })
+  var extra = (lines.length - 1) * ROW_LINE_HEIGHT
   doc.setDrawColor(238, 240, 243); doc.setLineWidth(0.15)
-  if (!opts.noRule) doc.line(MARGIN, y + 2.2, PAGE_RIGHT, y + 2.2)
-  return y + (opts.tight ? 6 : 7.5)
+  if (!opts.noRule) doc.line(MARGIN, y + 2.2 + extra, PAGE_RIGHT, y + 2.2 + extra)
+  return y + (opts.tight ? 6 : 7.5) + extra
 }
 
 function twoCol(doc, FONT, y, pairs) {
@@ -197,7 +218,7 @@ async function drawOverviewBalancePage(doc, FONT, autoTable, d) {
     y = ensureSpace(doc, FONT, y, 12 + 6 * d.packageBreakdown.length, d)
     y = sectionLabel(doc, FONT, y + 4, 'Package Breakdown (LMS)')
     d.packageBreakdown.forEach(function (it) {
-      y = ensureSpace(doc, FONT, y, 6, d)
+      y = ensureSpace(doc, FONT, y, 6 + (rowLineCount(doc, FONT, it.label) - 1) * ROW_LINE_HEIGHT, d)
       y = row(doc, FONT, y, it.label, fmt(it.amountPaise), { tight: true })
     })
     y += 3
@@ -210,7 +231,7 @@ async function drawOverviewBalancePage(doc, FONT, autoTable, d) {
     y = ensureSpace(doc, FONT, y, 19.5 + 6 * d.addonItems.length, d)
     y = sectionLabel(doc, FONT, y + 4, 'Add-ons')
     d.addonItems.forEach(function (it) {
-      y = ensureSpace(doc, FONT, y, 6, d)
+      y = ensureSpace(doc, FONT, y, 6 + (rowLineCount(doc, FONT, it.label) - 1) * ROW_LINE_HEIGHT, d)
       y = row(doc, FONT, y, it.label, fmt(it.amountPaise), { tight: true })
     })
     y = row(doc, FONT, y, 'Total add-ons', fmt(d.addonItemsTotalPaise), { bold: true, noRule: true })
@@ -228,7 +249,7 @@ async function drawOverviewBalancePage(doc, FONT, autoTable, d) {
     d.functionAddons.forEach(function (it) {
       var qtyRate = it.qty + ' × ' + fmt(it.ratePaise)
       var label = it.name + ' (' + qtyRate + ')' + (it.eventLabel ? ' — ' + it.eventLabel : '') + (it.description ? ' · ' + it.description : '') + (it.addedDate ? ' · added ' + it.addedDate : '')
-      y = ensureSpace(doc, FONT, y, 6, d)
+      y = ensureSpace(doc, FONT, y, 6 + (rowLineCount(doc, FONT, label) - 1) * ROW_LINE_HEIGHT, d)
       y = row(doc, FONT, y, label, fmt(it.amountPaise), { tight: true })
     })
     y = row(doc, FONT, y, 'Total Function Add-ons', fmt(d.functionAddonsTotalPaise), { bold: true, noRule: true })
