@@ -141,9 +141,9 @@ var PAGE_SIZES = [10, 25, 50, 100]
 // so four fields holding chips said nothing about which was which. `note` is
 // the right-hand end of the same line: the number chosen, or, for
 // sub-categories, what the categories above have narrowed it to.
-function FilterField({ label, note, noteTone, children }) {
+function FilterField({ label, note, noteTone, className, children }) {
   return (
-    <div className="min-w-0">
+    <div className={'min-w-0 ' + (className || '')}>
       <div className="flex items-baseline justify-between gap-2 mb-1">
         <span className="text-[10.5px] font-bold uppercase tracking-[0.07em] text-slate-500">{label}</span>
         {note && (
@@ -207,6 +207,11 @@ function InventoryLedger({ profile, deepLinkInventoryItem, onDeepLinkInventoryIt
   // less than the previous one from that same vendor (the same comparison
   // the row's own trend arrow already shows).
   var [trendFilters, setTrendFilters] = useState([])
+  // Against txn_date -- a purchase with no date recorded drops out the
+  // moment either end is set, same as a row missing a vendor already does
+  // under vendorFilters.
+  var [dateFrom, setDateFrom] = useState('')
+  var [dateTo, setDateTo] = useState('')
   var [sortBy, setSortBy] = useState('name')  // name | value_desc | value_asc | rate_desc | rate_asc
   var [showNoHistory, setShowNoHistory] = useState(false)
   var [page, setPage] = useState(0)
@@ -278,7 +283,7 @@ function InventoryLedger({ profile, deepLinkInventoryItem, onDeepLinkInventoryIt
     if (onDeepLinkInventoryItemHandled) onDeepLinkInventoryItemHandled()
   }, [deepLinkInventoryItem, items])
 
-  useEffect(function () { setPage(0) }, [search, catFilters, subCatFilters, sourceFilters, vendorFilters, trendFilters, sortBy, showNoHistory, pageSize])
+  useEffect(function () { setPage(0) }, [search, catFilters, subCatFilters, sourceFilters, vendorFilters, trendFilters, dateFrom, dateTo, sortBy, showNoHistory, pageSize])
 
   // Only the newest load may write, and only the first one blanks the page:
   // a realtime refresh redraws in place instead of flashing "Loading...".
@@ -408,9 +413,34 @@ function InventoryLedger({ profile, deepLinkInventoryItem, onDeepLinkInventoryIt
     })
   }
 
+  // No range set -> everything passes. Otherwise a row with no txn_date
+  // can't be said to fall inside a range, so it's excluded rather than
+  // silently counted either way.
+  function inDateRange(d) {
+    if (!dateFrom && !dateTo) return true
+    if (!d) return false
+    if (dateFrom && d < dateFrom) return false
+    if (dateTo && d > dateTo) return false
+    return true
+  }
+
+  // Every spend/rate figure below is scoped to this range once it's set --
+  // "all time"/"ever" labels would otherwise keep claiming a figure that's
+  // actually been narrowed, with nothing on screen to say so.
+  var dateRangeLabel = (dateFrom || dateTo) ? (dateFrom ? formatDate(dateFrom) : 'start') + ' – ' + (dateTo ? formatDate(dateTo) : 'now') : null
+
   function aggregateItem(item) {
     var rows = historyByItem[item._key] || []
     if (vendorFilters.length > 0) rows = rows.filter(function (r) { return vendorFilters.indexOf(r.vendor_name) !== -1 })
+    // Trend computed against the full vendor-filtered history BEFORE the
+    // date range trims it further, and sliced to the latest 3 only after --
+    // computeTrend looks up each row's immediate predecessor from the same
+    // vendor; narrowing first can drop that predecessor and make an older
+    // purchase look like a vendor's very first ("New"), when an earlier one
+    // just isn't in view (or in the top 3).
+    var trended = computeTrend(rows)
+    if (dateFrom || dateTo) trended = trended.filter(function (r) { return inDateRange(r.txn_date) })
+    rows = trended
     var vendors = []
     var vendorStats = {}
     var totalSpend = 0
@@ -444,10 +474,10 @@ function InventoryLedger({ profile, deepLinkInventoryItem, onDeepLinkInventoryIt
       if (!cheapest || avg < cheapest.avgRate) cheapest = { vendor: v, avgRate: avg, count: s.count }
     })
     return {
-      vendors: vendors, last3: computeTrend(rows.slice(0, 3)),
+      vendors: vendors, last3: rows.slice(0, 3),
       totalSpend: totalSpend, totalQty: totalQty, qtyByUnit: qtyByUnit, txnCount: rows.length,
       avgRate: avgRate, bestRate: bestRate, cheapest: cheapest,
-      allRows: computeTrend(rows)
+      allRows: rows
     }
   }
 
@@ -505,9 +535,19 @@ function InventoryLedger({ profile, deepLinkInventoryItem, onDeepLinkInventoryIt
         if (!has) return false
       }
       if (trendFilters.length > 0) {
+        // Trend computed on the full vendor-filtered history, same reason as
+        // aggregateItem's own trended/rows split -- then narrowed to the
+        // date range so "latest" means latest WITHIN it, matching what the
+        // row's own trend arrow shows once opened.
         var lastRows = vendorFilters.length > 0 ? rows.filter(function (r) { return vendorFilters.indexOf(r.vendor_name) !== -1 }) : rows
-        var lastTrend = lastRows.length > 0 ? computeTrend(lastRows.slice(0, 3))[0]._trend : null
+        var lastTrended = computeTrend(lastRows)
+        if (dateFrom || dateTo) lastTrended = lastTrended.filter(function (r) { return inDateRange(r.txn_date) })
+        var lastTrend = lastTrended.length > 0 ? lastTrended[0]._trend : null
         if (!lastTrend || trendFilters.indexOf(lastTrend) === -1) return false
+      }
+      if (dateFrom || dateTo) {
+        var dateCandidates = vendorFilters.length > 0 ? rows.filter(function (r) { return vendorFilters.indexOf(r.vendor_name) !== -1 }) : rows
+        if (!dateCandidates.some(function (r) { return inDateRange(r.txn_date) })) return false
       }
       if (q) {
         var hay = (i.name + ' ' + (i.code || '') + ' ' + (i.cat || '') + ' ' + (i.subcat || '')).toLowerCase()
@@ -522,7 +562,8 @@ function InventoryLedger({ profile, deepLinkInventoryItem, onDeepLinkInventoryIt
       }
       return true
     })
-  }, [items, search, catFilters, subCatFilters, sourceFilters, vendorFilters, trendFilters, historyByItem])
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items, search, catFilters, subCatFilters, sourceFilters, vendorFilters, trendFilters, dateFrom, dateTo, historyByItem])
 
   var filteredItems = useMemo(function () {
     if (showNoHistory) return matchesFilters
@@ -574,7 +615,8 @@ function InventoryLedger({ profile, deepLinkInventoryItem, onDeepLinkInventoryIt
   }
 
   var activeFilterCount = (sourceFilters.length > 0 ? 1 : 0) + (catFilters.length > 0 ? 1 : 0) +
-    (subCatFilters.length > 0 ? 1 : 0) + (vendorFilters.length > 0 ? 1 : 0) + (trendFilters.length > 0 ? 1 : 0)
+    (subCatFilters.length > 0 ? 1 : 0) + (vendorFilters.length > 0 ? 1 : 0) + (trendFilters.length > 0 ? 1 : 0) +
+    ((dateFrom || dateTo) ? 1 : 0)
 
   var totalValue = useMemo(function () {
     var sum = 0
@@ -587,10 +629,12 @@ function InventoryLedger({ profile, deepLinkInventoryItem, onDeepLinkInventoryIt
     filteredItems.forEach(function (i) {
       var rows = historyByItem[i._key] || []
       if (vendorFilters.length > 0) rows = rows.filter(function (r) { return vendorFilters.indexOf(r.vendor_name) !== -1 })
+      if (dateFrom || dateTo) rows = rows.filter(function (r) { return inDateRange(r.txn_date) })
       rows.forEach(function (r) { sum += Number(r.amount_paise || 0) })
     })
     return sum
-  }, [filteredItems, historyByItem, vendorFilters])
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filteredItems, historyByItem, vendorFilters, dateFrom, dateTo])
 
   function exportCSV() {
     var esc = function (v) { if (v == null) return ''; var s = String(v); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s }
@@ -710,11 +754,11 @@ function InventoryLedger({ profile, deepLinkInventoryItem, onDeepLinkInventoryIt
       { label: 'Transactions', value: String(agg.txnCount), tone: 'text-slate-900',
         hint: 'Purchases recorded against this item' },
       { label: 'Quantity bought', value: qtyLabel, tone: 'text-slate-900',
-        hint: unitKeys.length > 1 ? 'Kept apart by unit — these cannot be added together' : 'Everything ever bought' },
+        hint: unitKeys.length > 1 ? 'Kept apart by unit — these cannot be added together' : (dateRangeLabel ? 'Bought ' + dateRangeLabel : 'Everything ever bought') },
       { label: 'Avg rate', value: agg.avgRate != null ? formatPaise(agg.avgRate) : '—', tone: 'text-slate-900',
         hint: 'Total spend divided by total quantity' },
       { label: 'Best rate', value: agg.bestRate != null ? formatPaise(agg.bestRate) : '—', tone: 'text-emerald-700',
-        hint: 'The lowest rate ever paid, on any one purchase' },
+        hint: dateRangeLabel ? 'The lowest rate paid, ' + dateRangeLabel : 'The lowest rate ever paid, on any one purchase' },
     ]
 
     // Date | Vendor | Qty | Rate | trend | Amount | Source. The date column
@@ -743,7 +787,7 @@ function InventoryLedger({ profile, deepLinkInventoryItem, onDeepLinkInventoryIt
               </p>
             </div>
             <div className="shrink-0 text-right">
-              <span className={COL_HEAD + ' block'}>Total spend, all time</span>
+              <span className={COL_HEAD + ' block'}>{dateRangeLabel ? 'Total spend, ' + dateRangeLabel : 'Total spend, all time'}</span>
               <span data-notranslate className="block mt-1 font-display text-[22px] font-bold text-slate-900 tabular-nums leading-none tracking-[-0.015em]">
                 {formatPaise(agg.totalSpend)}
               </span>
@@ -786,8 +830,10 @@ function InventoryLedger({ profile, deepLinkInventoryItem, onDeepLinkInventoryIt
         <div className={CARD + ' overflow-hidden'}>
           <div className="flex items-center justify-between gap-3 px-4 py-2.5 bg-slate-50 border-b border-slate-200">
             <span className={COL_HEAD}>Purchase history</span>
-            {vendorFilters.length > 0 && (
-              <span className="text-[11px] font-bold text-indigo-600">Filtered: {vendorFilters.join(', ')}</span>
+            {(vendorFilters.length > 0 || dateRangeLabel) && (
+              <span className="text-[11px] font-bold text-indigo-600">
+                Filtered: {[vendorFilters.length > 0 ? vendorFilters.join(', ') : null, dateRangeLabel].filter(Boolean).join(' · ')}
+              </span>
             )}
           </div>
 
@@ -795,7 +841,7 @@ function InventoryLedger({ profile, deepLinkInventoryItem, onDeepLinkInventoryIt
             <div className="px-4 py-14 text-center">
               <Icon name="cart" size={24} className="mx-auto text-slate-300" />
               <p className="mt-2 text-[13px] font-bold text-slate-600">
-                No purchase history{vendorFilters.length > 0 ? ' for ' + vendorFilters.join(', ') : ''}
+                No purchase history{(vendorFilters.length > 0 || dateRangeLabel) ? ' for ' + [vendorFilters.length > 0 ? vendorFilters.join(', ') : null, dateRangeLabel].filter(Boolean).join(' · ') : ''}
               </p>
             </div>
           ) : (
@@ -952,13 +998,13 @@ function InventoryLedger({ profile, deepLinkInventoryItem, onDeepLinkInventoryIt
             <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-slate-500">Narrow the list</p>
             {activeFilterCount > 0 && (
               <button type="button"
-                onClick={function () { setSourceFilters([]); setCatFilters([]); setSubCatFilters([]); setVendorFilters([]); setTrendFilters([]) }}
+                onClick={function () { setSourceFilters([]); setCatFilters([]); setSubCatFilters([]); setVendorFilters([]); setTrendFilters([]); setDateFrom(''); setDateTo('') }}
                 className="text-[11.5px] font-bold text-rose-600 hover:text-rose-700 transition-colors">
                 Clear all
               </button>
             )}
           </div>
-          <div className="grid grid-cols-1 @2xl:grid-cols-2 @4xl:grid-cols-5 gap-x-2 gap-y-3">
+          <div className="grid grid-cols-1 @2xl:grid-cols-2 @4xl:grid-cols-3 @6xl:grid-cols-7 gap-x-2 gap-y-3">
           {/* Source = the Inventory Master sub-department a category belongs
               to (ADI, CS, KE, ...), one level above Category. Choosing one
               empties Category and Sub-category below it, same reasoning as
@@ -969,7 +1015,7 @@ function InventoryLedger({ profile, deepLinkInventoryItem, onDeepLinkInventoryIt
               items={allSourceSubDepts.map(function (s) { return { value: s, label: s } })}
               values={sourceFilters}
               onChange={function (next) { setSourceFilters(next); setCatFilters([]); setSubCatFilters([]) }}
-              placeholder="All sources" />
+              placeholder="All sources" scrollChips />
           </FilterField>
           {/* Choosing a category empties the sub-categories on purpose — the
               ones that were chosen may not belong to it. Said here, because a
@@ -982,7 +1028,7 @@ function InventoryLedger({ profile, deepLinkInventoryItem, onDeepLinkInventoryIt
               items={allCats.map(function (c) { return { value: c, label: c } })}
               values={catFilters}
               onChange={function (next) { setCatFilters(next); setSubCatFilters([]) }}
-              placeholder={sourceFilters.length > 0 && allCats.length === 0 ? 'None in that source' : 'All categories'} />
+              placeholder={sourceFilters.length > 0 && allCats.length === 0 ? 'None in that source' : 'All categories'} scrollChips />
           </FilterField>
           <FilterField label="Sub-category"
             note={subCatFilters.length > 0 ? subCatFilters.length + ' chosen'
@@ -992,14 +1038,14 @@ function InventoryLedger({ profile, deepLinkInventoryItem, onDeepLinkInventoryIt
               items={allSubCats.map(function (s) { return { value: s, label: s } })}
               values={subCatFilters}
               onChange={setSubCatFilters}
-              placeholder={(catFilters.length > 0 || sourceFilters.length > 0) && allSubCats.length === 0 ? 'None in those categories' : 'All sub-categories'} />
+              placeholder={(catFilters.length > 0 || sourceFilters.length > 0) && allSubCats.length === 0 ? 'None in those categories' : 'All sub-categories'} scrollChips />
           </FilterField>
           <FilterField label="Vendor" note={vendorFilters.length > 0 ? vendorFilters.length + ' chosen' : null}>
             <MultiSearchDropdown
               items={allVendors.map(function (v) { return { value: v, label: v } })}
               values={vendorFilters}
               onChange={setVendorFilters}
-              placeholder="All vendors" />
+              placeholder="All vendors" scrollChips />
           </FilterField>
           {/* Against the previous purchase from that same vendor — the exact
               comparison the row's own trend arrow already shows, just turned
@@ -1009,7 +1055,31 @@ function InventoryLedger({ profile, deepLinkInventoryItem, onDeepLinkInventoryIt
               items={[{ value: 'up', label: '↑ Increased' }, { value: 'down', label: '↓ Decreased' }]}
               values={trendFilters}
               onChange={setTrendFilters}
-              placeholder="Any trend" />
+              placeholder="Any trend" scrollChips />
+          </FilterField>
+          {/* Against txn_date, the date of the purchase itself -- not when it
+              was logged into the system (that's the "Logged ..." line in the
+              detail view, a separate thing on purpose). */}
+          {/* Packs two date inputs into one field -- needs a full two-track
+              width of its own at the widest layout, where every other field
+              is down to a single track (@6xl:grid-cols-7, the other five
+              fields at 1 track each plus this one at 2 = 7). Below that
+              breakpoint the grid is only 3 columns wide, so one track is
+              already generous enough for both inputs side by side. */}
+          <FilterField label="Purchase date" className="@6xl:col-span-2" note={(dateFrom || dateTo) ? 'Set' : null} noteTone={(dateFrom || dateTo) ? 'active' : 'quiet'}>
+            <div className="flex items-center gap-1.5">
+              <input type="date" value={dateFrom} max={dateTo || undefined}
+                onChange={function (e) { setDateFrom(e.target.value) }}
+                aria-label="Purchase date from"
+                style={{ fontSize: '13px' }}
+                className="w-full min-w-0 h-10 px-2 border border-slate-300 rounded-xl bg-white text-slate-700 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20" />
+              <span aria-hidden="true" className="shrink-0 text-slate-300">–</span>
+              <input type="date" value={dateTo} min={dateFrom || undefined}
+                onChange={function (e) { setDateTo(e.target.value) }}
+                aria-label="Purchase date to"
+                style={{ fontSize: '13px' }}
+                className="w-full min-w-0 h-10 px-2 border border-slate-300 rounded-xl bg-white text-slate-700 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20" />
+            </div>
           </FilterField>
           </div>
         </div>
@@ -1033,9 +1103,9 @@ function InventoryLedger({ profile, deepLinkInventoryItem, onDeepLinkInventoryIt
           { icon: 'wallet', tint: 'bg-emerald-50 text-emerald-600', label: 'Stock value',
             value: formatPaise(totalValue),
             hint: 'Quantity on hand multiplied by each item’s master rate' },
-          { icon: 'cart', tint: 'bg-rose-50 text-rose-600', label: 'Spend, all time',
+          { icon: 'cart', tint: 'bg-rose-50 text-rose-600', label: dateRangeLabel ? 'Spend, in range' : 'Spend, all time',
             value: formatPaise(totalSpendFiltered),
-            hint: 'Every purchase ever recorded against these items' }].map(function (st) {
+            hint: dateRangeLabel ? 'Every purchase recorded against these items, ' + dateRangeLabel : 'Every purchase ever recorded against these items' }].map(function (st) {
           return (
             <div key={st.label} title={st.hint} className="min-w-0 flex items-center gap-3 px-3 @2xl:px-4 py-3 @2xl:py-3.5">
               <span className={'shrink-0 w-10 h-10 rounded-xl hidden @2xl:inline-flex items-center justify-center ' + st.tint}>

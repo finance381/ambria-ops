@@ -849,18 +849,40 @@ function Events({ profile }) {
                 // Catering's own separate balances for the same client) still
                 // add up, but a contract's own balance counts only once.
                 var seenContracts = {}
+                var hasUnknownBalance = false
                 var totalBalance = group.functions.reduce(function (s, f) {
                   var key = (f.department || '') + '|' + (f.contract_no || f.id)
                   if (seenContracts[key]) return s
                   seenContracts[key] = true
-                  return s + (f.balance_amount || 0)
+                  // A tentative or not-yet-synced contract has no real
+                  // balance_amount at all (never null-coalesced to 0 here --
+                  // sync-events only ever sets it once LMS has actually
+                  // synced a real figure) -- summing it in as 0 would
+                  // falsely call the whole group "Settled" when it's really
+                  // just unknown.
+                  if (f.balance_amount == null) { hasUnknownBalance = true; return s }
+                  return s + f.balance_amount
                 }, 0)
-                if (!totalBalance) return null
+                if (hasUnknownBalance) return null
+                // A quick-glance status only -- this reads the same
+                // LMS-synced balance_amount ContractList.jsx stopped
+                // trusting for its own balance display (it can lag a real
+                // collection or a resync by days); see that file's own
+                // comment on reconciledDueDisplay for two confirmed cases
+                // where this field was wrong. Good enough for "does this
+                // need attention," not a figure to collect against.
+                var status = totalBalance === 0 ? 'settled' : totalBalance < 0 ? 'pending' : 'surplus'
+                var STATUS_STYLE = {
+                  settled: 'bg-slate-100 text-slate-600',
+                  pending: 'bg-red-50 text-red-600',
+                  surplus: 'bg-emerald-50 text-emerald-700',
+                }
+                var STATUS_LABEL = { settled: 'Settled', pending: 'Pending', surplus: 'Surplus' }
                 return (
                   <div className="mt-3 flex items-center justify-between text-[12.5px]">
                     <span className="text-slate-500">Balance</span>
-                    <span className={'font-bold tabular-nums ' + (totalBalance < 0 ? 'text-red-600' : 'text-emerald-600')}>
-                      {formatPaise(Math.abs(totalBalance))} {totalBalance < 0 ? 'due' : 'advance'}
+                    <span className={'px-2 py-0.5 rounded-full text-[10.5px] font-bold uppercase tracking-wide ' + STATUS_STYLE[status]}>
+                      {STATUS_LABEL[status]}
                     </span>
                   </div>
                 )
@@ -1323,32 +1345,52 @@ function Events({ profile }) {
             </button>
           )}
 
-          {!editingAddon && pendingAddons.length > 0 && (
-            <div className="rounded-lg border border-indigo-100 bg-indigo-50/60 divide-y divide-indigo-100 max-h-48 overflow-y-auto">
-              {pendingAddons.map(function (a, i) {
-                return (
-                  <div key={i} className="flex items-center justify-between gap-2 px-3 py-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      {a.image_preview && (
-                        <img src={a.image_preview} alt={a.name} className="w-8 h-8 rounded-md object-cover border border-indigo-200 shrink-0" />
-                      )}
-                      <div className="min-w-0">
-                        <p className="text-xs font-semibold text-gray-800 truncate">{a.name}</p>
-                        <p className="text-[11px] text-gray-500">{a.qty} × {formatPaise(a.rate_paise)}</p>
+          {!editingAddon && pendingAddons.length > 0 && (function () {
+            // What Save is about to write, added up before it's written --
+            // the queued lines plus whatever's currently typed into the form
+            // slot above (not yet queued, same "counts toward Save N" rule
+            // the Save button's own label already uses).
+            var currentAmountNum = Number(addonAmount)
+            // Not > 0 -- a discount add-on is entered as a negative amount
+            // on purpose (migration 00239 allows it, and both queue and
+            // save already write it through as-is), so a negative figure
+            // here must still count toward the running total instead of
+            // silently dropping out of it until it's queued.
+            var currentAmountPaise = (addonAmount !== '' && !isNaN(currentAmountNum)) ? Math.round(currentAmountNum * 100) : 0
+            var queuedTotalPaise = pendingAddons.reduce(function (s, a) { return s + (a.amount_paise || 0) }, 0)
+            return (
+              <div className="rounded-lg border border-indigo-100 bg-indigo-50/60 overflow-hidden">
+                <div className="divide-y divide-indigo-100 max-h-48 overflow-y-auto">
+                  {pendingAddons.map(function (a, i) {
+                    return (
+                      <div key={i} className="flex items-center justify-between gap-2 px-3 py-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          {a.image_preview && (
+                            <img src={a.image_preview} alt={a.name} className="w-8 h-8 rounded-md object-cover border border-indigo-200 shrink-0" />
+                          )}
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-gray-800 truncate">{a.name}</p>
+                            <p className="text-[11px] text-gray-500">{a.qty} × {formatPaise(a.rate_paise)}</p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="text-xs font-bold text-gray-900">{formatPaise(a.amount_paise)}</span>
+                          <button type="button" onClick={function () { removeQueuedAddon(i) }} disabled={addonSaving}
+                            className="text-gray-400 hover:text-red-600 disabled:opacity-40" aria-label="Remove">
+                            <Icon name="close" size={14} />
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <span className="text-xs font-bold text-gray-900">{formatPaise(a.amount_paise)}</span>
-                      <button type="button" onClick={function () { removeQueuedAddon(i) }} disabled={addonSaving}
-                        className="text-gray-400 hover:text-red-600 disabled:opacity-40" aria-label="Remove">
-                        <Icon name="close" size={14} />
-                      </button>
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
-          )}
+                    )
+                  })}
+                </div>
+                <div className="flex items-center justify-between gap-2 px-3 py-2 border-t border-indigo-200 text-xs font-bold text-indigo-700">
+                  <span>{pendingAddons.length} queued{currentAmountPaise !== 0 ? ' + this one' : ''} — Total</span>
+                  <span data-notranslate>{formatPaise(queuedTotalPaise + currentAmountPaise)}</span>
+                </div>
+              </div>
+            )
+          })()}
 
           <div className="flex gap-2 pt-1">
             <button type="button" onClick={function () { if (!addonSaving) { setAddonModalOpen(false); resetAddonForm() } }}
