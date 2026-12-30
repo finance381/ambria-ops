@@ -66,6 +66,86 @@ function ExpenseDetail({ exp, profile, isAdmin, isDeptApprover, inAdmin, onBack,
   useBackButtonClose(!!imgFullscreen, function () { setImgFullscreen(''); setFullscreenIdx(-1) })
   var [fullscreenIdx, setFullscreenIdx] = useState(-1)
   var [imgRotations, setImgRotations] = useState({})
+  // Manual zoom in the fullscreen receipt viewer -- pinch, scroll wheel, a
+  // double-tap/click, or the on-screen +/- all drive the same scale/pan
+  // state. Reset whenever a different receipt opens (the effect below, keyed
+  // on imgFullscreen) so the next image never opens already zoomed in from
+  // whatever the last one was left at.
+  var [zoomScale, setZoomScale] = useState(1)
+  var [zoomPan, setZoomPan] = useState({ x: 0, y: 0 })
+  var pinchRef = useRef(null)
+  var dragRef = useRef(null)
+  var lastTapRef = useRef(0)
+  useEffect(function () {
+    setZoomScale(1)
+    setZoomPan({ x: 0, y: 0 })
+  }, [imgFullscreen])
+
+  function clampZoom(s) { return Math.min(4, Math.max(1, s)) }
+  function zoomBy(delta) {
+    setZoomScale(function (prev) {
+      var next = clampZoom(prev + delta)
+      if (next === 1) setZoomPan({ x: 0, y: 0 })
+      return next
+    })
+  }
+  function toggleZoom() {
+    if (zoomScale > 1) { setZoomScale(1); setZoomPan({ x: 0, y: 0 }) }
+    else setZoomScale(2.5)
+  }
+  function onImgWheel(e) {
+    e.preventDefault()
+    zoomBy(e.deltaY < 0 ? 0.25 : -0.25)
+  }
+  function touchDist(touches) {
+    var dx = touches[0].clientX - touches[1].clientX
+    var dy = touches[0].clientY - touches[1].clientY
+    return Math.sqrt(dx * dx + dy * dy)
+  }
+  function onImgTouchStart(e) {
+    if (e.touches.length === 2) {
+      pinchRef.current = { dist: touchDist(e.touches), scale: zoomScale }
+      dragRef.current = null
+    } else if (e.touches.length === 1) {
+      var now = Date.now()
+      if (now - lastTapRef.current < 300) { toggleZoom(); lastTapRef.current = 0; return }
+      lastTapRef.current = now
+      if (zoomScale > 1) {
+        dragRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY, panX: zoomPan.x, panY: zoomPan.y }
+      }
+    }
+  }
+  function onImgTouchMove(e) {
+    if (e.touches.length === 2 && pinchRef.current) {
+      e.preventDefault()
+      var ratio = touchDist(e.touches) / pinchRef.current.dist
+      var next = clampZoom(pinchRef.current.scale * ratio)
+      setZoomScale(next)
+      if (next === 1) setZoomPan({ x: 0, y: 0 })
+    } else if (e.touches.length === 1 && dragRef.current) {
+      e.preventDefault()
+      setZoomPan({
+        x: dragRef.current.panX + (e.touches[0].clientX - dragRef.current.x),
+        y: dragRef.current.panY + (e.touches[0].clientY - dragRef.current.y),
+      })
+    }
+  }
+  function onImgTouchEnd(e) {
+    if (e.touches.length < 2) pinchRef.current = null
+    if (e.touches.length < 1) dragRef.current = null
+  }
+  function onImgMouseDown(e) {
+    if (zoomScale <= 1) return
+    dragRef.current = { x: e.clientX, y: e.clientY, panX: zoomPan.x, panY: zoomPan.y }
+  }
+  function onImgMouseMove(e) {
+    if (!dragRef.current) return
+    setZoomPan({
+      x: dragRef.current.panX + (e.clientX - dragRef.current.x),
+      y: dragRef.current.panY + (e.clientY - dragRef.current.y),
+    })
+  }
+  function onImgMouseUp() { dragRef.current = null }
   var [lookupLabels, setLookupLabels] = useState({})
   var [reviewerName, setReviewerName] = useState('')
   var [penalizerName, setPenalizerName] = useState('')
@@ -758,15 +838,47 @@ function ExpenseDetail({ exp, profile, isAdmin, isDeptApprover, inAdmin, onBack,
             return (
               <img src={imgFullscreen} alt="Receipt"
                 onClick={function (e) { e.stopPropagation() }}
+                onDoubleClick={function (e) { e.stopPropagation(); toggleZoom() }}
+                onWheel={onImgWheel}
+                onTouchStart={function (e) { e.stopPropagation(); onImgTouchStart(e) }}
+                onTouchMove={function (e) { e.stopPropagation(); onImgTouchMove(e) }}
+                onTouchEnd={function (e) { e.stopPropagation(); onImgTouchEnd(e) }}
+                onMouseDown={function (e) { e.stopPropagation(); onImgMouseDown(e) }}
+                onMouseMove={function (e) { e.stopPropagation(); onImgMouseMove(e) }}
+                onMouseUp={function (e) { e.stopPropagation(); onImgMouseUp() }}
+                onMouseLeave={onImgMouseUp}
                 style={{
-                  transform: 'rotate(' + rot + 'deg)',
-                  transition: 'transform 0.2s',
+                  transform: 'translate(' + zoomPan.x + 'px, ' + zoomPan.y + 'px) rotate(' + rot + 'deg) scale(' + zoomScale + ')',
+                  transition: dragRef.current || pinchRef.current ? 'none' : 'transform 0.2s',
                   maxWidth: rotated90 ? '85vh' : '100%',
                   maxHeight: rotated90 ? '85vw' : '100%',
+                  touchAction: 'none',
+                  cursor: zoomScale > 1 ? 'grab' : 'zoom-in',
                 }}
-                className="object-contain rounded-lg" />
+                className="object-contain rounded-lg select-none" />
             )
           })()}
+          {/* Manual zoom -- pinch, scroll wheel or double-tap/click all drive
+              the same scale, but a receipt is often read on a desktop trackpad
+              with no pinch gesture at all, so an explicit +/- stays on screen
+              too. */}
+          <div
+            onClick={function (e) { e.stopPropagation() }}
+            className="absolute bottom-6 left-1/2 -translate-x-1/2 flex items-center gap-1 bg-white/10 rounded-full px-1.5 py-1.5">
+            <button type="button" onClick={function () { zoomBy(-0.5) }} disabled={zoomScale <= 1}
+              aria-label="Zoom out"
+              className="w-9 h-9 rounded-full flex items-center justify-center text-white hover:bg-white/20 disabled:opacity-30 disabled:hover:bg-transparent">
+              <Icon name="minus" size={18} />
+            </button>
+            <span className="w-12 text-center text-[12px] font-bold text-white tabular-nums" data-notranslate>
+              {Math.round(zoomScale * 100) + '%'}
+            </span>
+            <button type="button" onClick={function () { zoomBy(0.5) }} disabled={zoomScale >= 4}
+              aria-label="Zoom in"
+              className="w-9 h-9 rounded-full flex items-center justify-center text-white hover:bg-white/20 disabled:opacity-30 disabled:hover:bg-transparent">
+              <Icon name="plus" size={18} />
+            </button>
+          </div>
         </div>
       ), document.body)}
 
