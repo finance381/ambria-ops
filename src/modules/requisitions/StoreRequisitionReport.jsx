@@ -5,10 +5,8 @@ import { computePlateSummary } from '../../lib/plateInfo'
 import { cateringMenuLabel } from '../../lib/constants'
 import { generateStoreRequisitionReportPdf } from '../../lib/pdf'
 import { buildStoreRequisitionReportXlsx, deliverStoreRequisitionReportFile } from '../../lib/storeRequisitionReportExport'
-import { fetchPickableDepartments } from '../../lib/departments'
 import Icon from '../../components/ui/Icon'
 import DescriptionNote from '../../components/ui/DescriptionNote'
-import SmartSelect from '../../components/ui/SmartSelect'
 import { hasPerm } from '../../lib/permissions'
 
 var CARD = 'bg-white border border-slate-200 rounded-2xl'
@@ -39,7 +37,7 @@ function groupKey(dr) {
   return (dr.department_id || '') + '|' + (dr.sub_department_id || '') + '|' + (dr.section || '')
 }
 
-function StoreRequisitionReport({ reqs, dateFrom, dateTo, linkFilter, profile }) {
+function StoreRequisitionReport({ reqs, dateFrom, dateTo, linkFilter, profile, departments, subDepartments, deptFilterId, subDeptFilterId }) {
   var canExport = hasPerm(profile?.permsNew, 'exports.requisition_report')
   var [loading, setLoading] = useState(true)
   var [deptRows, setDeptRows] = useState([])
@@ -59,19 +57,10 @@ function StoreRequisitionReport({ reqs, dateFrom, dateTo, linkFilter, profile })
   // Decor's ADD sub-department this period" is a direct answer instead of
   // scrolling the whole breakdown table hunting for one row. Independent of
   // the date/contract filters above (those pick which requisitions this
-  // period covers; this just scopes which of their dept rows count).
-  var [departments, setDepartments] = useState([])
-  var [subDepartments, setSubDepartments] = useState([])
-  var [deptFilterId, setDeptFilterId] = useState('')
-  var [subDeptFilterId, setSubDeptFilterId] = useState('')
-  useEffect(function () {
-    fetchPickableDepartments().then(function (res) { setDepartments(res.data || []) })
-    supabase.from('sub_departments').select('id, name, department_id').eq('active', true).order('name')
-      .then(function (res) { setSubDepartments(res.data || []) })
-  }, [])
-  function subDeptsFor(deptId) {
-    return subDepartments.filter(function (sd) { return String(sd.department_id) === String(deptId) })
-  }
+  // period covers; this just scopes which of their dept rows count). Lifted
+  // into the shared Filters box (StoreRequisitions.jsx) so the same picker
+  // also narrows the raw list on the All tab — departments/subDepartments
+  // and the filter ids arrive as props instead of being fetched here.
   var deptFilterName = (departments.find(function (d) { return String(d.id) === deptFilterId }) || {}).name
   var subDeptFilterName = (subDepartments.find(function (sd) { return String(sd.id) === subDeptFilterId }) || {}).name
   var deptFilterActive = !!(deptFilterId || subDeptFilterId)
@@ -272,50 +261,20 @@ function StoreRequisitionReport({ reqs, dateFrom, dateTo, linkFilter, profile })
         )}
       </div>
 
-      <div className={CARD + ' p-4 space-y-3'}>
-        <p className="flex items-center gap-1.5 text-[13px] font-bold text-slate-900">
-          <Icon name="filter" size={14} className="text-slate-400" />
-          Cost by department
-        </p>
-        <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] gap-3 items-end">
-          <div>
-            <label className="block text-[12px] font-medium text-slate-500 mb-1.5">Department</label>
-            <SmartSelect value={deptFilterId} onChange={function (e) { setDeptFilterId(e.target.value); setSubDeptFilterId('') }}
-              className="w-full h-10 px-3 border border-slate-300 rounded-lg bg-white text-slate-800 focus:outline-none focus:border-violet-500 focus:ring-2 focus:ring-violet-500/20" style={{ fontSize: '15px' }}>
-              <option value="">All departments</option>
-              {departments.map(function (d) { return <option key={d.id} value={d.id}>{d.name}</option> })}
-            </SmartSelect>
+      {deptFilterActive && (
+        <div className="rounded-xl bg-violet-50 border border-violet-100 px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
+          <div className="min-w-0">
+            <p className="text-[12.5px] font-semibold text-violet-700">
+              Costing for {deptFilterName || 'department'}{subDeptFilterName ? ' · ' + subDeptFilterName : ''}
+            </p>
+            <p className="text-[11.5px] text-violet-500 mt-0.5">
+              {dateFrom === dateTo ? formatDate(dateFrom) : (formatDate(dateFrom) + ' – ' + formatDate(dateTo))}
+              {!loading && (' · ' + groups.length + ' line' + (groups.length === 1 ? '' : 's') + ' in the breakdown')}
+            </p>
           </div>
-          <div>
-            <label className="block text-[12px] font-medium text-slate-500 mb-1.5">Sub-Department</label>
-            <SmartSelect value={subDeptFilterId} onChange={function (e) { setSubDeptFilterId(e.target.value) }} disabled={!deptFilterId}
-              className="w-full h-10 px-3 border border-slate-300 rounded-lg bg-white text-slate-800 disabled:bg-slate-50 disabled:text-slate-400 focus:outline-none focus:border-violet-500 focus:ring-2 focus:ring-violet-500/20" style={{ fontSize: '15px' }}>
-              <option value="">All sub-departments</option>
-              {subDeptsFor(deptFilterId).map(function (sd) { return <option key={sd.id} value={sd.id}>{sd.name}</option> })}
-            </SmartSelect>
-          </div>
-          {deptFilterActive && (
-            <button type="button" onClick={function () { setDeptFilterId(''); setSubDeptFilterId('') }}
-              className="h-10 px-3.5 inline-flex items-center justify-center gap-1.5 rounded-lg text-[13px] font-semibold text-red-600 hover:bg-red-50 transition-colors">
-              <Icon name="refresh" size={14} />Reset
-            </button>
-          )}
+          <p className="text-[20px] font-bold text-violet-900 tabular-nums">{loading ? '…' : formatPoints(grandTotal)}</p>
         </div>
-        {deptFilterActive && (
-          <div className="rounded-xl bg-violet-50 border border-violet-100 px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
-            <div className="min-w-0">
-              <p className="text-[12.5px] font-semibold text-violet-700">
-                Costing for {deptFilterName || 'department'}{subDeptFilterName ? ' · ' + subDeptFilterName : ''}
-              </p>
-              <p className="text-[11.5px] text-violet-500 mt-0.5">
-                {dateFrom === dateTo ? formatDate(dateFrom) : (formatDate(dateFrom) + ' – ' + formatDate(dateTo))}
-                {!loading && (' · ' + groups.length + ' line' + (groups.length === 1 ? '' : 's') + ' in the breakdown')}
-              </p>
-            </div>
-            <p className="text-[20px] font-bold text-violet-900 tabular-nums">{loading ? '…' : formatPoints(grandTotal)}</p>
-          </div>
-        )}
-      </div>
+      )}
 
       {reqs.length === 0 ? (
         <div className={CARD + ' p-8 text-center'}><p className="text-slate-500 text-sm">No store requisitions match these filters.</p></div>

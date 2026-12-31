@@ -2,10 +2,12 @@ import { useState, useEffect, useRef } from 'react'
 import { supabase } from '../../lib/supabase'
 import { formatDate, formatPoints } from '../../lib/format'
 import { useRealtime } from '../../lib/useRealtime'
+import { fetchPickableDepartments } from '../../lib/departments'
 import StoreRequisitionForm from './StoreRequisitionForm'
 import StoreRequisitionDetail from './StoreRequisitionDetail'
 import StoreRequisitionReport from './StoreRequisitionReport'
 import Icon from '../../components/ui/Icon'
+import SmartSelect from '../../components/ui/SmartSelect'
 
 // A standalone top-level Procurement tab, a peer of Requisitions/Purchase
 // Orders/Vendors — not a tab nested inside Requisitions, since this flow has
@@ -50,8 +52,24 @@ async function fetchRequisitionsPage(filters, range) {
     ;(deptRes.data || []).forEach(function (r) { if (deptRowReqIds.indexOf(r.store_requisition_id) === -1) deptRowReqIds.push(r.store_requisition_id) })
   }
 
+  // Department/Sub-Department filter -- a *restriction* (AND), not the
+  // slip-number search above's *addition* (OR): only requisitions that have
+  // at least one dept row in this department (and sub-department, if also
+  // picked) should remain. Narrows the raw list on every tab, including All
+  // -- this is what lets "show me only Decor's rows" work without switching
+  // into the Linked/Not-linked summary report.
+  //
+  // Done as an inner embed on store_requisition_dept_rows, not a separate
+  // id lookup -- a lookup query caps at PostgREST's max_rows (1000) and
+  // would silently drop matches once a department has more dept rows than
+  // that. The embed runs server-side as part of the one query instead, with
+  // no such cap, and count: 'exact' still reflects distinct requisitions
+  // since a to-many embed nests rather than flattens.
+  var hasDeptFilter = !!filters.deptId
+  var deptEmbed = hasDeptFilter ? ', store_requisition_dept_rows!inner(id)' : ''
+
   var query = supabase.from('store_requisitions')
-    .select('id, date_from, date_to, requisition_no, total_paise, created_at, created_by, event_ids', { count: 'exact' })
+    .select('id, date_from, date_to, requisition_no, total_paise, created_at, created_by, event_ids' + deptEmbed, { count: 'exact' })
     // The date the requisition is FOR, not when it was logged — a slip
     // backdated or entered late otherwise surfaced under today's date
     // rather than its own, and the newest-first order silently became
@@ -79,6 +97,10 @@ async function fetchRequisitionsPage(filters, range) {
   // fetched in full and checked client-side.
   if (filters.linkFilter === 'linked') query = query.not('event_ids', 'eq', '{}')
   else if (filters.linkFilter === 'unlinked') query = query.eq('event_ids', '{}')
+  if (hasDeptFilter) {
+    query = query.eq('store_requisition_dept_rows.department_id', filters.deptId)
+    if (filters.subDeptId) query = query.eq('store_requisition_dept_rows.sub_department_id', filters.subDeptId)
+  }
   return query
 }
 
@@ -154,29 +176,32 @@ async function fetchRequisitions(filters, range, includeDeptBadges) {
     for (var di = 0; di < reqIds.length; di += CHUNK) {
       var idChunk = reqIds.slice(di, di + CHUNK)
       var { data: chunkRows } = await supabase.from('store_requisition_dept_rows')
-        .select('store_requisition_id, department_id, sub_department_id, section, departments(name), sub_departments(name)')
+        .select('store_requisition_id, department_id, sub_department_id, section, req_no, departments(name), sub_departments(name)')
         .in('store_requisition_id', idChunk)
       deptRowsAll = deptRowsAll.concat(chunkRows || [])
     }
     // Two slips for the same department/sub-department/section within one
     // requisition (e.g. two separate Indian Kitchen rows) collapse to one
     // badge — the badge says which departments touched this requisition,
-    // not how many rows it took to say so.
-    var seenKeysByReq = {}
+    // not how many rows it took to say so. Their req_no's (the per-row slip
+    // number, same field the search box matches against) still both show,
+    // since two slips for the same department can carry different numbers.
     var badgesByReq = {}
     deptRowsAll.forEach(function (dr) {
       var reqId = dr.store_requisition_id
-      var seen = seenKeysByReq[reqId] || (seenKeysByReq[reqId] = {})
+      var byKey = badgesByReq[reqId] || (badgesByReq[reqId] = {})
       var key = deptRowGroupKey(dr)
-      if (seen[key]) return
-      seen[key] = true
-      ;(badgesByReq[reqId] || (badgesByReq[reqId] = [])).push(deptRowLabel(dr))
+      var entry = byKey[key] || (byKey[key] = { label: deptRowLabel(dr), reqNos: [] })
+      var rn = (dr.req_no || '').trim()
+      if (rn && entry.reqNos.indexOf(rn) === -1) entry.reqNos.push(rn)
     })
     rows = rows.map(function (r) {
+      var byKey = badgesByReq[r.id] || {}
       // Sorted rather than left in whatever order the query happened to
       // return — the dept-rows query has no ORDER BY, so without this the
       // badges could shuffle between an edit and a realtime refresh.
-      var badges = (badgesByReq[r.id] || []).slice().sort(function (a, b) { return a.localeCompare(b) })
+      var badges = Object.keys(byKey).map(function (k) { return byKey[k] })
+        .sort(function (a, b) { return a.label.localeCompare(b.label) })
       return Object.assign({}, r, { _deptBadges: badges })
     })
   }
@@ -184,7 +209,8 @@ async function fetchRequisitions(filters, range, includeDeptBadges) {
 }
 
 // One line per department on a list card: a kitchen icon, the department
-// in bold, and its sections ("Chinese, Conti, ...") small beside it.
+// in bold, its sections ("Chinese, Conti, ...") small beside it, and the
+// slip/req number(s) entered against that department's own row(s).
 function renderDeptGroups(groups) {
   return (
     <div className="space-y-1">
@@ -195,6 +221,7 @@ function renderDeptGroups(groups) {
             <span className="min-w-0">
               <span className="font-semibold text-slate-800">{g.base}</span>
               {g.subs.length > 0 && <span className="ml-1.5 text-[11.5px] text-slate-500">{g.subs.join(', ')}</span>}
+              {g.reqNos.length > 0 && <span className="ml-1.5 text-[11px] font-semibold text-violet-700">Req# {g.reqNos.join(', ')}</span>}
             </span>
           </p>
         )
@@ -240,6 +267,22 @@ function StoreRequisitions({ profile, storeReqPrefill, onStoreReqPrefillConsumed
   var [dateFrom, setDateFrom] = useState('')
   var [dateTo, setDateTo] = useState('')
   var [filtersOpen, setFiltersOpen] = useState(false)
+
+  // Dept/Sub-Department filter -- lives in this shared Filters box (not just
+  // inside the Linked/Not-linked summary report) so it also narrows the raw
+  // requisition list on the All tab, not only the report's breakdown.
+  var [departments, setDepartments] = useState([])
+  var [subDepartments, setSubDepartments] = useState([])
+  var [deptFilterId, setDeptFilterId] = useState('')
+  var [subDeptFilterId, setSubDeptFilterId] = useState('')
+  useEffect(function () {
+    fetchPickableDepartments().then(function (res) { setDepartments(res.data || []) })
+    supabase.from('sub_departments').select('id, name, department_id').eq('active', true).order('name')
+      .then(function (res) { setSubDepartments(res.data || []) })
+  }, [])
+  function subDeptsFor(deptId) {
+    return subDepartments.filter(function (sd) { return String(sd.department_id) === String(deptId) })
+  }
   // requisition_no is free text (often several physical slip numbers
   // comma-separated in one field) — substring match, not an exact lookup.
   // Also matches each dept row's own req_no (fetchRequisitionsPage above),
@@ -269,7 +312,7 @@ function StoreRequisitions({ profile, storeReqPrefill, onStoreReqPrefillConsumed
     setLoading(true)
     var offset = page * PAGE_SIZE
     var res = await fetchRequisitions(
-      { dateFrom: dateFrom, dateTo: dateTo, searchNo: searchNoDebounced, linkFilter: linkFilter },
+      { dateFrom: dateFrom, dateTo: dateTo, searchNo: searchNoDebounced, linkFilter: linkFilter, deptId: deptFilterId, subDeptId: subDeptFilterId },
       { from: offset, to: offset + PAGE_SIZE - 1 },
       true
     )
@@ -307,7 +350,7 @@ function StoreRequisitions({ profile, storeReqPrefill, onStoreReqPrefillConsumed
   // whichever were active when the call was made.
   var loadRef = useRef(load)
   loadRef.current = load
-  useEffect(function () { loadRef.current() }, [page, dateFrom, dateTo, linkFilter, searchNoDebounced, showReport])
+  useEffect(function () { loadRef.current() }, [page, dateFrom, dateTo, linkFilter, searchNoDebounced, showReport, deptFilterId, subDeptFilterId])
   // Also covers the report (below) — its own effect only depends on the
   // filters, which a realtime change doesn't touch, so without this it
   // would otherwise sit stale until a filter changed.
@@ -321,7 +364,7 @@ function StoreRequisitions({ profile, storeReqPrefill, onStoreReqPrefillConsumed
   // cost one redundant fetch right after a filter change (this effect and
   // the one above both react to it), harmless since loadSeq above always
   // keeps only the latest response.
-  useEffect(function () { setPage(0) }, [dateFrom, dateTo, linkFilter, searchNoDebounced])
+  useEffect(function () { setPage(0) }, [dateFrom, dateTo, linkFilter, searchNoDebounced, deptFilterId, subDeptFilterId])
 
   var totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE))
   var pageNow = Math.min(page, totalPages - 1)
@@ -446,7 +489,7 @@ function StoreRequisitions({ profile, storeReqPrefill, onStoreReqPrefillConsumed
           )}
         </div>
         {(function () {
-          var count = (linkFilter ? 1 : 0) + (dateFrom ? 1 : 0) + (dateTo ? 1 : 0)
+          var count = (linkFilter ? 1 : 0) + (dateFrom ? 1 : 0) + (dateTo ? 1 : 0) + (deptFilterId ? 1 : 0)
           return (
             <button type="button" onClick={function () { setFiltersOpen(!filtersOpen) }} aria-expanded={filtersOpen}
               className={'shrink-0 inline-flex items-center gap-2 h-10 px-3.5 rounded-lg border text-[13px] font-semibold transition-colors ' + (filtersOpen || count > 0 ? 'bg-violet-50 border-violet-300 text-violet-700' : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50')}>
@@ -460,8 +503,8 @@ function StoreRequisitions({ profile, storeReqPrefill, onStoreReqPrefillConsumed
       </div>
 
       {(function () {
-        var count = (linkFilter ? 1 : 0) + (dateFrom ? 1 : 0) + (dateTo ? 1 : 0)
-        function resetFilters() { setLinkFilter(''); setDateFrom(''); setDateTo('') }
+        var count = (linkFilter ? 1 : 0) + (dateFrom ? 1 : 0) + (dateTo ? 1 : 0) + (deptFilterId ? 1 : 0)
+        function resetFilters() { setLinkFilter(''); setDateFrom(''); setDateTo(''); setDeptFilterId(''); setSubDeptFilterId('') }
         return (
           <div className="space-y-2">
             {count > 0 && !filtersOpen && (
@@ -506,6 +549,27 @@ function StoreRequisitions({ profile, storeReqPrefill, onStoreReqPrefillConsumed
                     <Icon name="refresh" size={14} />Reset
                   </button>
                 </div>
+                {/* Cost by department -- narrows the raw list here (every
+                    tab) and, in the Linked/Not-linked summary report, its
+                    breakdown table too. */}
+                <div className="mt-3 pt-3 border-t border-slate-100 grid grid-cols-2 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-[12px] font-medium text-slate-500 mb-1.5">Department</label>
+                    <SmartSelect value={deptFilterId} onChange={function (e) { setDeptFilterId(e.target.value); setSubDeptFilterId('') }}
+                      className="w-full h-10 px-3 border border-slate-300 rounded-lg bg-white text-slate-800 focus:outline-none focus:border-violet-500 focus:ring-2 focus:ring-violet-500/20" style={{ fontSize: '15px' }}>
+                      <option value="">All departments</option>
+                      {departments.map(function (d) { return <option key={d.id} value={d.id}>{d.name}</option> })}
+                    </SmartSelect>
+                  </div>
+                  <div>
+                    <label className="block text-[12px] font-medium text-slate-500 mb-1.5">Sub-Department</label>
+                    <SmartSelect value={subDeptFilterId} onChange={function (e) { setSubDeptFilterId(e.target.value) }} disabled={!deptFilterId}
+                      className="w-full h-10 px-3 border border-slate-300 rounded-lg bg-white text-slate-800 disabled:bg-slate-50 disabled:text-slate-400 focus:outline-none focus:border-violet-500 focus:ring-2 focus:ring-violet-500/20" style={{ fontSize: '15px' }}>
+                      <option value="">All sub-departments</option>
+                      {subDeptsFor(deptFilterId).map(function (sd) { return <option key={sd.id} value={sd.id}>{sd.name}</option> })}
+                    </SmartSelect>
+                  </div>
+                </div>
               </div>
             )}
           </div>
@@ -518,7 +582,8 @@ function StoreRequisitions({ profile, storeReqPrefill, onStoreReqPrefillConsumed
         ) : reportLoading ? (
           <p className="text-gray-400 text-sm text-center py-8">Loading...</p>
         ) : (
-          <StoreRequisitionReport reqs={reportReqs} dateFrom={dateFrom} dateTo={dateTo} linkFilter={linkFilter} profile={profile} />
+          <StoreRequisitionReport reqs={reportReqs} dateFrom={dateFrom} dateTo={dateTo} linkFilter={linkFilter} profile={profile}
+            departments={departments} subDepartments={subDepartments} deptFilterId={deptFilterId} subDeptFilterId={subDeptFilterId} />
         )
       ) : loadError ? (
         <p className="text-red-600 text-sm text-center py-8">Failed to load: {loadError}</p>
@@ -545,11 +610,13 @@ function StoreRequisitions({ profile, storeReqPrefill, onStoreReqPrefillConsumed
             // read as one line: "Catering – Kitchen  Chinese · Conti".
             var deptGroups = []
             var deptGroupIdx = {}
-            ;(r._deptBadges || []).forEach(function (label) {
-              var m = /^(.*\S)\s*\(([^()]*)\)$/.exec(label)
-              var base = m ? m[1] : label
-              if (deptGroupIdx[base] == null) { deptGroupIdx[base] = deptGroups.length; deptGroups.push({ base: base, subs: [] }) }
-              if (m) deptGroups[deptGroupIdx[base]].subs.push(m[2])
+            ;(r._deptBadges || []).forEach(function (b) {
+              var m = /^(.*\S)\s*\(([^()]*)\)$/.exec(b.label)
+              var base = m ? m[1] : b.label
+              if (deptGroupIdx[base] == null) { deptGroupIdx[base] = deptGroups.length; deptGroups.push({ base: base, subs: [], reqNos: [] }) }
+              var dg = deptGroups[deptGroupIdx[base]]
+              if (m) dg.subs.push(m[2])
+              b.reqNos.forEach(function (rn) { if (dg.reqNos.indexOf(rn) === -1) dg.reqNos.push(rn) })
             })
             return (
               <div key={r.id} onClick={function () { openDetail(r.id) }}
