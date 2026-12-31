@@ -3020,8 +3020,8 @@ function ExpenseForm({ profile, walletBalance, editExp, onDone, inAdmin, onCance
                             {entry.isItemPurchase && (
                               <div className="mt-3 space-y-2">
                                 {entry.items.length > 0 && (
-                                  <div className="rounded-xl border border-slate-200 bg-white overflow-hidden divide-y divide-slate-100">
-                                    <div className="grid grid-cols-[1fr_60px_76px_68px_28px] gap-2 px-2.5 pt-2 pb-1">
+                                  <div className="@container rounded-xl border border-slate-200 bg-white overflow-hidden divide-y divide-slate-100">
+                                    <div className="hidden @md:grid grid-cols-[1fr_60px_76px_68px_28px] gap-2 px-2.5 pt-2 pb-1">
                                       <span className="text-[9.5px] font-bold text-slate-400 uppercase">Item</span>
                                       <span className="text-[9.5px] font-bold text-slate-400 uppercase text-right">Qty</span>
                                       <span className="text-[9.5px] font-bold text-slate-400 uppercase text-right">Rate</span>
@@ -3038,29 +3038,54 @@ function ExpenseForm({ profile, walletBalance, editExp, onDone, inAdmin, onCance
                                       var lineLocked = im.itemReceived || im.itemCancelled
                                       return (
                                         <div key={im._key} className={"transition-colors " + (complete ? "bg-white" : "bg-amber-50/40")}>
-                                          <div className="grid grid-cols-[1fr_60px_76px_68px_28px] gap-2 items-center px-2.5 py-1.5">
-                                            <button type="button" onClick={function () { if (!lineLocked) toggleItemDetail(idx, iIdx) }}
-                                              className="min-w-0 overflow-hidden flex items-center gap-1 text-left">
-                                              {im.itemMode === 'new'
-                                                ? <Icon name="sparkle" className="w-3.5 h-3.5 shrink-0 text-slate-400" />
-                                                : (im.itemMatchedId && <Icon name="check" className="w-3.5 h-3.5 shrink-0 text-indigo-600" />)}
-                                              <span className="min-w-0 flex-1">
-                                                <span className="block text-[12.5px] font-semibold text-slate-900 truncate">
-                                                  {im.itemQuery ? im.itemQuery : <span className="font-normal text-slate-400">Unnamed item</span>}
+                                          {/* Narrow (phone / side panel): name on its own line, Qty · Rate · Pts under it. */}
+                                          <div className="grid grid-cols-[1fr_1fr_1fr_28px] @md:grid-cols-[1fr_60px_76px_68px_28px] gap-x-2 gap-y-1.5 items-center px-2.5 py-1.5">
+                                            <div className="col-span-4 @md:col-span-1 min-w-0 flex items-center gap-2">
+                                              <button type="button" onClick={function () { if (!lineLocked) toggleItemDetail(idx, iIdx) }}
+                                                className="min-w-0 flex-1 overflow-hidden flex items-center gap-1 text-left">
+                                                {im.itemMode === 'new'
+                                                  ? <Icon name="sparkle" className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+                                                  : (im.itemMatchedId && <Icon name="check" className="w-3.5 h-3.5 shrink-0 text-indigo-600" />)}
+                                                <span className="min-w-0 flex-1">
+                                                  <span className="block text-[12.5px] font-semibold text-slate-900 truncate">
+                                                    {im.itemQuery ? im.itemQuery : <span className="font-normal text-slate-400">Unnamed item</span>}
+                                                  </span>
+                                                  <span className="block text-[10px] text-slate-500 truncate">{im.itemUnit}{im.itemNotes ? ' · ' + im.itemNotes : ''}{im.itemReceived ? ' · In stock' : ''}</span>
                                                 </span>
-                                                <span className="block text-[10px] text-slate-500 truncate">{im.itemUnit}{im.itemNotes ? ' · ' + im.itemNotes : ''}{im.itemReceived ? ' · In stock' : ''}</span>
-                                              </span>
-                                              <Icon name={detailOpen ? 'chevronUp' : 'chevronDown'} className="w-3 h-3 shrink-0 text-slate-400" />
-                                            </button>
+                                                <Icon name={detailOpen ? 'chevronUp' : 'chevronDown'} className="w-3 h-3 shrink-0 text-slate-400" />
+                                              </button>
+                                              {/* Inventory | New, next to the name. Switching opens the detail so the name can be searched or typed. */}
+                                              {!lineLocked && (
+                                                <div role="radiogroup" aria-label="Item source" className="shrink-0 flex gap-0.5 p-0.5 rounded-lg bg-slate-100">
+                                                  {[{ mode: 'existing', icon: 'box', label: 'Inventory' }, { mode: 'new', icon: 'sparkle', label: 'New' }].map(function (opt) {
+                                                    var on = (im.itemMode === 'new') === (opt.mode === 'new')
+                                                    return (
+                                                      <button key={opt.mode} type="button" role="radio" aria-checked={on}
+                                                        title={opt.mode === 'new' ? 'Create as new item' : 'Pick from inventory'}
+                                                        onClick={function () {
+                                                          if (!on) toggleItemMode(idx, iIdx)
+                                                          if (!detailOpen) toggleItemDetail(idx, iIdx)
+                                                        }}
+                                                        className={"flex items-center gap-1 h-7 px-2 rounded-md text-[11px] font-semibold transition-colors " +
+                                                          (on ? "bg-white text-indigo-700 shadow-sm" : "text-slate-500 hover:text-slate-700")}>
+                                                        <Icon name={opt.icon} className="w-3 h-3" />
+                                                        {opt.label}
+                                                      </button>
+                                                    )
+                                                  })}
+                                                </div>
+                                              )}
+                                            </div>
                                             <input id={'item-qty-' + idx + '-' + iIdx} type="number" inputMode="numeric" value={im.itemQty} disabled={im.itemCancelled}
                                               onChange={function (e) { updateItem(idx, iIdx, 'itemQty', e.target.value) }}
-                                              placeholder="0" min="0" step="any"
+                                              placeholder="Qty" aria-label="Qty" min="0" step="any"
                                               className="w-full h-8 px-1 text-right border border-slate-300 rounded text-[13px] text-slate-900 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 disabled:bg-slate-50 disabled:text-slate-400" style={{ fontSize: '16px' }} />
                                             <input id={'item-rate-' + idx + '-' + iIdx} type="number" inputMode="decimal" value={im.itemRate} disabled={im.itemCancelled}
                                               onChange={function (e) { updateItem(idx, iIdx, 'itemRate', e.target.value) }}
-                                              placeholder="0" min="0" step="any"
+                                              placeholder="Rate" aria-label="Rate" min="0" step="any"
                                               className="w-full h-8 px-1 text-right border border-slate-300 rounded text-[13px] text-slate-900 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 disabled:bg-slate-50 disabled:text-slate-400" style={{ fontSize: '16px' }} />
                                             <p className="text-right text-[12.5px] font-bold text-slate-900 tabular-nums truncate" title={lineTotal > 0 ? lineTotal.toLocaleString('en-IN', { maximumFractionDigits: 2 }) : ''}>
+                                              <span className="@md:hidden mr-1 text-[10px] font-semibold text-slate-400">Pts</span>
                                               {lineTotal > 0 ? lineTotal.toLocaleString('en-IN', { maximumFractionDigits: 2 }) : '—'}
                                             </p>
                                             {!entry.itemsStructureLocked && (
@@ -3071,19 +3096,6 @@ function ExpenseForm({ profile, walletBalance, editExp, onDone, inAdmin, onCance
 
                                           {detailOpen && (
                                             <div className="px-2.5 pb-2.5 pt-1 border-t border-slate-100 space-y-2">
-                                              {!lineLocked && (
-                                                <button type="button" onClick={function () { toggleItemMode(idx, iIdx) }}
-                                                  className="flex items-center gap-1.5" title={im.itemMode === 'new' ? 'Switch to inventory search' : 'Create as new item'}>
-                                                  <span className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-[0.08em] text-slate-500">
-                                                    <Icon name={im.itemMode === 'new' ? 'sparkle' : 'box'} className="w-3.5 h-3.5" />
-                                                    {im.itemMode === 'new' ? 'New item' : 'Matched from inventory'}
-                                                  </span>
-                                                  <div className={"relative w-9 h-5 rounded-full transition-colors " + (im.itemMode === 'new' ? "bg-slate-400" : "bg-indigo-600")}>
-                                                    <div className={"absolute top-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform " + (im.itemMode === 'new' ? "translate-x-4" : "translate-x-0.5")} />
-                                                  </div>
-                                                </button>
-                                              )}
-
                                               {im.itemMode === 'new' ? (
                                                 <div className="space-y-2">
                                                   <div>
