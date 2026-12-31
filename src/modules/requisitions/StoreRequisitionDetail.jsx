@@ -45,7 +45,7 @@ function StoreRequisitionDetail({ id, onBack }) {
         .select('id, date_from, date_to, requisition_no, event_ids, total_paise, created_by, created_at')
         .eq('id', id).single(),
       supabase.from('store_requisition_dept_rows')
-        .select('id, section, remarks, sort_order, departments(name), sub_departments(name), ' +
+        .select('id, section, remarks, req_no, sort_order, departments(name), sub_departments(name), ' +
           'store_requisition_items(id, item_name, item_source, unit, qty, rate_paise, amount_paise), ' +
           'store_requisition_casuals(id, casual_type, qty, rate_paise, amount_paise), ' +
           'store_requisition_expense_lines(id, qty, rate_paise, amount_paise, remarks, expense_types(name), expense_sub_types(name)), ' +
@@ -219,6 +219,7 @@ function StoreRequisitionDetail({ id, onBack }) {
                         <td className={'relative px-4 py-3 text-[13.5px] font-semibold text-slate-900'}>
                           {isSel && <span aria-hidden="true" className="absolute left-0 top-2 bottom-2 w-[3px] rounded-r-full bg-violet-500" />}
                           {dr.label}
+                          {dr.req_no && <span className="ml-1.5 text-[11px] font-semibold text-violet-700">Req# {dr.req_no}</span>}
                           {dr.remarks && <span className="block text-[12px] font-normal text-slate-500 mt-0.5">{dr.remarks}</span>}
                         </td>
                         <td className="px-4 py-3 text-right text-[14px] font-bold text-violet-700 tabular-nums">{formatPointsPlain(dr.rowTotal)}</td>
@@ -256,6 +257,7 @@ function StoreRequisitionDetail({ id, onBack }) {
                 <p className="min-w-0 flex items-center gap-2 text-[15px] font-bold text-slate-900">
                   <Icon name="list" size={16} className="shrink-0 text-violet-600" />
                   <span className="truncate">{selected.label}</span>
+                  {selected.req_no && <span className="shrink-0 text-[11px] font-semibold text-violet-700 bg-white rounded-md px-1.5 py-0.5">Req# {selected.req_no}</span>}
                 </p>
               </div>
 
