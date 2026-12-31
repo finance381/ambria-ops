@@ -410,6 +410,48 @@ serve(async (req) => {
     .map((p) => ({ url: isUrl(p) ? p : (receiptUrlByPath[p] || null), kind: receiptKind(p.split("?")[0]) }))
     .filter((f) => f.url)
 
+  // Item-purchase lines, cleaned up from metadata.item_receipts (or the older
+  // single metadata.item_receipt). isNewItem = the item was not in inventory
+  // when the expense was entered: the line still says matched_source 'new',
+  // or it matched nothing and got its item created/linked later (linking
+  // overwrites matched_source with the real store, so that is the only trace).
+  const itemLinesOf = (exp: any): any[] => {
+    const m = exp.metadata || {}
+    if (Array.isArray(m.item_receipts)) return m.item_receipts.filter(Boolean)
+    return m.item_receipt ? [m.item_receipt] : []
+  }
+  const idsBySource: Record<string, Set<number>> = { inventory: new Set(), catering_store: new Set() }
+  expenses.filter((e: any) => usedExpenseIds.has(e.id)).flatMap(itemLinesOf).forEach((it: any) => {
+    const id = Number(it.resulting_item_id || it.matched_item_id)
+    if (id && idsBySource[it.matched_source]) idsBySource[it.matched_source].add(id)
+  })
+  const itemNameByKey: Record<string, string> = {}
+  for (const [src, table] of [["inventory", "inventory_items"], ["catering_store", "catering_store_items"]]) {
+    const ids = [...idsBySource[src]]
+    if (ids.length === 0) continue
+    const { data: rows } = await supa.from(table).select("id, name").in("id", ids)
+    ;(rows || []).forEach((r: any) => { itemNameByKey[src + ":" + r.id] = r.name })
+  }
+  const itemsOf = (exp: any) => itemLinesOf(exp).map((it: any) => {
+    const itemId = Number(it.resulting_item_id || it.matched_item_id) || null
+    const source = it.matched_source === "new" ? null : (it.matched_source || null)
+    const qty = it.qty_received != null ? Number(it.qty_received) : (it.qty != null ? Number(it.qty) : null)
+    return {
+      name: (source && itemId && itemNameByKey[source + ":" + itemId]) || (it.query || "").trim() || null,
+      isNewItem: it.matched_source === "new" || (!it.matched_item_id && !!it.resulting_item_id),
+      itemId,
+      itemSource: source,
+      qty,
+      unit: it.unit || null,
+      rate: toAmount(it.rate_paise),
+      amount: toAmount(it.line_total_paise != null ? it.line_total_paise
+        : (it.rate_paise != null && qty != null ? Math.round(qty * Number(it.rate_paise)) : null)),
+      venueId: it.venue_id != null ? Number(it.venue_id) : null,
+      notes: it.notes || null,
+      status: it.cancel_reason ? "cancelled" : ((it.resulting_item_id || it.received_at) ? "received" : "pending"),
+    }
+  })
+
   const result = allocations.map((a: any) => {
     const exp = expenseById[a.expense_id] || {}
     const subTypeName = subTypeNameById[a.expense_sub_type_id] || ""
@@ -468,6 +510,9 @@ serve(async (req) => {
       receiptPaths: exp.receipt_paths,
       // Ready-to-open links for the same files: [{ url, kind: "image" | "pdf" | "voice" }].
       receiptFiles: receiptFilesOf(exp),
+      // Items bought on this expense: [{ name, isNewItem, itemId, itemSource,
+      // qty, unit, rate, amount, venueId, notes, status }]; [] when none.
+      items: itemsOf(exp),
       deletedAt: exp.deleted_at,
       deletedBy: nameOf(exp.deleted_by),
       deleteReason: exp.delete_reason,
